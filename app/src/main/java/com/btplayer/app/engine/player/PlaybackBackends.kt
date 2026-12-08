@@ -1,0 +1,335 @@
+package com.btplayer.app.engine.player
+
+import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import android.view.Surface
+import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.SubtitleTrackInfo
+import java.io.File
+import java.io.IOException
+import kotlin.math.roundToLong
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+internal sealed interface MediaInput {
+    class Local(val uri: Uri) : MediaInput
+    class LocalFile(val file: File) : MediaInput
+    class Http(val url: String, val headers: Map<String, String> = emptyMap()) : MediaInput
+}
+
+internal data class BackendSnapshot(
+    val positionMs: Long,
+    val durationMs: Long?,
+    val loaded: Boolean,
+    val buffering: Boolean,
+    val ended: Boolean,
+    val failed: Boolean,
+    val title: String? = null,
+)
+
+internal interface PlaybackBackend {
+    suspend fun poll(): BackendSnapshot
+    suspend fun pause(paused: Boolean)
+    suspend fun seek(positionMs: Long)
+    suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float)
+    suspend fun subtitle(file: File)
+    suspend fun subtitleTracks(): List<SubtitleTrackInfo>
+    suspend fun selectSubtitle(id: Long?)
+    suspend fun close()
+}
+
+internal class MpvBackend private constructor(
+    private val bridge: NativeMpvBridge,
+    private val handle: Long,
+    private val descriptor: ParcelFileDescriptor?,
+    private val isHttp: Boolean,
+    private var position: Long,
+) : PlaybackBackend {
+    private var loaded = false
+    private var seekingBeforeLoad = position
+    private var paused = true
+    private var failed = false
+    private var ended = false
+    private var requestedOptions = Options(1f, AspectMode.FIT, 0L, 1f)
+
+    private data class Options(val speed: Float, val aspect: AspectMode, val delayMs: Long, val scale: Float)
+
+    override suspend fun poll(): BackendSnapshot = withContext(Dispatchers.IO) {
+        for (index in 0 until 32) {
+            when (bridge.event(handle)) {
+                0 -> break
+                -1, 1 -> {
+                    failed = !ended
+                    if (failed) DiagnosticLog.w("BtMpv", "Native playback failed before end-of-stream")
+                }
+                7 -> ended = true
+                8 -> {
+                    loaded = true
+                    DiagnosticLog.i("BtMpv", "File loaded")
+                    applyOptions()
+                    if (seekingBeforeLoad > 0) {
+                        seekLoaded(seekingBeforeLoad)
+                    }
+                    setting("pause", if (paused) "yes" else "no")
+                }
+            }
+        }
+        position = readTime("time-pos") ?: position
+        BackendSnapshot(
+            position, readTime("duration"), loaded,
+            bridge.get(handle, "paused-for-cache") == "yes", ended, failed,
+            bridge.get(handle, "media-title")?.takeUnless { it.contains("://") || it.startsWith('/') },
+        )
+    }
+
+    override suspend fun pause(paused: Boolean) = withContext(Dispatchers.IO) {
+        this@MpvBackend.paused = paused
+        if (loaded) setting("pause", if (paused) "yes" else "no")
+    }
+
+    override suspend fun seek(positionMs: Long) = withContext(Dispatchers.IO) {
+        if (loaded) seekLoaded(positionMs)
+        else seekingBeforeLoad = positionMs
+        position = positionMs
+        ended = false
+    }
+
+    override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) =
+        withContext(Dispatchers.IO) {
+            requestedOptions = Options(speed, aspect, subtitleDelayMs, subtitleScale)
+            if (loaded) applyOptions()
+        }
+
+    private fun seekLoaded(positionMs: Long) {
+        val flags = if (isHttp) "absolute+keyframes" else "absolute+exact"
+        command("seek", (positionMs / 1000.0).toString(), flags)
+    }
+
+    private fun applyOptions() {
+        val (speed, aspect, delayMs, scale) = requestedOptions
+        setting("speed", speed.toString())
+        setting("keepaspect", if (aspect == AspectMode.STRETCH) "no" else "yes")
+        setting("panscan", if (aspect == AspectMode.FILL) "1" else "0")
+        setting("video-aspect-override", when (aspect) {
+            AspectMode.RATIO_16_9 -> "16:9"
+            AspectMode.RATIO_4_3 -> "4:3"
+            else -> "-1"
+        })
+        setting("sub-delay", (delayMs / 1000.0).toString())
+        setting("sub-scale", scale.toString())
+        DiagnosticLog.i("BtMpv", "Playback options speed=$speed actualSpeed=${bridge.get(handle, "speed")} aspect=$aspect")
+    }
+
+    override suspend fun subtitle(file: File) = withContext(Dispatchers.IO) {
+        command("sub-add", file.absolutePath, "select")
+    }
+
+    override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(Dispatchers.IO) {
+        val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
+        (0 until count).mapNotNull { index ->
+            val prefix = "track-list/$index/"
+            if (bridge.get(handle, prefix + "type") != "sub") return@mapNotNull null
+            val id = bridge.get(handle, prefix + "id")?.toLongOrNull() ?: return@mapNotNull null
+            SubtitleTrackInfo(
+                id, bridge.get(handle, prefix + "title"), bridge.get(handle, prefix + "lang"),
+                bridge.get(handle, prefix + "external") == "yes", bridge.get(handle, prefix + "selected") == "yes",
+            )
+        }
+    }
+
+    override suspend fun selectSubtitle(id: Long?) = withContext(Dispatchers.IO) { setting("sid", id?.toString() ?: "no") }
+
+    suspend fun resizeSurface(width: Int, height: Int) = withContext(Dispatchers.IO) {
+        bridge.set(handle, "android-surface-size", "${width}x$height")
+    }
+
+    override suspend fun close() = withContext(Dispatchers.IO) {
+        DiagnosticLog.i("BtMpv", "Closing backend; provider descriptor owned=${descriptor != null}")
+        try { bridge.close(handle) } finally { descriptor?.close() }
+    }
+
+    private fun readTime(key: String): Long? = bridge.get(handle, key)?.toDoubleOrNull()
+        ?.takeIf { it.isFinite() && it >= 0 }?.let { (it * 1000).roundToLong() }
+
+    private fun setting(key: String, value: String) {
+        if (bridge.set(handle, key, value) < 0) throw IOException("libmpv could not apply $key")
+    }
+
+    private fun command(vararg args: String) {
+        if (bridge.command(handle, arrayOf(*args)) < 0) throw IOException("libmpv command failed")
+    }
+
+    companion object {
+        suspend fun open(
+            context: Context,
+            bridge: NativeMpvBridge,
+            input: MediaInput,
+            surface: Surface,
+            hardware: Boolean,
+            position: Long,
+        ): MpvBackend = withContext(Dispatchers.IO) {
+            var descriptor: ParcelFileDescriptor? = null
+            DiagnosticLog.i("BtMpv", "Opening backend hwCopy=$hardware local=${input !is MediaInput.Http}")
+            val handle = bridge.create(context.applicationContext, surface, hardware)
+            try {
+                val path = when (input) {
+                    is MediaInput.Local -> {
+                        descriptor = context.contentResolver.openFileDescriptor(input.uri, "r")
+                            ?: throw IOException("Local media permission is unavailable")
+                        // mpv opens a separate descriptor through procfs. The PFD remains ours until destroy.
+                        "/proc/self/fd/${descriptor.fd}"
+                    }
+                    is MediaInput.LocalFile -> input.file.absolutePath
+                    is MediaInput.Http -> input.url
+                }
+                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position)
+                if (input is MediaInput.Http && input.headers.isNotEmpty()) {
+                    val fields = input.headers.entries.joinToString(",") { (key, value) ->
+                        "$key: ${value.replace("\\", "\\\\").replace(",", "\\,")}"
+                    }
+                    backend.setting("http-header-fields", fields)
+                }
+                backend.command("loadfile", path, "replace")
+                backend
+            } catch (failure: Throwable) {
+                DiagnosticLog.w("BtMpv", "Backend open failed · ${DiagnosticLog.errorSummary(failure)}")
+                try { bridge.close(handle) } finally { descriptor?.close() }
+                throw failure
+            }
+        }
+    }
+}
+
+internal class PlatformPlaybackBackend(
+    private val context: Context,
+    input: MediaInput,
+    surface: Surface,
+    attributes: AudioAttributes,
+    resumeAtMs: Long,
+    onSubtitle: (String?) -> Unit,
+) : PlaybackBackend {
+    private val player = MediaPlayer()
+    private var prepared = false
+    private var buffering = false
+    private var error = false
+    private var ended = false
+    private var paused = true
+    private var seekPending = resumeAtMs
+    private var position = resumeAtMs
+    private var targetSpeed = 1f
+    private val external = mutableSetOf<Int>()
+
+    init {
+        try {
+            DiagnosticLog.i("BtPlatformPlayer", "Preparing MediaPlayer local=${input !is MediaInput.Http}")
+            player.setAudioAttributes(attributes)
+            player.setSurface(surface)
+            player.setOnPreparedListener {
+                DiagnosticLog.i("BtPlatformPlayer", "Prepared")
+                prepared = true
+                if (seekPending > 0) player.seekTo(seekPending, MediaPlayer.SEEK_CLOSEST)
+                else playIfWanted()
+            }
+            player.setOnSeekCompleteListener { playIfWanted() }
+            player.setOnCompletionListener { ended = true }
+            player.setOnErrorListener { _, what, extra ->
+                DiagnosticLog.w("BtPlatformPlayer", "MediaPlayer error what=$what extra=$extra")
+                error = true
+                true
+            }
+            player.setOnInfoListener { _, what, _ ->
+                when (what) {
+                    MediaPlayer.MEDIA_INFO_BUFFERING_START -> { buffering = true; true }
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> { buffering = false; true }
+                    else -> false
+                }
+            }
+            player.setOnTimedTextListener { _, text -> onSubtitle(text?.text) }
+            when (input) {
+                is MediaInput.Local -> player.setDataSource(context, input.uri)
+                is MediaInput.LocalFile -> player.setDataSource(input.file.absolutePath)
+                is MediaInput.Http -> player.setDataSource(context, android.net.Uri.parse(input.url), input.headers)
+            }
+            player.prepareAsync()
+        } catch (failure: Throwable) {
+            DiagnosticLog.w("BtPlatformPlayer", "Setup failed · ${DiagnosticLog.errorSummary(failure)}")
+            player.release()
+            throw failure
+        }
+    }
+
+    override suspend fun poll(): BackendSnapshot {
+        if (prepared && !error) position = player.currentPosition.toLong().coerceAtLeast(0)
+        val duration = if (prepared && !error) player.duration.toLong().takeIf { it >= 0 } else null
+        return BackendSnapshot(position, duration, prepared, buffering, ended, error)
+    }
+
+    override suspend fun pause(paused: Boolean) {
+        this.paused = paused
+        if (!prepared || error) return
+        if (paused && player.isPlaying) player.pause()
+        else playIfWanted()
+    }
+
+    private fun playIfWanted() {
+        if (paused || error || ended) return
+        player.start()
+        if (targetSpeed != 1f) player.playbackParams = player.playbackParams.setSpeed(targetSpeed)
+    }
+
+    override suspend fun seek(positionMs: Long) {
+        seekPending = positionMs
+        position = positionMs
+        ended = false
+        if (prepared && !error) player.seekTo(positionMs, MediaPlayer.SEEK_CLOSEST)
+    }
+
+    override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) {
+        targetSpeed = speed
+        val mode = when (aspect) {
+            AspectMode.FILL -> MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+            AspectMode.STRETCH, AspectMode.FIT, AspectMode.RATIO_16_9, AspectMode.RATIO_4_3 ->
+                MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT
+        }
+        player.setVideoScalingMode(mode)
+        if (prepared && !paused && !error) player.playbackParams = player.playbackParams.setSpeed(speed)
+    }
+
+    override suspend fun subtitle(file: File) {
+        if (!prepared) throw IOException("Playback is still preparing")
+        if (!file.extension.equals("srt", true)) throw IOException("Platform fallback accepts external SRT subtitles")
+        val before = player.trackInfo.size
+        player.addTimedTextSource(file.absolutePath, MediaPlayer.MEDIA_MIMETYPE_TEXT_SUBRIP)
+        val track = player.trackInfo.indices.firstOrNull { it >= before } ?: throw IOException("No external subtitle track")
+        external.add(track)
+        player.selectTrack(track)
+    }
+
+    override suspend fun subtitleTracks(): List<SubtitleTrackInfo> {
+        if (!prepared || error) return emptyList()
+        return player.trackInfo.mapIndexedNotNull { index, track ->
+            if (track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE &&
+                track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
+            ) return@mapIndexedNotNull null
+            SubtitleTrackInfo(index.toLong(), language = track.language, isExternal = index in external,
+                isSelected = player.getSelectedTrack(track.trackType) == index)
+        }
+    }
+
+    override suspend fun selectSubtitle(id: Long?) {
+        if (!prepared) return
+        if (id != null) {
+            player.selectTrack(Math.toIntExact(id))
+        } else {
+            for (track in subtitleTracks().filter { it.isSelected }) player.deselectTrack(track.trackId.toInt())
+        }
+    }
+
+    override suspend fun close() {
+        DiagnosticLog.i("BtPlatformPlayer", "Releasing MediaPlayer")
+        player.release()
+    }
+}

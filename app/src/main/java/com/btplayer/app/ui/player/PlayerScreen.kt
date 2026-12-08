@@ -1,0 +1,883 @@
+package com.btplayer.app.ui.player
+
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.AspectRatio
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Forward10
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.LockOpen
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.Replay10
+import androidx.compose.material.icons.outlined.ScreenRotation
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.domain.CachedRangeSegment
+import com.btplayer.app.domain.PlaybackPhase
+import com.btplayer.app.domain.PlaybackState
+import com.btplayer.app.ui.components.CompactPillButton
+import com.btplayer.app.ui.components.FilterChipPill
+import com.btplayer.app.ui.components.formatDuration
+import com.btplayer.app.ui.theme.LocalBtPalette
+import kotlinx.coroutines.delay
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.abs
+import kotlin.math.roundToLong
+
+enum class PlayerAspectMode(val label: String) { FIT("适应"), CROP("裁剪铺满"), STRETCH("拉伸铺满") }
+
+private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlayerScreen(
+    title: String,
+    state: PlaybackState,
+    subtitleTracks: List<SubtitleTrackInfo>,
+    isPinnedToBookshelf: Boolean,
+    isDownloadPausedWhileStreaming: Boolean,
+    brightnessFraction: Float,
+    volumeFraction: Float,
+    playbackSpeed: Float,
+    aspectMode: PlayerAspectMode,
+    subtitleDelayMs: Long,
+    subtitleScale: Float,
+    surfaceEpoch: Long,
+    cachedRanges: List<CachedRangeSegment> = emptyList(),
+    onSurfaceAttached: (Surface, Long) -> Unit,
+    onSurfaceSizeChanged: (Long, Int, Int) -> Unit,
+    onSurfaceDetached: (Long) -> Unit,
+    onBack: () -> Unit,
+    onTogglePause: () -> Unit,
+    onSeekCommit: (Long) -> Unit,
+    onSpeedChange: (Float) -> Unit,
+    onAspectModeCycle: () -> Unit,
+    onToggleOrientation: () -> Unit,
+    onBrightnessChange: (Float) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onPinDownload: () -> Unit,
+    onSelectSubtitleTrack: (Long?) -> Unit,
+    onPickLocalSubtitle: () -> Unit,
+    onSubtitleDelayChange: (Long) -> Unit,
+    onSubtitleScaleChange: (Float) -> Unit,
+    onSearchOnlineSubtitles: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalBtPalette.current
+    val density = LocalDensity.current
+    val edgeSafePx = with(density) { 24.dp.toPx() }
+    val surfaceGenCounter = remember { AtomicLong(0L) }
+
+    var hudVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var showSubtitleSheet by remember { mutableStateOf(false) }
+    var showSpeedPicker by remember { mutableStateOf(false) }
+    var isLongPressBoost by remember { mutableStateOf(false) }
+    var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
+
+    // Seek scrubbing with preview bubble + release commit
+    var draggingSlider by remember { mutableStateOf(false) }
+    var previewSeekMs by remember { mutableLongStateOf(0L) }
+    var seekDeltaMs by remember { mutableLongStateOf(0L) }
+    var hudOverlayHint by remember { mutableStateOf<String?>(null) }
+
+    val durationMs = state.durationMs?.takeIf { it > 0L } ?: 0L
+    val shownPositionMs = if (draggingSlider) previewSeekMs else state.positionMs
+
+    val latestPhase by rememberUpdatedState(state.phase)
+    val latestPositionMs by rememberUpdatedState(state.positionMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
+    val latestSpeed by rememberUpdatedState(playbackSpeed)
+    val latestBrightness by rememberUpdatedState(brightnessFraction)
+    val latestVolume by rememberUpdatedState(volumeFraction)
+    val latestOnTogglePause by rememberUpdatedState(onTogglePause)
+    val latestOnSpeedChange by rememberUpdatedState(onSpeedChange)
+    val latestOnSeekCommit by rememberUpdatedState(onSeekCommit)
+    val latestOnBrightnessChange by rememberUpdatedState(onBrightnessChange)
+    val latestOnVolumeChange by rememberUpdatedState(onVolumeChange)
+
+    val triggerAspectCycle: () -> Unit = {
+        val values = PlayerAspectMode.entries
+        val next = values[(values.indexOf(aspectMode) + 1) % values.size]
+        hudOverlayHint = "画面：${next.label}"
+        onAspectModeCycle()
+    }
+
+    val quickJump: (Long) -> Unit = { deltaMs ->
+        if (durationMs > 0L) {
+            val target = (shownPositionMs + deltaMs).coerceIn(0L, durationMs)
+            onSeekCommit(target)
+            hudOverlayHint = if (deltaMs >= 0L) "+${deltaMs / 1000L}s · ${formatDuration(target)}"
+            else "${deltaMs / 1000L}s · ${formatDuration(target)}"
+        }
+    }
+
+    LaunchedEffect(hudVisible, state.phase, isLocked, draggingSlider, showSpeedPicker) {
+        if (hudVisible && state.phase == PlaybackPhase.PLAYING && !isLocked && !draggingSlider && !showSpeedPicker) {
+            delay(4_500L)
+            hudVisible = false
+        }
+    }
+
+    LaunchedEffect(hudOverlayHint) {
+        if (hudOverlayHint != null) {
+            delay(1_200L)
+            hudOverlayHint = null
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        // Video SurfaceView with monotonic surface generation tracking
+        key(surfaceEpoch) {
+            AndroidView(
+                factory = { ctx ->
+                    SurfaceView(ctx).apply {
+                        holder.addCallback(object : SurfaceHolder.Callback {
+                            private var currentGen = 0L
+                            override fun surfaceCreated(holder: SurfaceHolder) {
+                                currentGen = surfaceGenCounter.incrementAndGet()
+                                onSurfaceAttached(holder.surface, currentGen)
+                            }
+                            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+                                if (currentGen > 0L) onSurfaceSizeChanged(currentGen, width, height)
+                            }
+                            override fun surfaceDestroyed(holder: SurfaceHolder) {
+                                if (currentGen > 0L) onSurfaceDetached(currentGen)
+                            }
+                        })
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Gesture overlay with 24dp edge safe zone so system back swipe is never hijacked
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(isLocked) {
+                    detectTapGestures(
+                        onTap = {
+                            if (showSpeedPicker) {
+                                showSpeedPicker = false
+                            } else {
+                                hudVisible = !hudVisible
+                            }
+                        },
+                        onDoubleTap = {
+                            if (!isLocked) latestOnTogglePause()
+                        },
+                        onLongPress = {
+                            if (!isLocked && (latestPhase == PlaybackPhase.PLAYING || latestPhase == PlaybackPhase.BUFFERING)) {
+                                preBoostSpeed = latestSpeed
+                                isLongPressBoost = true
+                                latestOnSpeedChange(2.0f)
+                            }
+                        },
+                        onPress = {
+                            tryAwaitRelease()
+                            if (isLongPressBoost) {
+                                isLongPressBoost = false
+                                latestOnSpeedChange(preBoostSpeed)
+                            }
+                        },
+                    )
+                }
+                .pointerInput(isLocked) {
+                    var axis = DragGestureAxis.NONE
+                    var startX = 0f
+                    var dragStartSeekMs = 0L
+                    var accumSeekMs = 0L
+                    var localBrightness = 0.5f
+                    var localVolume = 0.5f
+                    detectDragGestures(
+                        onDragStart = { offset ->
+                            axis = DragGestureAxis.NONE
+                            startX = offset.x
+                            dragStartSeekMs = latestPositionMs
+                            accumSeekMs = latestPositionMs
+                            localBrightness = latestBrightness
+                            localVolume = latestVolume
+                        },
+                        onDragEnd = {
+                            if (axis == DragGestureAxis.SEEK && !isLocked && latestDurationMs > 0L) {
+                                draggingSlider = false
+                                seekDeltaMs = 0L
+                                latestOnSeekCommit(previewSeekMs)
+                            }
+                            axis = DragGestureAxis.NONE
+                        },
+                        onDragCancel = {
+                            draggingSlider = false
+                            seekDeltaMs = 0L
+                            axis = DragGestureAxis.NONE
+                        },
+                        onDrag = { change, dragAmount ->
+                            if (isLocked) return@detectDragGestures
+                            val width = size.width.toFloat().coerceAtLeast(1f)
+                            val height = size.height.toFloat().coerceAtLeast(1f)
+                            // Ignore edge-back safe zone on initial touch
+                            if (axis == DragGestureAxis.NONE && (startX < edgeSafePx || startX > width - edgeSafePx)) {
+                                return@detectDragGestures
+                            }
+                            if (axis == DragGestureAxis.NONE) {
+                                axis = if (abs(dragAmount.x) > abs(dragAmount.y)) {
+                                    DragGestureAxis.SEEK
+                                } else if (startX < width / 2f) {
+                                    DragGestureAxis.BRIGHTNESS
+                                } else {
+                                    DragGestureAxis.VOLUME
+                                }
+                            }
+                            change.consume()
+                            when (axis) {
+                                DragGestureAxis.BRIGHTNESS -> {
+                                    localBrightness = (localBrightness - dragAmount.y / (height * 0.7f)).coerceIn(0.05f, 1f)
+                                    latestOnBrightnessChange(localBrightness)
+                                    hudOverlayHint = "亮度 ${(localBrightness * 100).toInt()}%"
+                                }
+                                DragGestureAxis.VOLUME -> {
+                                    localVolume = (localVolume - dragAmount.y / (height * 0.7f)).coerceIn(0f, 1f)
+                                    latestOnVolumeChange(localVolume)
+                                    hudOverlayHint = "音量 ${(localVolume * 100).toInt()}%"
+                                }
+                                DragGestureAxis.SEEK -> {
+                                    val totalMs = latestDurationMs
+                                    if (totalMs > 0L) {
+                                        draggingSlider = true
+                                        val spanMs = (totalMs * 0.15f).coerceIn(30_000f, 180_000f)
+                                        val deltaMs = (dragAmount.x / width * spanMs).roundToLong()
+                                        accumSeekMs = (accumSeekMs + deltaMs).coerceIn(0L, totalMs)
+                                        previewSeekMs = accumSeekMs
+                                        seekDeltaMs = accumSeekMs - dragStartSeekMs
+                                    }
+                                }
+                                DragGestureAxis.NONE -> Unit
+                            }
+                        },
+                    )
+                },
+        )
+
+        // Buffering / Opening indicator or Error notice
+        if (state.phase == PlaybackPhase.OPENING || state.phase == PlaybackPhase.BUFFERING) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp)
+                Text(
+                    text = if (state.phase == PlaybackPhase.OPENING) "正在缓冲起播…" else "缓冲分片中…",
+                    color = Color.White,
+                    fontSize = 12.sp,
+                )
+            }
+        } else if (state.phase == PlaybackPhase.FAILED && state.error != null) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text("播放失败", color = Color(0xFFF87171), fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = state.error.message ?: state.error.code,
+                    color = Color.White.copy(alpha = 0.85f),
+                    fontSize = 12.sp,
+                )
+            }
+        }
+
+        // Prominent centered Seek Preview Bubble while scrubbing bar or swiping horizontally
+        if (draggingSlider && durationMs > 0L) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "${formatDuration(previewSeekMs)} / ${formatDuration(durationMs)}",
+                    color = Color.White,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace,
+                )
+                if (abs(seekDeltaMs) >= 1_000L) {
+                    val deltaSec = seekDeltaMs / 1_000L
+                    Text(
+                        text = if (deltaSec > 0) "+${deltaSec}s" else "${deltaSec}s",
+                        color = palette.accent,
+                        fontSize = 12.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+
+        // 2x Long-Press Speed Pill or Gesture Hint Pill
+        val centerHint = if (isLongPressBoost) "2.0x 倍速播放中" else hudOverlayHint
+        if (centerHint != null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (isLongPressBoost) {
+                    Icon(Icons.Outlined.FastForward, contentDescription = null, tint = palette.accent, modifier = Modifier.size(16.dp))
+                }
+                Text(centerHint, color = Color.White, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+            }
+        }
+
+        // Download paused while streaming banner
+        if (isDownloadPausedWhileStreaming) {
+            Text(
+                text = "下载已暂停，播放仍在按需取片",
+                color = Color(0xFFFBBF24),
+                fontSize = 11.sp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 12.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+
+        // HUD Overlay
+        AnimatedVisibility(
+            visible = hudVisible,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (!isLocked) {
+                    // Top Bar
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.TopCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
+                            .statusBarsPadding()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Color.White)
+                        }
+                        Text(
+                            text = title,
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (!isPinnedToBookshelf) {
+                            CompactPillButton(
+                                label = "存到书架",
+                                icon = Icons.Outlined.Download,
+                                primary = true,
+                                onClick = onPinDownload,
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
+                        IconButton(onClick = { showSubtitleSheet = true }) {
+                            Icon(Icons.Outlined.Subtitles, contentDescription = "字幕", tint = Color.White)
+                        }
+                        IconButton(onClick = triggerAspectCycle) {
+                            Icon(Icons.Outlined.AspectRatio, contentDescription = aspectMode.label, tint = Color.White)
+                        }
+                        IconButton(onClick = onToggleOrientation) {
+                            Icon(Icons.Outlined.ScreenRotation, contentDescription = "横竖屏切换", tint = Color.White)
+                        }
+                    }
+
+                    // Bottom Control Bar
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                    ) {
+                        if (showSpeedPicker) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.Black.copy(alpha = 0.72f))
+                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speedOption ->
+                                        val selected = abs(speedOption - playbackSpeed) < 0.05f
+                                        Text(
+                                            text = "${speedOption}x",
+                                            color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
+                                            fontSize = 12.sp,
+                                            fontFamily = FontFamily.Monospace,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(if (selected) palette.accent else Color.Transparent)
+                                                .clickable {
+                                                    showSpeedPicker = false
+                                                    onSpeedChange(speedOption)
+                                                    hudOverlayHint = "倍速：${speedOption}x"
+                                                }
+                                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = formatDuration(shownPositionMs),
+                                color = Color.White,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                            PlayerSeekBar(
+                                fraction = if (durationMs > 0L) (shownPositionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f,
+                                cachedRanges = cachedRanges,
+                                enabled = durationMs > 0L,
+                                isDragging = draggingSlider,
+                                accentColor = palette.accent,
+                                onScrubStart = { frac ->
+                                    if (durationMs > 0L) {
+                                        draggingSlider = true
+                                        val target = (frac * durationMs).roundToLong().coerceIn(0L, durationMs)
+                                        previewSeekMs = target
+                                        seekDeltaMs = target - state.positionMs
+                                    }
+                                },
+                                onScrubMove = { frac ->
+                                    if (durationMs > 0L) {
+                                        val target = (frac * durationMs).roundToLong().coerceIn(0L, durationMs)
+                                        previewSeekMs = target
+                                        seekDeltaMs = target - state.positionMs
+                                    }
+                                },
+                                onScrubCommit = { frac ->
+                                    if (durationMs > 0L) {
+                                        val target = (frac * durationMs).roundToLong().coerceIn(0L, durationMs)
+                                        previewSeekMs = target
+                                        draggingSlider = false
+                                        seekDeltaMs = 0L
+                                        onSeekCommit(target)
+                                    }
+                                },
+                                onScrubCancel = {
+                                    draggingSlider = false
+                                    seekDeltaMs = 0L
+                                },
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = formatDuration(state.durationMs),
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                IconButton(onClick = { quickJump(-10_000L) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Replay10,
+                                        contentDescription = "快退 10 秒",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                                IconButton(onClick = onTogglePause) {
+                                    Icon(
+                                        imageVector = if (state.phase == PlaybackPhase.PLAYING) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = "播放/暂停",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(30.dp),
+                                    )
+                                }
+                                IconButton(onClick = { quickJump(10_000L) }) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Forward10,
+                                        contentDescription = "快进 10 秒",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(24.dp),
+                                    )
+                                }
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(
+                                    text = aspectMode.label,
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(Color.White.copy(alpha = 0.14f))
+                                        .clickable(onClick = triggerAspectCycle)
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                                Text(
+                                    text = "${playbackSpeed}x",
+                                    color = if (showSpeedPicker) Color.White else palette.accent,
+                                    fontSize = 12.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (showSpeedPicker) palette.accent else Color.White.copy(alpha = 0.14f))
+                                        .clickable { showSpeedPicker = !showSpeedPicker }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Screen Lock Toggle on left center
+                IconButton(
+                    onClick = { isLocked = !isLocked },
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 14.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.55f)),
+                ) {
+                    Icon(
+                        imageVector = if (isLocked) Icons.Outlined.Lock else Icons.Outlined.LockOpen,
+                        contentDescription = if (isLocked) "解锁屏幕" else "锁定屏幕",
+                        tint = if (isLocked) palette.accent else Color.White,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showSubtitleSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showSubtitleSheet = false },
+            containerColor = palette.cardSurface,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("字幕控制", style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        CompactPillButton(
+                            label = "本地外挂",
+                            icon = Icons.Outlined.FolderOpen,
+                            onClick = {
+                                showSubtitleSheet = false
+                                onPickLocalSubtitle()
+                            },
+                        )
+                        CompactPillButton(
+                            label = "搜在线字幕",
+                            icon = Icons.Outlined.Search,
+                            primary = true,
+                            onClick = {
+                                showSubtitleSheet = false
+                                onSearchOnlineSubtitles(title)
+                            },
+                        )
+                    }
+                }
+
+                // Track List
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FilterChipPill(
+                        label = "关闭字幕",
+                        selected = subtitleTracks.none { it.isSelected },
+                        onClick = { onSelectSubtitleTrack(null) },
+                    )
+                    subtitleTracks.forEach { track ->
+                        FilterChipPill(
+                            label = track.title ?: track.language ?: "轨道 ${track.trackId}",
+                            selected = track.isSelected,
+                            onClick = { onSelectSubtitleTrack(track.trackId) },
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = palette.hairline)
+
+                // Delay +/- 0.5s
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "字幕延迟：${if (subtitleDelayMs >= 0) "+" else ""}${subtitleDelayMs / 1000.0}s",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.inkPrimary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChipPill("-0.5s", selected = false, onClick = { onSubtitleDelayChange(subtitleDelayMs - 500L) })
+                        FilterChipPill("重置", selected = subtitleDelayMs == 0L, onClick = { onSubtitleDelayChange(0L) })
+                        FilterChipPill("+0.5s", selected = false, onClick = { onSubtitleDelayChange(subtitleDelayMs + 500L) })
+                    }
+                }
+
+                // Scale slider
+                Column {
+                    Text(
+                        text = "字号缩放：${(subtitleScale * 100).toInt()}%",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = palette.inkPrimary,
+                    )
+                    Slider(
+                        value = subtitleScale,
+                        onValueChange = onSubtitleScaleChange,
+                        valueRange = 0.6f..1.8f,
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSeekBar(
+    fraction: Float,
+    cachedRanges: List<CachedRangeSegment>,
+    enabled: Boolean,
+    isDragging: Boolean,
+    accentColor: Color,
+    onScrubStart: (Float) -> Unit,
+    onScrubMove: (Float) -> Unit,
+    onScrubCommit: (Float) -> Unit,
+    onScrubCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestOnStart by rememberUpdatedState(onScrubStart)
+    val latestOnMove by rememberUpdatedState(onScrubMove)
+    val latestOnCommit by rememberUpdatedState(onScrubCommit)
+    val latestOnCancel by rememberUpdatedState(onScrubCancel)
+
+    Box(
+        modifier = modifier
+            .height(40.dp)
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onTap = { offset ->
+                        if (!latestEnabled) return@detectTapGestures
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        latestOnCommit((offset.x / width).coerceIn(0f, 1f))
+                    },
+                )
+            }
+            .pointerInput(Unit) {
+                var lastFrac = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        lastFrac = (offset.x / width).coerceIn(0f, 1f)
+                        latestOnStart(lastFrac)
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        change.consume()
+                        val width = size.width.toFloat().coerceAtLeast(1f)
+                        lastFrac = (change.position.x / width).coerceIn(0f, 1f)
+                        latestOnMove(lastFrac)
+                    },
+                    onDragEnd = {
+                        if (!latestEnabled) return@detectHorizontalDragGestures
+                        latestOnCommit(lastFrac)
+                    },
+                    onDragCancel = {
+                        latestOnCancel()
+                    },
+                )
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(24.dp),
+        ) {
+            val clamped = fraction.coerceIn(0f, 1f)
+            val trackHeight = (if (isDragging) 6.dp else 4.5.dp).toPx()
+            val thumbRadius = (if (isDragging) 9.dp else 7.dp).toPx()
+            val centerY = size.height / 2f
+            val corner = CornerRadius(trackHeight / 2f, trackHeight / 2f)
+
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.22f),
+                topLeft = Offset(0f, centerY - trackHeight / 2f),
+                size = Size(size.width, trackHeight),
+                cornerRadius = corner,
+            )
+
+            // Downloaded / cached BT piece segments (clearly marks regions ready for instant local scrub)
+            cachedRanges.forEach { seg ->
+                val startX = (size.width * seg.startFraction.coerceIn(0f, 1f))
+                val endX = (size.width * seg.endFraction.coerceIn(0f, 1f))
+                val segWidth = (endX - startX).coerceAtLeast(if (endX > startX) 2f else 0f)
+                if (segWidth > 0f) {
+                    drawRoundRect(
+                        color = Color.White.copy(alpha = 0.65f),
+                        topLeft = Offset(startX, centerY - trackHeight / 2f),
+                        size = Size(segWidth, trackHeight),
+                        cornerRadius = corner,
+                    )
+                }
+            }
+
+            val activeWidth = (size.width * clamped).coerceIn(0f, size.width)
+            if (activeWidth > 0f) {
+                drawRoundRect(
+                    color = accentColor,
+                    topLeft = Offset(0f, centerY - trackHeight / 2f),
+                    size = Size(activeWidth, trackHeight),
+                    cornerRadius = corner,
+                )
+            }
+
+            val thumbX = activeWidth.coerceIn(thumbRadius, (size.width - thumbRadius).coerceAtLeast(thumbRadius))
+            drawCircle(
+                color = Color.White,
+                radius = thumbRadius,
+                center = Offset(thumbX, centerY),
+            )
+            drawCircle(
+                color = accentColor,
+                radius = thumbRadius * 0.55f,
+                center = Offset(thumbX, centerY),
+            )
+        }
+    }
+}

@@ -1,0 +1,100 @@
+# BT Player (BT-Video-Player)
+
+一款面向 Android 手机的**纯本地独立 BitTorrent 边下边播与视频播放器**（无自建服务端依赖），基于 **Kotlin + Jetpack Compose (Material 3) + libtorrent4j + libmpv JNI** 构建。
+
+> 当前进度：**Phase 1 v6 已完成**（磁力/种子解析、边下边播、10 帧预览、多文件图文种子管理、本地导出与真机稳定性修复全部落地；Phase 2 规则源与在线搜索即将接入）。详见 [PROGRESS.md](PROGRESS.md)。
+
+---
+
+## 核心特性
+
+### 1. 磁力 / `.torrent` 解析与下载引擎
+- **全屏独立解析页**：支持粘贴磁力链接与导入本地 `.torrent`，内置 28 个公共 Tracker、DHT 引导节点与可选公共 `.torrent` 缓存回退；实时展示 `DHT`、`Tracker`、`Peer (已连/已知)` 诊断信息与失败一键重试。
+- **精细选文件与图+视频混存**：全屏文件树支持整行勾选及「全选 / 仅选视频 / 仅选图片 / 清空」快捷操作；同种子内视频、图片与字幕统一保存在 App 私有隔离目录（带 `.nomedia` 防系统相册扫描）。
+- **单所有权协调器 (`TorrentCoordinator`)**：
+  - 稀疏存储 + 定期/切后台/完成时原子保存 `fastresume`，防冷启动重下；
+  - **块级实时进度**：UI 实时显示块级下载字节（解决 32 MiB 超大分片种子“速度动但进度假死”的问题），完成判定与直读校验严格基于哈希校验进度；
+  - 常规下载开启顺序友好模式（`SEQUENTIAL_DOWNLOAD`），暂停后已下载片段更连贯；
+  - 瞬时原生错误记录详细错误码并在恢复下载后自动清除；
+  - 一键通过 `MediaStore` 导出已完成文件至手机 `Download/BTPlayer/` 或保存图片至相册 `Pictures/BTPlayer/`。
+
+### 2. `libmpv` 边下边播与播放器体验
+- **本地回环 Range 206 流媒体 (`LocalRangeServer`)**：未下完视频走本机 Ktor HTTP Range 206 按需取片，已校验完成视频自动直读本地文件（零回环开销）；已根治 Android 16 严格 `fdsan` 下的 `libmpv` 闪退问题。
+- **流播聚焦加速 (Streaming Focus Mode)**：起播与拖动进度条时立即抢先调度目标点前后分片 + 文件头尾索引分片，并在缓冲期临时将同任务非紧急背景分片降级让路，提升边下边播跳转响应速度。
+- **播放器交互**：
+  - 40dp 高触控区自定义进度条，支持点按、拖拽、居中时间/偏移气泡，以及**已下载分片高亮分段条**（暂停下载后一目了然哪些区间可本地秒拖）；
+  - `-10s / +10s` 快捷跳转、自适应横滑快进、左右侧亮度/音量手势（带 24dp 边缘防误触区）；
+  - 可展开 `0.75x / 1.0x / 1.25x / 1.5x / 2.0x` 倍速选择 + 长按屏幕 `2.0x` 倍速；
+  - 三种真实画面比例切换（**适应 / 裁剪铺满 / 拉伸铺满**）；
+  - 内封与外挂字幕（UTF-8 / ZIP 解压、延迟微调、字号缩放）；
+  - **默认保留系统导航键**，可在设置「外观与播放显示」中按需开启沉浸式播放。
+
+### 3. 10 帧渐进抽帧预览 (`FramePreviewEngine`)
+- 进入预览先并发预拉视频头尾索引分片，待索引到位再启动解码器；
+- 已固定到下载书架的任务（或用户显式放宽预算时）不受 32 MiB 试看上限限制，所有已拉取分片 100% 复用于正式下载；
+- 本地已有分片优先出图，剩余采样点并发预取并按分片就绪顺序更新，采用无进展停滞超时保护。
+
+### 4. 界面与管理
+- 底部 5 Tab 架构：**首页（下载书架） / 搜索（Phase 2） / 关注（Phase 2） / 历史 / 设置**；
+- **清理与历史解耦**：首页长按与「存储与缓存清理」统一仅清理本地下载文件（保留观看历史与「恢复下载」入口）；观看历史支持在「历史」栏**长按单条删除**与**一键清空**；
+- 详情页默认仅主展示已勾选下载的文件，未选文件折叠在底部（支持一键补选），全局速度统一为等宽 `MB/s`；
+- 内置亮/暗主题、多强调色、应用内诊断与崩溃日志导出。
+
+---
+
+## 技术栈与项目结构
+
+- **语言与 UI**：Kotlin、Jetpack Compose、Material 3、Navigation Compose、Coil
+- **数据与配置**：Room (KSP)、DataStore Preferences
+- **BT 与流媒体**：`libtorrent4j`、`libtorrent4j-android-arm64`、Ktor Network/CIO、OkHttp、JNI (`btpiececopy`)
+- **播放内核**：`libmpv` JNI 桥接 (`mpv_bridge.cpp`)、`ndk-build` (`Android.mk`)，仅构建真机 `arm64-v8a`（满足 Android 15/16 16KB 页对齐要求）
+
+```text
+app/src/main/
+├── cpp/                     # libmpv JNI 桥接与 libtorrent Piece 零拷贝 JNI (Android.mk)
+└── java/com/btplayer/app/
+    ├── core/                # 诊断日志、模型、网络/Tracker/公共缓存、存储隔离与原子快照
+    ├── data/                # Room 数据库、Repository、DataStore 设置
+    ├── domain/              # 引擎与播放器契约接口
+    ├── engine/
+    │   ├── bt/              # TorrentCoordinator、PieceScheduler、PieceReader、NativeTorrentSession
+    │   ├── stream/          # LocalRangeServer (HTTP 206 回环服务)
+    │   ├── player/          # MpvPlayerController、PlaybackBackends
+    │   └── preview/         # FramePreviewEngine (10 帧渐进预览)
+    └── ui/                  # Compose 5 Tab 页面、任务详情、图片浏览器、预览页、播放器 HUD
+```
+
+相关设计文档：
+- [DESIGN.md](DESIGN.md) — 架构设计、不变量与模块职责
+- [PITFALLS_AND_FLOWS.md](PITFALLS_AND_FLOWS.md) — 核心状态流转与避坑清单
+- [PROGRESS.md](PROGRESS.md) — 开发里程碑与断点进度记录
+
+---
+
+## 构建与校验
+
+### 环境要求
+- JDK 17（`JAVA_HOME`）
+- Android SDK：`platforms/android-36`、`build-tools/35.0.0`、`ndk/29.0.13846066`（使用 `ndk-build`，无需 Android Studio 或 CMake）
+- 最低支持系统：Android 10 (`minSdk = 29`)，目标架构：`arm64-v8a`
+
+### 编译命令（Windows PowerShell）
+```powershell
+$env:JAVA_HOME = 'D:\JDK17'
+$env:ANDROID_HOME = 'D:\AndroidSDK'
+
+# 构建 arm64-v8a Debug APK
+.\gradlew.bat :app:assembleDebug --no-daemon
+
+# 校验 16KB 页对齐与 APK 签名
+& "$env:ANDROID_HOME\build-tools\35.0.0\zipalign.exe" -c -P 16 4 app\build\outputs\apk\debug\app-debug.apk
+& "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify app\build\outputs\apk\debug\app-debug.apk
+```
+
+---
+
+## 开发路线图
+
+- [x] **Phase 1**：独立 BT 引擎、磁力/种子解析、边下边播、10 帧预览、图文混存详情页、本地导出、存储清理与恢复、真机稳定性打磨（当前处于 v6 真机验收阶段）
+- [ ] **Phase 2**：规则化多源引擎（远程 JSON 规则订阅与回滚、域名测速、WebView 过盾与嗅探）、搜索/每日更新/热门榜单、在线 `.m3u8` 播放、多源在线字幕检索、关注演员刷新
+- [ ] **可选优化**：可选云端预览快通道（针对公开磁力）、MP4/MKV 关键帧索引精准定片

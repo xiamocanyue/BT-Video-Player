@@ -1,0 +1,380 @@
+package com.btplayer.app
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Bundle
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import com.btplayer.app.core.model.PlaybackTarget
+import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.RetentionIntent
+import com.btplayer.app.core.model.TorrentFileRef
+import com.btplayer.app.core.model.UserRunIntent
+import com.btplayer.app.data.settings.AppSettings
+import com.btplayer.app.domain.CachedRangeSegment
+import com.btplayer.app.domain.PlaybackPhase
+import com.btplayer.app.engine.player.AspectMode
+import com.btplayer.app.ui.player.PlayerAspectMode
+import com.btplayer.app.ui.player.PlayerScreen
+import com.btplayer.app.ui.theme.BtPlayerTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class PlayerActivity : ComponentActivity() {
+    private val container get() = (application as BtPlayerApp).container
+    private val playbackHost = Any()
+    private var hasPlaybackTarget = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        DiagnosticLog.i("BtPlayer", "PlayerActivity created restored=${savedInstanceState != null}")
+        enableEdgeToEdge()
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        val target = parseTarget(intent)
+        if (target == null) {
+            Toast.makeText(this, "播放目标无效", Toast.LENGTH_SHORT).show()
+            finish()
+            return
+        }
+        val title = intent.getStringExtra(EXTRA_TITLE).orEmpty().ifBlank { "BT Player" }
+        val resumeAtMs = (savedInstanceState?.getLong(STATE_POSITION_MS)
+            ?: intent.getLongExtra(EXTRA_RESUME_MS, 0L)).coerceAtLeast(0L)
+        val paused = savedInstanceState?.getBoolean(STATE_PAUSED) == true
+        hasPlaybackTarget = true
+
+        val audioManager = getSystemService(AudioManager::class.java)
+
+        lifecycleScope.launch {
+            container.playerController.openForHost(playbackHost, target, resumeAtMs, paused)
+        }
+
+        setContent {
+            val scope = rememberCoroutineScope()
+            val settings by container.settings.settings.collectAsState(initial = AppSettings())
+            val playbackState by container.playerController.state.collectAsState()
+            val surfaceEpoch by container.playerController.surfaceEpoch.collectAsState()
+            val subtitleTracks by container.playerController.tracks.collectAsState()
+            val cards by container.coordinator.cards.collectAsState()
+
+            val torrentTarget = target as? PlaybackTarget.Torrent
+            val torrentCard = torrentTarget?.let { t -> cards.firstOrNull { it.torrentId == t.file.torrentId } }
+            val isPinned = torrentTarget == null || torrentCard?.retention == RetentionIntent.PINNED
+            val isDownloadPausedWhileStreaming =
+                torrentCard != null &&
+                    torrentCard.retention == RetentionIntent.PINNED &&
+                    torrentCard.userRunIntent == UserRunIntent.PAUSE &&
+                    (playbackState.phase == PlaybackPhase.PLAYING || playbackState.phase == PlaybackPhase.BUFFERING)
+
+            var brightnessFraction by remember {
+                val current = window.attributes.screenBrightness
+                mutableFloatStateOf(if (current in 0f..1f) current else 0.5f)
+            }
+            var volumeFraction by remember {
+                val maxVol = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC)?.coerceAtLeast(1) ?: 15
+                val curVol = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 7
+                mutableFloatStateOf(curVol.toFloat() / maxVol.toFloat())
+            }
+            var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
+            var aspectMode by remember { mutableStateOf(PlayerAspectMode.FIT) }
+            var subtitleDelayMs by remember { mutableLongStateOf(0L) }
+            var subtitleScale by remember { mutableFloatStateOf(1.0f) }
+            var cachedRanges by remember {
+                mutableStateOf(
+                    if (target is PlaybackTarget.Local) listOf(CachedRangeSegment(0f, 1f)) else emptyList(),
+                )
+            }
+
+            LaunchedEffect(torrentTarget) {
+                val file = torrentTarget?.file ?: return@LaunchedEffect
+                while (true) {
+                    runCatching { container.torrentEngine.fileCachedRanges(file) }
+                        .onSuccess { cachedRanges = it }
+                    delay(1_200L)
+                }
+            }
+
+            val subtitlePicker = rememberLauncherForActivityResult(
+                contract = ActivityResultContracts.OpenDocument(),
+            ) { uri ->
+                if (uri != null) {
+                    scope.launch {
+                        runCatching { container.playerController.loadSubtitle(uri) }
+                            .onSuccess {
+                                Toast.makeText(this@PlayerActivity, "已加载外挂字幕", Toast.LENGTH_SHORT).show()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(
+                                    this@PlayerActivity,
+                                    err.message ?: "字幕加载失败",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                    }
+                }
+            }
+
+            LaunchedEffect(settings.flagSecureEnabled) {
+                if (settings.flagSecureEnabled) {
+                    window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                } else {
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+            }
+
+            LaunchedEffect(settings.immersivePlaybackEnabled) {
+                applySystemBars(settings.immersivePlaybackEnabled)
+            }
+
+            BtPlayerTheme(
+                themeMode = settings.themeMode,
+                accentKey = settings.accentKey,
+            ) {
+                PlayerScreen(
+                    title = title,
+                    state = playbackState,
+                    subtitleTracks = subtitleTracks,
+                    isPinnedToBookshelf = isPinned,
+                    isDownloadPausedWhileStreaming = isDownloadPausedWhileStreaming,
+                    brightnessFraction = brightnessFraction,
+                    volumeFraction = volumeFraction,
+                    playbackSpeed = playbackSpeed,
+                    aspectMode = aspectMode,
+                    subtitleDelayMs = subtitleDelayMs,
+                    subtitleScale = subtitleScale,
+                    surfaceEpoch = surfaceEpoch,
+                    cachedRanges = cachedRanges,
+                    onSurfaceAttached = { surface, generation ->
+                        container.dispatchPlayerHost { attachHostSurface(playbackHost, surface, generation) }
+                    },
+                    onSurfaceSizeChanged = { generation, width, height ->
+                        container.dispatchPlayerHost { resizeHostSurface(playbackHost, generation, width, height) }
+                    },
+                    onSurfaceDetached = { generation ->
+                        container.dispatchPlayerHost { detachHostSurface(playbackHost, generation) }
+                    },
+                    onBack = { finish() },
+                    onTogglePause = {
+                        val shouldPause = playbackState.phase == PlaybackPhase.PLAYING ||
+                            playbackState.phase == PlaybackPhase.BUFFERING
+                        scope.launch { container.playerController.setPaused(shouldPause) }
+                    },
+                    onSeekCommit = { targetMs ->
+                        scope.launch { container.playerController.seekTo(targetMs) }
+                    },
+                    onSpeedChange = { nextSpeed ->
+                        playbackSpeed = nextSpeed
+                        scope.launch { container.playerController.setSpeed(nextSpeed) }
+                    },
+                    onAspectModeCycle = {
+                        val values = PlayerAspectMode.entries
+                        val next = values[(values.indexOf(aspectMode) + 1) % values.size]
+                        aspectMode = next
+                        val mapped = when (next) {
+                            PlayerAspectMode.FIT -> AspectMode.FIT
+                            PlayerAspectMode.CROP -> AspectMode.FILL
+                            PlayerAspectMode.STRETCH -> AspectMode.STRETCH
+                        }
+                        scope.launch { container.playerController.setAspectMode(mapped) }
+                    },
+                    onToggleOrientation = {
+                        val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+                        requestedOrientation = if (isLandscape) {
+                            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                        } else {
+                            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        }
+                    },
+                    onBrightnessChange = { fraction ->
+                        val clamped = fraction.coerceIn(0.02f, 1f)
+                        brightnessFraction = clamped
+                        window.attributes = window.attributes.apply { screenBrightness = clamped }
+                    },
+                    onVolumeChange = { fraction ->
+                        val clamped = fraction.coerceIn(0f, 1f)
+                        volumeFraction = clamped
+                        if (audioManager != null) {
+                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                            audioManager.setStreamVolume(
+                                AudioManager.STREAM_MUSIC,
+                                (clamped * maxVol).toInt().coerceIn(0, maxVol),
+                                0,
+                            )
+                        }
+                    },
+                    onPinDownload = {
+                        if (torrentTarget != null) {
+                            scope.launch {
+                                runCatching {
+                                    container.torrentEngine.pinSingleFileDownload(torrentTarget.file)
+                                }.onSuccess {
+                                    Toast.makeText(
+                                        this@PlayerActivity,
+                                        "已转为永久下载（保持当前播放不断流）",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(
+                                        this@PlayerActivity,
+                                        err.message ?: "加入书架失败",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
+                    onSelectSubtitleTrack = { trackId ->
+                        scope.launch { container.playerController.selectSubtitleTrack(trackId) }
+                    },
+                    onPickLocalSubtitle = {
+                        subtitlePicker.launch(
+                            arrayOf(
+                                "application/x-subrip",
+                                "text/vtt",
+                                "text/plain",
+                                "application/zip",
+                                "*/*",
+                            ),
+                        )
+                    },
+                    onSubtitleDelayChange = { delayMs ->
+                        subtitleDelayMs = delayMs
+                        scope.launch { container.playerController.setSubtitleDelayMs(delayMs) }
+                    },
+                    onSubtitleScaleChange = { scale ->
+                        subtitleScale = scale
+                        scope.launch { container.playerController.setSubtitleScale(scale) }
+                    },
+                    onSearchOnlineSubtitles = { query ->
+                        Toast.makeText(
+                            this@PlayerActivity,
+                            "在线字幕搜索（$query）将在 Phase 2 接入，当前可点「加载本地」",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    },
+                )
+            }
+        }
+    }
+
+    override fun onStop() {
+        if (hasPlaybackTarget && !isChangingConfigurations && !isFinishing) {
+            container.dispatchPlayerHost { pauseForBackground(playbackHost) }
+        }
+        super.onStop()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        if (hasPlaybackTarget) {
+            val playback = container.playerController.state.value
+            if (playback.target == parseTarget(intent)) {
+                outState.putLong(STATE_POSITION_MS, playback.positionMs)
+                outState.putBoolean(STATE_PAUSED, playback.phase == PlaybackPhase.PAUSED)
+            } else {
+                outState.putLong(STATE_POSITION_MS, intent.getLongExtra(EXTRA_RESUME_MS, 0L))
+            }
+        }
+        super.onSaveInstanceState(outState)
+    }
+
+    override fun onDestroy() {
+        if (hasPlaybackTarget) container.dispatchPlayerHost { closeHost(playbackHost) }
+        super.onDestroy()
+    }
+
+    private fun applySystemBars(immersive: Boolean) {
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        if (immersive) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    companion object {
+        private const val EXTRA_KIND = "btplayer.kind"
+        private const val EXTRA_TORRENT_ID = "btplayer.torrentId"
+        private const val EXTRA_FILE_INDEX = "btplayer.fileIndex"
+        private const val EXTRA_LOCAL_ID = "btplayer.localId"
+        private const val EXTRA_LOCAL_URI = "btplayer.localUri"
+        private const val EXTRA_SOURCE_ID = "btplayer.sourceId"
+        private const val EXTRA_MEDIA_ID = "btplayer.mediaId"
+        private const val EXTRA_TITLE = "btplayer.title"
+        private const val EXTRA_RESUME_MS = "btplayer.resumeMs"
+        private const val STATE_POSITION_MS = "btplayer.savedPositionMs"
+        private const val STATE_PAUSED = "btplayer.savedPaused"
+
+        fun createIntent(
+            context: Context,
+            target: PlaybackTarget,
+            title: String,
+            resumeAtMs: Long = 0L,
+        ): Intent = Intent(context, PlayerActivity::class.java).apply {
+            putExtra(EXTRA_TITLE, title)
+            putExtra(EXTRA_RESUME_MS, resumeAtMs)
+            when (target) {
+                is PlaybackTarget.Torrent -> {
+                    putExtra(EXTRA_KIND, "BT")
+                    putExtra(EXTRA_TORRENT_ID, target.file.torrentId)
+                    putExtra(EXTRA_FILE_INDEX, target.file.fileIndex)
+                }
+                is PlaybackTarget.Local -> {
+                    putExtra(EXTRA_KIND, "LOCAL")
+                    putExtra(EXTRA_LOCAL_ID, target.importId)
+                    putExtra(EXTRA_LOCAL_URI, target.uri.toString())
+                }
+                is PlaybackTarget.Online -> {
+                    putExtra(EXTRA_KIND, "ONLINE")
+                    putExtra(EXTRA_SOURCE_ID, target.sourceId)
+                    putExtra(EXTRA_MEDIA_ID, target.stableMediaId)
+                }
+            }
+        }
+
+        private fun parseTarget(intent: Intent?): PlaybackTarget? {
+            if (intent == null) return null
+            return when (intent.getStringExtra(EXTRA_KIND)) {
+                "BT" -> {
+                    val torrentId = intent.getStringExtra(EXTRA_TORRENT_ID)?.takeIf { it.isNotBlank() } ?: return null
+                    val fileIndex = intent.getIntExtra(EXTRA_FILE_INDEX, -1).takeIf { it >= 0 } ?: return null
+                    PlaybackTarget.Torrent(TorrentFileRef(torrentId, fileIndex))
+                }
+                "LOCAL" -> {
+                    val importId = intent.getStringExtra(EXTRA_LOCAL_ID)?.takeIf { it.isNotBlank() } ?: return null
+                    val uriText = intent.getStringExtra(EXTRA_LOCAL_URI)?.takeIf { it.isNotBlank() } ?: return null
+                    PlaybackTarget.Local(importId, Uri.parse(uriText))
+                }
+                "ONLINE" -> {
+                    val sourceId = intent.getStringExtra(EXTRA_SOURCE_ID)?.takeIf { it.isNotBlank() } ?: return null
+                    val mediaId = intent.getStringExtra(EXTRA_MEDIA_ID)?.takeIf { it.isNotBlank() } ?: return null
+                    PlaybackTarget.Online(sourceId, mediaId)
+                }
+                else -> null
+            }
+        }
+    }
+}

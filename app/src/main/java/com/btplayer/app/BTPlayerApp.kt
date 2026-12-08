@@ -1,0 +1,113 @@
+package com.btplayer.app
+
+import android.app.Application
+import android.app.Activity
+import android.content.Context
+import android.os.Bundle
+import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.network.NetworkPolicyMonitor
+import com.btplayer.app.core.network.PublicTrackerCatalog
+import com.btplayer.app.core.storage.StorageManager
+import com.btplayer.app.data.db.BtPlayerDatabase
+import com.btplayer.app.data.db.SourceRuleRepository
+import com.btplayer.app.data.db.TorrentRepository
+import com.btplayer.app.data.prefs.UserPreferencesRepository
+import com.btplayer.app.data.settings.AppSettingsStore
+import com.btplayer.app.data.storage.AtomicSnapshot
+import com.btplayer.app.domain.TorrentCoordinatorApi
+import com.btplayer.app.engine.bt.PieceScheduler
+import com.btplayer.app.engine.bt.ResumeDataStore
+import com.btplayer.app.engine.bt.TorrentCoordinator
+import com.btplayer.app.engine.player.MpvPlayerController
+import com.btplayer.app.engine.player.SubtitleCharsetHelper
+import com.btplayer.app.engine.preview.FramePreviewEngine
+import com.btplayer.app.engine.stream.LocalRangeServer
+import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+
+class BtPlayerApp : Application() {
+    val container: AppContainer by lazy { AppContainer(this) }
+
+    override fun onCreate() {
+        super.onCreate()
+        DiagnosticLog.install(this)
+        container.startup()
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            private var visibleActivities = 0
+
+            override fun onActivityStarted(activity: Activity) { visibleActivities++ }
+            override fun onActivityStopped(activity: Activity) {
+                visibleActivities = (visibleActivities - 1).coerceAtLeast(0)
+                if (visibleActivities == 0 && !activity.isChangingConfigurations) container.onBackground()
+            }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
+    }
+}
+
+typealias BTPlayerApp = BtPlayerApp
+
+class AppContainer(context: Context) {
+    private val app = context.applicationContext
+    private val database by lazy { BtPlayerDatabase.open(app) }
+
+    val torrents by lazy { TorrentRepository(database) }
+    val sourceRules by lazy { SourceRuleRepository(database) }
+    val followedActors by lazy { database.followedActors() }
+    val settings = AppSettingsStore(app)
+    val preferences = UserPreferencesRepository(app)
+    val snapshots = AtomicSnapshot()
+    val storage = StorageManager(app, snapshots)
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val networkMonitor by lazy { NetworkPolicyMonitor(app, engineScope) }
+    val publicTrackerCatalog by lazy { PublicTrackerCatalog(app) }
+    val resumeDataStore by lazy { ResumeDataStore(snapshots, File(app.noBackupFilesDir, "dht_state")) }
+    internal val torrentEngine by lazy {
+        TorrentCoordinator(
+            app, engineScope, torrents, settings, storage, snapshots, networkMonitor,
+            publicTrackerCatalog, resumeDataStore, ::PieceScheduler,
+        )
+    }
+    val coordinator: TorrentCoordinatorApi get() = torrentEngine
+    val pieceReader get() = torrentEngine.pieceReader
+    val rangeServer by lazy { LocalRangeServer(engineScope, torrentEngine) }
+    val subtitleCharsetHelper = SubtitleCharsetHelper()
+    private val playerInstance = lazy {
+        MpvPlayerController(app, engineScope, rangeServer, torrentEngine, torrents, storage, subtitleCharsetHelper)
+    }
+    val playerController by playerInstance
+    val previewEngine by lazy {
+        FramePreviewEngine(engineScope, rangeServer, torrentEngine, storage, preferences)
+    }
+
+    internal fun startup() {
+        engineScope.launch {
+            try {
+                torrentEngine.reconcileOnStartup()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // The next explicit engine action can retry initialization.
+            }
+        }
+    }
+
+    internal fun onBackground() {
+        torrentEngine.onAppBackgrounded()
+        if (playerInstance.isInitialized()) {
+            engineScope.launch(Dispatchers.Main.immediate) { playerController.onAppBackgrounded() }
+        }
+    }
+
+    internal fun dispatchPlayerHost(action: suspend MpvPlayerController.() -> Unit) {
+        engineScope.launch(Dispatchers.Main.immediate) { playerController.action() }
+    }
+}

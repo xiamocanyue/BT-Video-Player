@@ -1,0 +1,10 @@
+cmake_minimum_required(VERSION 3.22)
+project(btplayer_jni LANGUAGES C CXX)
+
+add_library(btmpv SHARED mpv_bridge.cpp)
+add_library(btpiececopy SHARED ../java/com/btplayer/app/engine/bt/native/PieceCopy.c)
+target_compile_features(btmpv PRIVATE cxx_std_17)
+target_link_libraries(btmpv PRIVATE android dl log)
+foreach(target btmpv btpiececopy)
+    target_link_options(${target} PRIVATE "-Wl,-z,max-page-size=16384")
+endforeach()
