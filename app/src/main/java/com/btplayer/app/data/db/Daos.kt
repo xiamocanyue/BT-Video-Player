@@ -42,6 +42,9 @@ interface TorrentDao {
 
     @Query("DELETE FROM torrents WHERE torrentId = :torrentId")
     suspend fun delete(torrentId: String): Int
+
+    @Query("SELECT coverPath FROM torrents WHERE coverPath IS NOT NULL")
+    suspend fun coverPaths(): List<String>
 }
 
 @Dao
@@ -63,6 +66,9 @@ interface PlaybackHistoryDao {
 
     @Query("DELETE FROM playback_history")
     suspend fun deleteAll(): Int
+
+    @Query("SELECT coverPath FROM playback_history WHERE coverPath IS NOT NULL")
+    suspend fun coverPaths(): List<String>
 }
 
 @Dao

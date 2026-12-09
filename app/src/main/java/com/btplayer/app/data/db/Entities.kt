@@ -1,5 +1,6 @@
 package com.btplayer.app.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -34,6 +35,7 @@ data class TorrentEntity(
     val createdAt: Long,
     val updatedAt: Long,
     val lastAccessAt: Long,
+    @ColumnInfo(defaultValue = "0") val forgetRequested: Boolean = false,
 ) {
     init {
         requireManagedSegment(torrentId)
@@ -88,12 +90,6 @@ data class TorrentFileEntity(
 @Entity(
     tableName = "playback_history",
     indices = [Index(value = ["torrentId", "fileIndex"])],
-    foreignKeys = [ForeignKey(
-        entity = TorrentFileEntity::class,
-        parentColumns = ["torrentId", "fileIndex"],
-        childColumns = ["torrentId", "fileIndex"],
-        onDelete = ForeignKey.CASCADE,
-    )],
 )
 data class PlaybackHistoryEntity(
     @PrimaryKey val mediaKey: String,
@@ -107,6 +103,7 @@ data class PlaybackHistoryEntity(
     val title: String,
     val coverPath: String?,
     val updatedAt: Long,
+    val torrentMagnet: String? = null,
 ) {
     init {
         require(positionMs >= 0 && (durationMs == null || durationMs >= 0))

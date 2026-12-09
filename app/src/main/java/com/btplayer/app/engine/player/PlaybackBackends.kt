@@ -28,6 +28,8 @@ internal data class BackendSnapshot(
     val ended: Boolean,
     val failed: Boolean,
     val title: String? = null,
+    val streamPosition: Long? = null,
+    val seekCompleted: Boolean = false,
 )
 
 internal interface PlaybackBackend {
@@ -53,11 +55,13 @@ internal class MpvBackend private constructor(
     private var paused = true
     private var failed = false
     private var ended = false
+    private var seekInProgress = false
     private var requestedOptions = Options(1f, AspectMode.FIT, 0L, 1f)
 
     private data class Options(val speed: Float, val aspect: AspectMode, val delayMs: Long, val scale: Float)
 
     override suspend fun poll(): BackendSnapshot = withContext(Dispatchers.IO) {
+        var seekCompleted = false
         for (index in 0 until 32) {
             when (bridge.event(handle)) {
                 0 -> break
@@ -75,6 +79,11 @@ internal class MpvBackend private constructor(
                     }
                     setting("pause", if (paused) "yes" else "no")
                 }
+                20 -> seekInProgress = true
+                21 -> {
+                    seekCompleted = seekInProgress
+                    seekInProgress = false
+                }
             }
         }
         position = readTime("time-pos") ?: position
@@ -82,6 +91,8 @@ internal class MpvBackend private constructor(
             position, readTime("duration"), loaded,
             bridge.get(handle, "paused-for-cache") == "yes", ended, failed,
             bridge.get(handle, "media-title")?.takeUnless { it.contains("://") || it.startsWith('/') },
+            streamPosition = if (seekInProgress || seekCompleted) null else bridge.get(handle, "stream-pos")?.toLongOrNull(),
+            seekCompleted = seekCompleted,
         )
     }
 
@@ -104,7 +115,8 @@ internal class MpvBackend private constructor(
         }
 
     private fun seekLoaded(positionMs: Long) {
-        val flags = if (isHttp) "absolute+keyframes" else "absolute+exact"
+        // V7-36: keyframe seeks over HTTP land 0.2-3.3 s before the target. EXACT_HTTP_SEEK=false restores them.
+        val flags = if (isHttp && !EXACT_HTTP_SEEK) "absolute+keyframes" else "absolute+exact"
         command("seek", (positionMs / 1000.0).toString(), flags)
     }
 
@@ -163,6 +175,9 @@ internal class MpvBackend private constructor(
     }
 
     companion object {
+        // V7-36 [pending device verification]: single switch to revert HTTP seeks to keyframe-only landing.
+        private const val EXACT_HTTP_SEEK = true
+
         suspend fun open(
             context: Context,
             bridge: NativeMpvBridge,
@@ -218,6 +233,7 @@ internal class PlatformPlaybackBackend(
     private var ended = false
     private var paused = true
     private var seekPending = resumeAtMs
+    private var seekCompleted = false
     private var position = resumeAtMs
     private var targetSpeed = 1f
     private val external = mutableSetOf<Int>()
@@ -233,7 +249,10 @@ internal class PlatformPlaybackBackend(
                 if (seekPending > 0) player.seekTo(seekPending, MediaPlayer.SEEK_CLOSEST)
                 else playIfWanted()
             }
-            player.setOnSeekCompleteListener { playIfWanted() }
+            player.setOnSeekCompleteListener {
+                seekCompleted = true
+                playIfWanted()
+            }
             player.setOnCompletionListener { ended = true }
             player.setOnErrorListener { _, what, extra ->
                 DiagnosticLog.w("BtPlatformPlayer", "MediaPlayer error what=$what extra=$extra")
@@ -264,7 +283,9 @@ internal class PlatformPlaybackBackend(
     override suspend fun poll(): BackendSnapshot {
         if (prepared && !error) position = player.currentPosition.toLong().coerceAtLeast(0)
         val duration = if (prepared && !error) player.duration.toLong().takeIf { it >= 0 } else null
-        return BackendSnapshot(position, duration, prepared, buffering, ended, error)
+        val completed = seekCompleted
+        seekCompleted = false
+        return BackendSnapshot(position, duration, prepared, buffering, ended, error, seekCompleted = completed)
     }
 
     override suspend fun pause(paused: Boolean) {
@@ -281,6 +302,7 @@ internal class PlatformPlaybackBackend(
     }
 
     override suspend fun seek(positionMs: Long) {
+        seekCompleted = false
         seekPending = positionMs
         position = positionMs
         ended = false

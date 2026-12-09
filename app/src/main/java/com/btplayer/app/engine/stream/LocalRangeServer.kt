@@ -29,6 +29,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +37,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -54,9 +56,31 @@ class PlaybackTicket internal constructor(
 
 internal class PreviewTicket(val ticket: PlaybackTicket, val ref: TorrentReadRef)
 
+internal const val STALE_BLOCKED_READ_GRACE_NS = 1_000_000_000L
+
+/**
+ * V7-37: should the wait of an older seek generation's response be ended (it then answers 503, the same path as a
+ * piece wait timeout) because it is blocked on an unverified piece before sending its header? [waitingSinceNs] is when
+ * that wait began, or null when there is nothing to end (the response already sent its header, or is writing cached
+ * data to the socket). The wait only counts from the later of its start and [newGenerationPublishedNs], so a stale
+ * response always gets [graceNs] after the new generation appears. Responses that already sent their header are left
+ * to the replacement GET (cancelPreviousResponses): closing them mid-body makes ffmpeg reconnect at the old offset.
+ */
+internal fun shouldCancelStaleBlockedRead(
+    responseGeneration: Long,
+    waitingSinceNs: Long?,
+    newGeneration: Long,
+    newGenerationPublishedNs: Long,
+    nowNs: Long,
+    graceNs: Long = STALE_BLOCKED_READ_GRACE_NS,
+): Boolean {
+    if (responseGeneration >= newGeneration || waitingSinceNs == null) return false
+    return nowNs - maxOf(waitingSinceNs, newGenerationPublishedNs) >= graceNs
+}
+
 /**
  * Ktor CIO sockets and HTTP parser. Own the accept loop so accepted sockets are bounded
- * before header parsing, and one request owns the socket until its read reference is released.
+ * before header parsing. Each request borrows a reference until its response is written.
  */
 class LocalRangeServer internal constructor(
     private val scope: CoroutineScope,
@@ -125,18 +149,50 @@ class LocalRangeServer internal constructor(
         if (previous != null) DiagnosticLog.i("BtRange", "Closed ${if (previous.preview) "preview" else "playback"} ticket")
     }
 
-    /** Publish the generation before mpv seeks. Keep the old response until a replacement GET arrives. */
+    /**
+     * Publish the generation before mpv seeks. Keep the old response until a replacement GET arrives, except (V7-37)
+     * a response that has not sent its header and is still blocked on an unverified piece one second later: mpv's
+     * stream thread is stuck waiting for that header and cannot send the replacement GET, so the wait is ended and the
+     * response answers 503 (the same path as a piece wait timeout), letting mpv reconnect at the new position.
+     */
     fun updatePlaybackDemand(
         playbackSessionId: String,
         seekGeneration: Long,
         bitrateBitsPerSecond: Long? = null,
         probing: Boolean = false,
     ) {
-        synchronized(ticketsLock) {
+        val watched = synchronized(ticketsLock) {
             val session = tickets.values.firstOrNull { it.id == playbackSessionId } ?: return
             val previous = session.demand
             require(seekGeneration >= previous.generation)
             session.demand = Demand(seekGeneration, bitrateBitsPerSecond, probing)
+            session.takeIf { CANCEL_STALE_BLOCKED_READS && !it.preview && seekGeneration > previous.generation }
+        }
+        if (watched != null) watchStaleBlockedReads(watched, seekGeneration, System.nanoTime())
+    }
+
+    /** V7-37: polls outside ticketsLock; stops once a replacement GET, a newer generation or the wait timeout arrives. */
+    private fun watchStaleBlockedReads(session: Session, generation: Long, publishedNs: Long) {
+        scope.launch(Dispatchers.IO) {
+            while (System.nanoTime() - publishedNs < STALE_WATCH_NS) {
+                delay(STALE_POLL_MS)
+                if (synchronized(ticketsLock) { session.demand.generation } != generation) return@launch
+                val active = session.active.toMap()
+                if (active.values.any { it.generation >= generation }) return@launch
+                val stale = active.filterValues { it.generation < generation }
+                if (stale.isEmpty()) return@launch
+                val now = System.nanoTime()
+                for ((job, demand) in stale) {
+                    val blocked = session.blockedReads[job] ?: continue
+                    // completeExceptionally returns false when the piece already arrived (or the wait already ended):
+                    // then the response is left alone, so a slice that is being written is never cut short.
+                    if (shouldCancelStaleBlockedRead(demand.generation, blocked.sinceNs, generation, publishedNs, now) &&
+                        blocked.result.completeExceptionally(PieceUnavailable("Superseded by seek generation $generation"))
+                    ) {
+                        DiagnosticLog.i("BtRange", "Cancelled stale blocked response generation=${demand.generation} → $generation")
+                    }
+                }
+            }
         }
     }
 
@@ -196,22 +252,44 @@ class LocalRangeServer internal constructor(
         (socket.localAddress as InetSocketAddress).port
     }
 
-    private suspend fun serve(socket: Socket) = coroutineScope {
+    private suspend fun serve(socket: Socket) {
         val input = socket.openReadChannel()
-        val request = withTimeout(4_000) { parseRequest(input) } ?: return@coroutineScope
-        val parsed = try {
-            // This endpoint supplies no representation validators, so If-Range cannot match.
-            val range = if (request.headers["If-Range"] == null) request.headers["Range"]?.toString() else null
-            Request(request.method, request.uri.toString(), range)
-        } finally {
-            request.release()
-        }
         val output = ByteChannel(autoFlush = false)
         val writer = socket.attachForWriting(output).job
+        try {
+            while (true) {
+                val request = withTimeoutOrNull(4_000) { parseRequest(input) } ?: break
+                val parsed = try {
+                    // We don't consume request bodies or provide validators for If-Range.
+                    val range = if (request.headers["If-Range"] == null) request.headers["Range"]?.toString() else null
+                    val keepAlive = request.version.toString() == "HTTP/1.1" &&
+                        request.headers.getAll("Connection").none { header ->
+                            header.split(',').any { it.trim().equals("close", ignoreCase = true) }
+                        }
+                    val hasBody = request.headers["Transfer-Encoding"] != null ||
+                        request.headers.getAll("Content-Length").any { it.toString().trim() != "0" }
+                    Request(request.method, request.uri.toString(), range, keepAlive, hasBody)
+                } finally {
+                    request.release()
+                }
+                if (!serveRequest(socket, output, parsed)) break
+            }
+            drain(output, writer)
+        } finally {
+            socket.close()
+            output.cancel(null)
+            withContext(NonCancellable) { writer.join() }
+        }
+    }
+
+    private suspend fun serveRequest(socket: Socket, output: ByteWriteChannel, parsed: Request): Boolean = coroutineScope {
+        if (parsed.hasBody) {
+            reply(output, 400, "Request Body Not Supported")
+            return@coroutineScope false
+        }
         if (parsed.method != HttpMethod.Get && parsed.method != HttpMethod.Head) {
             reply(output, 405, "Method Not Allowed", extras = "Allow: GET, HEAD\r\n")
-            drain(output, writer)
-            return@coroutineScope
+            return@coroutineScope false
         }
         val job = currentCoroutineContext().job
         val ticket = parsed.target.takeIf { it.startsWith("/bt/") }?.removePrefix("/bt/")
@@ -221,8 +299,7 @@ class LocalRangeServer internal constructor(
         }
         if (attached == null) {
             reply(output, 404, "Not Found")
-            drain(output, writer)
-            return@coroutineScope
+            return@coroutineScope false
         }
         val (demand, session) = attached
         var admitted = false
@@ -238,8 +315,7 @@ class LocalRangeServer internal constructor(
             }
             if (!admitted) {
                 reply(output, 503, "Service Unavailable", extras = "Retry-After: 1\r\n")
-                drain(output, writer)
-                return@coroutineScope
+                return@coroutineScope false
             }
             var ref: TorrentReadRef? = null
             try {
@@ -254,27 +330,21 @@ class LocalRangeServer internal constructor(
                     demand.probing -> PieceUse.PROBE
                     else -> PieceUse.PLAYBACK
                 }
-                if (use == PieceUse.PLAYBACK && parsed.method == HttpMethod.Get) {
-                    coordinator.advanceSeek(ref, demand.generation)
-                }
-                stream(output, ref, parsed, demand, use)
-                drain(output, writer)
+                val keepAlive = parsed.keepAlive && use != PieceUse.PLAYBACK
+                stream(output, ref, parsed, session, demand, use, keepAlive)
+                keepAlive
             } finally {
-                try {
-                    socket.close()
-                    withContext(NonCancellable) { writer.join() }
-                } finally {
-                    ref?.close()
-                }
+                ref?.close()
             }
         } finally {
             if (admitted) responseSlots.release()
             session.active.remove(job)
+            session.blockedReads.remove(job)
         }
     }
 
     private fun cancelPreviousResponses(session: Session, generation: Long): Boolean {
-        val stale = session.active.filterValues { it.generation < generation && !it.probing }.keys
+        val stale = session.active.filterValues { it.generation < generation }.keys
         stale.forEach { it.cancel() }
         return stale.isNotEmpty()
     }
@@ -289,18 +359,20 @@ class LocalRangeServer internal constructor(
         output: ByteWriteChannel,
         ref: TorrentReadRef,
         request: Request,
+        session: Session,
         demand: Demand,
         use: PieceUse,
+        keepAlive: Boolean,
     ) {
         val size = ref.sizeBytes
         // RFC 9110 Range modifies GET; HEAD reports the complete representation's headers.
         val range = ByteRange.parse(if (request.method == HttpMethod.Get) request.range else null, size)
         if (range is ByteRange.Unsatisfiable) {
-            reply(output, 416, "Range Not Satisfiable", extras = "Content-Range: bytes */$size\r\n")
+            reply(output, 416, "Range Not Satisfiable", extras = "Content-Range: bytes */$size\r\n", keepAlive = keepAlive)
             return
         }
         if (use == PieceUse.PREVIEW && request.method == HttpMethod.Get && range !is ByteRange.Partial) {
-            reply(output, 400, "Byte Range Required")
+            reply(output, 400, "Byte Range Required", keepAlive = keepAlive)
             return
         }
         var offset = if (range is ByteRange.Partial) range.first else 0L
@@ -312,22 +384,37 @@ class LocalRangeServer internal constructor(
         var committed = false
         try {
             if (request.method == HttpMethod.Head || remaining == 0L) {
-                reply(output, code, reason, length, extra)
+                reply(output, code, reason, length, extra, keepAlive)
                 return
             }
+            if (use != PieceUse.PREVIEW) coordinator.advanceSeek(ref, demand.generation, offset, use, demand.bitrate)
+            val job = currentCoroutineContext().job
+            val registerBlocked = { result: CompletableDeferred<PieceSlice> ->
+                session.blockedReads[job] = BlockedRead(System.nanoTime(), result)
+            }
             while (remaining > 0) {
+                val liveDemand = synchronized(ticketsLock) {
+                    session.demand.takeIf { it.generation == demand.generation } ?: demand
+                }
+                val readUse = if (use == PieceUse.PROBE && !liveDemand.probing) PieceUse.PLAYBACK else use
+                // V7-37: register the wait only while no header has been sent, i.e. mpv is blocked waiting for the
+                // response. A wait after the header (committed) is deliberately not registered: ending it would close
+                // the socket mid-body, and ffmpeg (reconnect_streamed=1) would reconnect at the OLD offset with the new
+                // generation, pulling the download priority back. Those responses still wait for the replacement GET.
                 val count = coordinator.pieceReader.withPiece(
-                    ref, offset, remaining, use,
-                    demand.generation, demand.bitrate,
+                    ref, offset, remaining, readUse,
+                    demand.generation, liveDemand.bitrate,
+                    onWaiting = if (CANCEL_STALE_BLOCKED_READS && !committed) registerBlocked else null,
                 ) { slice ->
+                    session.blockedReads.remove(job)
                     if (!committed) {
                         committed = true
                         if (use == PieceUse.PREVIEW) {
                             val last = offset + slice.length - 1
                             reply(output, 206, "Partial Content", slice.length.toLong(),
-                                "Content-Range: bytes $offset-$last/$size\r\n")
+                                "Content-Range: bytes $offset-$last/$size\r\n", keepAlive, flush = false)
                         } else {
-                            reply(output, code, reason, length, extra)
+                            reply(output, code, reason, length, extra, keepAlive, flush = false)
                         }
                     }
                     writeSlice(output, slice)
@@ -346,10 +433,10 @@ class LocalRangeServer internal constructor(
                     error is TimeoutCancellationException -> "X-Bt-Preview-Result: wait\r\n"
                     else -> ""
                 }
-                reply(output, 503, "Service Unavailable", extras = "Retry-After: 1\r\n$previewHeader")
+                reply(output, 503, "Service Unavailable", extras = "Retry-After: 1\r\n$previewHeader", keepAlive = keepAlive)
             } else if (!committed && error !is CancellationException) {
                 logServeFailure(error)
-                reply(output, 500, "Internal Server Error")
+                reply(output, 500, "Internal Server Error", keepAlive = keepAlive)
             } else throw error
         }
     }
@@ -357,14 +444,14 @@ class LocalRangeServer internal constructor(
     private suspend fun writeSlice(output: ByteWriteChannel, slice: PieceSlice) {
         var written = 0
         while (written < slice.length) {
-            val chunk = minOf(64 * 1024, slice.length - written)
+            val chunk = minOf(256 * 1024, slice.length - written)
             val start = slice.offset + written
             withTimeout(12_000L) {
                 output.writeFully(slice.bytes, startIndex = start, endIndex = start + chunk)
-                output.flush()
             }
             written += chunk
         }
+        withTimeout(12_000L) { output.flush() }
     }
 
     private fun logServeFailure(error: Throwable) {
@@ -377,22 +464,34 @@ class LocalRangeServer internal constructor(
         else DiagnosticLog.w("BtRange", "Serve failed - " + DiagnosticLog.errorSummary(error))
     }
 
-    private suspend fun reply(output: ByteWriteChannel, status: Int, reason: String, length: Long = 0, extras: String = "") {
+    private suspend fun reply(
+        output: ByteWriteChannel, status: Int, reason: String, length: Long = 0, extras: String = "",
+        keepAlive: Boolean = false, flush: Boolean = true,
+    ) {
         withTimeout(5_000) {
             output.writeStringUtf8(
-                "HTTP/1.1 $status $reason\r\nConnection: close\r\nAccept-Ranges: bytes\r\n" +
+                "HTTP/1.1 $status $reason\r\nConnection: ${if (keepAlive) "keep-alive" else "close"}\r\nAccept-Ranges: bytes\r\n" +
                     "Date: ${HTTP_DATE.format(LocalDateTime.now(ZoneOffset.UTC))}\r\n" +
                     "Cache-Control: no-store\r\nContent-Type: application/octet-stream\r\n" +
                     "Content-Length: $length\r\n$extras\r\n",
             )
-            output.flush()
+            if (flush) output.flush()
         }
     }
 
-    private data class Request(val method: HttpMethod, val target: String, val range: String?)
+    private data class Request(
+        val method: HttpMethod, val target: String, val range: String?, val keepAlive: Boolean, val hasBody: Boolean,
+    )
     private data class Demand(val generation: Long = 0, val bitrate: Long? = null, val probing: Boolean = true)
+    /** V7-37: a response that has not sent its header and waits for a piece; [result] is that wait's pending result. */
+    private class BlockedRead(val sinceNs: Long, val result: CompletableDeferred<PieceSlice>)
     private class Session(val id: String, val secret: String, val ref: TorrentReadRef, val preview: Boolean) {
         val active = ConcurrentHashMap<Job, Demand>()
+        /**
+         * V7-37: responses that have not sent their header yet and are waiting for a piece (see stream()); ending the
+         * wait answers 503 like a timeout. Absent once the header is sent or the piece has arrived.
+         */
+        val blockedReads = ConcurrentHashMap<Job, BlockedRead>()
         var demand = Demand()
         fun close() {
             active.keys.forEach { it.cancel() }
@@ -401,6 +500,11 @@ class LocalRangeServer internal constructor(
     }
 
     private companion object {
+        // V7-37 [pending device verification]: single switch to restore waiting for the replacement GET only.
+        const val CANCEL_STALE_BLOCKED_READS = true
+        const val STALE_POLL_MS = 250L
+        // Playback piece waits time out after 30 s (PieceReader), so there is nothing left to watch after that.
+        const val STALE_WATCH_NS = 35_000_000_000L
         val HTTP_DATE = DateTimeFormatter.ofPattern("EEE, dd MMM uuuu HH:mm:ss 'GMT'", Locale.US)
     }
 }

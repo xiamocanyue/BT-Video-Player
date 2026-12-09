@@ -5,11 +5,13 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
-import com.btplayer.app.data.prefs.userSettings
+import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
+internal val Context.userSettings by preferencesDataStore(name = "app_settings")
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ProxyMode { DIRECT, HTTP, SOCKS5 }
@@ -20,11 +22,12 @@ data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentKey: String = "blue",
     val wifiOnlyDownload: Boolean = true,
-    val uploadLimitKbps: Int = 512,
+    /** Upload limit in kbps. Engine rate() converts kbps * 1000 / 8, so 16_000 kbps = 2 MB/s. 0 = unlimited. */
+    val uploadLimitKbps: Int = AppSettingsStore.DEFAULT_UPLOAD_LIMIT_KBPS,
     val downloadLimitKbps: Int = 0,
     val stopSeedingOnComplete: Boolean = true,
     val enablePublicTorrentCacheFallback: Boolean = false,
-    val tempStreamMaxBytes: Long = 2L * 1024 * 1024 * 1024,
+    val previewBudgetMb: Int = AppSettingsStore.DEFAULT_PREVIEW_BUDGET_MB,
     val proxyMode: ProxyMode = ProxyMode.DIRECT,
     val proxyHost: String = "",
     val proxyPort: Int = 0,
@@ -39,22 +42,61 @@ class AppSettingsStore(context: Context) {
 
     val settings: Flow<AppSettings> = store.data.map(::decode)
 
+    /**
+     * One-time v7 migration: upgrades legacy untouched default upload limit (512 kbps) to 16_000 kbps (2 MB/s),
+     * while preserving any value explicitly customized by the user.
+     */
+    suspend fun migrateDefaultsIfNeeded() {
+        store.edit { prefs ->
+            if (prefs[Keys.uploadLimitV7Migrated] == true) return@edit
+            val stored = prefs[Keys.uploadLimitKbps]
+            if (stored == LEGACY_DEFAULT_UPLOAD_LIMIT_KBPS) {
+                prefs[Keys.uploadLimitKbps] = DEFAULT_UPLOAD_LIMIT_KBPS
+            }
+            prefs[Keys.uploadLimitV7Migrated] = true
+        }
+    }
+
     /** The transform reads the latest committed settings and writes all changes atomically. */
     suspend fun update(transform: (AppSettings) -> AppSettings) {
         store.edit { prefs ->
-            val new = transform(decode(prefs))
-            require(new.accentKey in accentKeys)
-            require(new.uploadLimitKbps >= 0 && new.downloadLimitKbps >= 0 && new.tempStreamMaxBytes >= 0)
-            require(new.proxyPort in 0..65535)
-            require(new.proxyMode == ProxyMode.DIRECT || (new.proxyHost.isNotBlank() && new.proxyPort != 0))
+            val raw = transform(decode(prefs))
+            val cleanHost = raw.proxyHost.trim()
+            val cleanDohUrl = raw.dohUrl.trim()
+            val new = raw.copy(proxyHost = cleanHost, dohUrl = cleanDohUrl)
+
+            require(new.accentKey in accentKeys) { "Invalid accent key" }
+            require(new.uploadLimitKbps >= 0 && new.downloadLimitKbps >= 0) {
+                "Speed limits must be non-negative"
+            }
+            require(new.previewBudgetMb > 0) { "Preview budget must be positive" }
+            require(new.proxyPort in 0..65535) { "Invalid proxy port" }
+            if (new.proxyMode != ProxyMode.DIRECT) {
+                require(
+                    new.proxyPort in 1..65535 &&
+                        new.proxyHost.isNotEmpty() &&
+                        new.proxyHost.none { it.isWhitespace() || it in "/\\?#@%" },
+                ) { "Invalid proxy endpoint" }
+                val urlHost = if (':' in new.proxyHost && !new.proxyHost.startsWith('[')) "[${new.proxyHost}]" else new.proxyHost
+                require("http://$urlHost/".toHttpUrlOrNull() != null) { "Invalid proxy host" }
+            }
+            if (new.dohEnabled && new.dohUrl.isNotEmpty()) {
+                val parsed = new.dohUrl.toHttpUrlOrNull()
+                require(
+                    parsed != null && parsed.isHttps &&
+                        parsed.username.isEmpty() && parsed.password.isEmpty() && parsed.fragment == null,
+                ) { "Expected an HTTPS DoH URL" }
+            }
+
             prefs[Keys.themeMode] = new.themeMode.name
             prefs[Keys.accentKey] = new.accentKey
             prefs[Keys.wifiOnlyDownload] = new.wifiOnlyDownload
             prefs[Keys.uploadLimitKbps] = new.uploadLimitKbps
+            prefs[Keys.uploadLimitV7Migrated] = true
             prefs[Keys.downloadLimitKbps] = new.downloadLimitKbps
             prefs[Keys.stopSeedingOnComplete] = new.stopSeedingOnComplete
             prefs[Keys.enablePublicTorrentCacheFallback] = new.enablePublicTorrentCacheFallback
-            prefs[Keys.tempStreamMaxBytes] = new.tempStreamMaxBytes
+            prefs[Keys.previewBudgetMb] = new.previewBudgetMb
             prefs[Keys.proxyMode] = new.proxyMode.name
             prefs[Keys.proxyHost] = new.proxyHost
             prefs[Keys.proxyPort] = new.proxyPort
@@ -67,16 +109,23 @@ class AppSettingsStore(context: Context) {
 
     private fun decode(prefs: Preferences): AppSettings {
         val defaults = AppSettings()
+        val rawUpload = prefs[Keys.uploadLimitKbps]?.takeIf { it >= 0 }
+        val uploadMigrated = prefs[Keys.uploadLimitV7Migrated] == true
+        val effectiveUpload = when {
+            rawUpload == null -> DEFAULT_UPLOAD_LIMIT_KBPS
+            !uploadMigrated && rawUpload == LEGACY_DEFAULT_UPLOAD_LIMIT_KBPS -> DEFAULT_UPLOAD_LIMIT_KBPS
+            else -> rawUpload
+        }
         return AppSettings(
             themeMode = ThemeMode.entries.firstOrNull { it.name == prefs[Keys.themeMode] } ?: defaults.themeMode,
             accentKey = prefs[Keys.accentKey]?.takeIf { it in accentKeys } ?: defaults.accentKey,
             wifiOnlyDownload = prefs[Keys.wifiOnlyDownload] ?: defaults.wifiOnlyDownload,
-            uploadLimitKbps = prefs[Keys.uploadLimitKbps]?.takeIf { it >= 0 } ?: defaults.uploadLimitKbps,
+            uploadLimitKbps = effectiveUpload,
             downloadLimitKbps = prefs[Keys.downloadLimitKbps]?.takeIf { it >= 0 } ?: defaults.downloadLimitKbps,
             stopSeedingOnComplete = prefs[Keys.stopSeedingOnComplete] ?: defaults.stopSeedingOnComplete,
             enablePublicTorrentCacheFallback =
                 prefs[Keys.enablePublicTorrentCacheFallback] ?: defaults.enablePublicTorrentCacheFallback,
-            tempStreamMaxBytes = prefs[Keys.tempStreamMaxBytes]?.takeIf { it >= 0 } ?: defaults.tempStreamMaxBytes,
+            previewBudgetMb = prefs[Keys.previewBudgetMb]?.takeIf { it > 0 } ?: defaults.previewBudgetMb,
             proxyMode = ProxyMode.entries.firstOrNull { it.name == prefs[Keys.proxyMode] } ?: defaults.proxyMode,
             proxyHost = prefs[Keys.proxyHost] ?: defaults.proxyHost,
             proxyPort = prefs[Keys.proxyPort]?.takeIf { it in 0..65535 } ?: defaults.proxyPort,
@@ -92,10 +141,11 @@ class AppSettingsStore(context: Context) {
         val accentKey = stringPreferencesKey("accent_key")
         val wifiOnlyDownload = booleanPreferencesKey("wifi_only_download")
         val uploadLimitKbps = intPreferencesKey("upload_limit_kbps")
+        val uploadLimitV7Migrated = booleanPreferencesKey("upload_limit_v7_migrated")
         val downloadLimitKbps = intPreferencesKey("download_limit_kbps")
         val stopSeedingOnComplete = booleanPreferencesKey("stop_seeding_on_complete")
         val enablePublicTorrentCacheFallback = booleanPreferencesKey("enable_public_torrent_cache_fallback")
-        val tempStreamMaxBytes = longPreferencesKey("temp_stream_max_bytes")
+        val previewBudgetMb = intPreferencesKey("preview_budget_mb")
         val proxyMode = stringPreferencesKey("proxy_mode")
         val proxyHost = stringPreferencesKey("proxy_host")
         val proxyPort = intPreferencesKey("proxy_port")
@@ -103,5 +153,11 @@ class AppSettingsStore(context: Context) {
         val dohUrl = stringPreferencesKey("doh_url")
         val flagSecureEnabled = booleanPreferencesKey("flag_secure_enabled")
         val immersivePlaybackEnabled = booleanPreferencesKey("immersive_playback_enabled")
+    }
+
+    companion object {
+        const val LEGACY_DEFAULT_UPLOAD_LIMIT_KBPS = 512
+        const val DEFAULT_UPLOAD_LIMIT_KBPS = 16_000
+        const val DEFAULT_PREVIEW_BUDGET_MB = 32
     }
 }

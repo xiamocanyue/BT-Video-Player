@@ -8,7 +8,7 @@ import com.btplayer.app.core.model.PreviewFrameItem
 import com.btplayer.app.core.model.PreviewJobState
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.storage.StorageManager
-import com.btplayer.app.data.prefs.UserPreferencesRepository
+import com.btplayer.app.data.settings.AppSettingsStore
 import com.btplayer.app.domain.EngineError
 import com.btplayer.app.domain.PreviewEngineApi
 import com.btplayer.app.domain.PreviewState
@@ -57,7 +57,7 @@ class FramePreviewEngine(
     private val streams: LocalRangeServer,
     private val coordinator: TorrentCoordinator,
     private val storage: StorageManager,
-    private val preferences: UserPreferencesRepository,
+    private val settings: AppSettingsStore,
     private val backendFactory: () -> PreviewBackend = ::PlatformPreviewBackend,
 ) : PreviewEngineApi {
     private val commands = Mutex()
@@ -86,10 +86,15 @@ class FramePreviewEngine(
         work.cancelReads()
         work.playbackSessionId?.let(streams::revokeTicket)
         work.job.join()
+        // A job cancelled before its body started never reaches run()'s finally, so settle the state here.
+        if (!work.started.get()) mutableState.update {
+            if (it is PreviewState.Running) PreviewState.Finished(it.job.copy(endReason = PreviewEndReason.CANCELLED)) else it
+        }
         active = null
     }
 
     private suspend fun run(file: TorrentFileRef, relaxBudget: Boolean, work: Active) {
+        work.started.set(true)
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(PREVIEW_TIMEOUT_MS)
         var ticket: PreviewTicket? = null
         var localRef: TorrentReadRef? = null
@@ -100,13 +105,39 @@ class FramePreviewEngine(
         var failure: EngineError? = null
         var stage = "准备"
         var frameError: Exception? = null
+        var cacheDirectory: File? = null
+        var cacheHit = false
+        var extension = ""
         try {
             val unlimited = relaxBudget || coordinator.isPinnedTask(file.torrentId)
-            val limit = preferences.preferences.first().previewBudgetMb.coerceAtLeast(1) * 1024L * 1024
+            val limit = settings.settings.first().previewBudgetMb.coerceAtLeast(1) * 1024L * 1024
             updateState { it.copy(unlimitedBudget = unlimited, budgetBytesLimit = limit) }
+            val (cache, path) = coordinator.previewFileInfo(file)
+            cacheDirectory = cache
+            extension = path.substringAfterLast('.', "").lowercase()
+            val saved = try {
+                cacheDirectory?.let(PreviewFrameCache::read)
+            } catch (error: IOException) {
+                DiagnosticLog.w("BtPreview", "Frame cache read failed · ${DiagnosticLog.errorSummary(error)}")
+                null
+            }
+            if (saved?.complete == true) {
+                updateState { it.copy(frames = saved.frames) }
+                reason = PreviewEndReason.COMPLETE
+                cacheHit = true
+                // Rebuild the poster if it was cleared while the frame cache survived.
+                try {
+                    coordinator.previewFramesSaved(file)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    DiagnosticLog.w("BtPreview", "Cover rebuild after cache hit failed · ${DiagnosticLog.errorSummary(error)}")
+                }
+                return
+            }
             val revoke = { work.cancelReads(); work.job.cancel() }
             val local = withTimeout(timeLeftMs(deadline)) {
-                coordinator.acquireCompletedPayload(file, revoke)?.also {
+                coordinator.acquireCompletedPayload(file, onRevoke = revoke)?.also {
                     localRef = it.ref
                     updateState { state -> state.copy(pieceLengthBytes = it.pieceLengthBytes) }
                 } ?: run {
@@ -117,13 +148,19 @@ class FramePreviewEngine(
             }
             val acquired = ticket
             if (acquired != null) {
-                val input = RangePreviewDataSource(client, acquired.ticket.url, acquired.ref.sizeBytes, deadline)
+                val buffer = coordinator.previewBufferState(acquired.ref)
+                val input = RangePreviewDataSource(
+                    client, acquired.ticket.url, acquired.ref.sizeBytes, deadline,
+                    PreviewBlockCache(acquired.ref.sizeBytes, buffer.pieceLengthBytes, buffer.fileOffsetInPiece),
+                    buffer.pieceLengthBytes, buffer.fileOffsetInPiece,
+                )
                 source = input
                 work.input.set(input)
                 currentCoroutineContext().ensureActive()
                 stage = "缓冲头尾索引"
                 updateState { it.copy(statusHint = "正在缓冲视频头尾索引分片…") }
-                coordinator.planPreview(acquired.ref, offsets = null)
+                val expanded = coordinator.planPreview(acquired.ref, offsets = null)
+                if (expanded != null) updateState { it.copy(expandedHeadTailBudgetBytes = expanded) }
             }
             watchdog = scope.launch { watchProgress(work, acquired?.ref, deadline) }
             if (acquired != null) {
@@ -140,8 +177,13 @@ class FramePreviewEngine(
                 }
             }
 
-            val directory = storage.previewDirectory(file)
+            val directory = cacheDirectory ?: storage.previewDirectory(file)
             Files.createDirectories(directory.toPath())
+            try {
+                PreviewFrameCache.pruneOrphanFrames(directory)
+            } catch (error: Exception) {
+                DiagnosticLog.w("BtPreview", "Orphan frame cleanup failed · ${DiagnosticLog.errorSummary(error)}")
+            }
             val decoder = backendFactory()
             backend = decoder
             stage = "打开解码器"
@@ -153,13 +195,18 @@ class FramePreviewEngine(
             stage = "抽帧"
             updateState { it.copy(statusHint = "正在提取可用画面…") }
             val duration = decoder.durationUs
-            val count = (mutableState.value as PreviewState.Running).job.targetCount
+            val count = (mutableState.value as? PreviewState.Running)?.job?.targetCount ?: 10
+            var allAttempted = false
+            // Frames the decoder returned null for. A deduplicated frame is not a miss, so it is not counted here.
+            var missedFrames = 0
             val timestamps = mutableSetOf<Long>()
             val signatures = mutableSetOf<Long>()
 
             suspend fun decode(index: Int) {
                 currentCoroutineContext().ensureActive()
                 val requestUs = duration?.let { samplePoint(it, index, count) } ?: index * 1_000_000L
+                val plannedOffset = acquired?.let { samplePoint(it.ref.sizeBytes, index, count) }
+                source?.beginFrameRead()
                 val frame = try {
                     decoder.frameAt(requestUs)
                 } catch (cancelled: CancellationException) {
@@ -167,8 +214,12 @@ class FramePreviewEngine(
                 } catch (error: Exception) {
                     frameError = error
                     DiagnosticLog.w("BtPreview", "Frame index=$index failed · ${DiagnosticLog.errorSummary(error)}")
+                    // An unsupported container or codec fails identically for every frame, so stop at the first one.
+                    if (error is UnsupportedPreviewFormat && work.frameCount.get() == 0) throw error
                     null
-                } ?: return
+                } finally {
+                    if (plannedOffset != null) source?.logFrameRead(index, requestUs, plannedOffset)
+                } ?: run { missedFrames++; return }
                 try {
                     currentCoroutineContext().ensureActive()
                     if (timestamps.add(frame.presentationTimeUs) && signatures.add(signature(frame.bitmap))) {
@@ -184,6 +235,7 @@ class FramePreviewEngine(
 
             if (acquired == null || duration == null) {
                 for (index in 0 until count) decode(index)
+                allAttempted = true
             } else {
                 val pending = (0 until count).associateWith { samplePoint(acquired.ref.sizeBytes, it, count) }.toMutableMap()
                 suspend fun decodeReady(ready: Set<Long>) {
@@ -195,8 +247,8 @@ class FramePreviewEngine(
                     }
                 }
 
-                decodeReady(coordinator.previewBufferState(acquired.ref, pending.values).readyOffsets)
                 coordinator.planPreview(acquired.ref, pending.values.toList())
+                decodeReady(coordinator.previewBufferState(acquired.ref, pending.values).readyOffsets)
                 while (pending.isNotEmpty()) {
                     val buffer = coordinator.previewBufferState(acquired.ref, pending.values)
                     publishBuffer(buffer)
@@ -211,54 +263,84 @@ class FramePreviewEngine(
                         delay(POLL_MS)
                     }
                 }
+                allAttempted = pending.isEmpty()
             }
-            if (work.frameCount.get() == count) reason = PreviewEndReason.COMPLETE
+            if (work.frameCount.get() == count ||
+                (allAttempted && work.frameCount.get() > 0 && frameError == null &&
+                    missedFrames == 0 && source?.hadReadError != true)) reason = PreviewEndReason.COMPLETE
             if (work.frameCount.get() == 0 && reason != PreviewEndReason.BYTE_BUDGET) {
                 frameError?.let { throw it }
-                if (source?.lastReadError != null) throw IOException("No frames decoded from the HTTP source")
+                throw IOException("The system decoder returned no frames")
             }
         } catch (error: TimeoutCancellationException) {
             reason = PreviewEndReason.DEADLINE
             DiagnosticLog.w("BtPreview", "$stage timed out · ${DiagnosticLog.errorSummary(error)}")
-            if (work.frameCount.get() == 0) failure = previewFailure(stage, error, source)
+            if (work.frameCount.get() == 0) failure = previewFailure(stage, error, source, extension)
         } catch (_: CancellationException) {
             reason = if (work.timeoutHint != null) PreviewEndReason.DEADLINE else PreviewEndReason.CANCELLED
         } catch (error: Exception) {
             if (!currentCoroutineContext().isActive || work.timeoutHint != null) {
                 reason = if (work.timeoutHint != null) PreviewEndReason.DEADLINE else PreviewEndReason.CANCELLED
             } else {
-                val detail = previewFailure(stage, error, source)
+                val detail = previewFailure(stage, error, source, extension)
                 DiagnosticLog.w("BtPreview", requireNotNull(detail.message))
                 if (work.frameCount.get() == 0) failure = detail
             }
         } finally {
             withContext(NonCancellable) {
-                watchdog?.cancelAndJoin()
-                work.cancelReads()
-                ticket?.let { acquired ->
+                val snapshot = (mutableState.value as? PreviewState.Running)?.job
+                val directoryToSave = cacheDirectory
+                try {
                     try {
-                        val buffer = coordinator.previewBufferState(acquired.ref)
-                        publishBuffer(buffer)
-                        if (reason == PreviewEndReason.PIECE_UNAVAILABLE && buffer.budgetExhausted) {
-                            reason = PreviewEndReason.BYTE_BUDGET
-                            if (stage == "抽帧") failure = null
+                        watchdog?.cancelAndJoin()
+                        work.cancelReads()
+                        ticket?.let { acquired ->
+                            try {
+                                val buffer = coordinator.previewBufferState(acquired.ref)
+                                publishBuffer(buffer)
+                                if (reason == PreviewEndReason.PIECE_UNAVAILABLE && buffer.budgetExhausted) {
+                                    reason = PreviewEndReason.BYTE_BUDGET
+                                    if (stage == "抽帧") failure = null
+                                }
+                            } catch (error: Exception) {
+                                DiagnosticLog.i("BtPreview", "Final buffer state unavailable · ${DiagnosticLog.errorSummary(error)}")
+                            }
+                        }
+                    } finally {
+                        // Release in order: ticket, decoder, local payload. Each step runs even if an earlier one throws.
+                        try {
+                            ticket?.let { streams.revokeTicket(it.ticket.playbackSessionId) }
+                        } catch (error: Exception) {
+                            DiagnosticLog.w("BtPreview", "Ticket revoke failed · ${DiagnosticLog.errorSummary(error)}")
+                        } finally {
+                            try {
+                                backend?.close()
+                            } catch (error: Exception) {
+                                DiagnosticLog.w("BtPreview", "Decoder close failed · ${DiagnosticLog.errorSummary(error)}")
+                            } finally {
+                                try {
+                                    localRef?.close()
+                                } catch (error: Exception) {
+                                    DiagnosticLog.w("BtPreview", "Local payload release failed · ${DiagnosticLog.errorSummary(error)}")
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    // Resources are released first, then the cache is written, and the final state is set last.
+                    val job = (mutableState.value as? PreviewState.Running)?.job ?: snapshot ?: PreviewJobState(file)
+                    try {
+                        if (!cacheHit && directoryToSave != null && job.frames.isNotEmpty()) {
+                            PreviewFrameCache.write(directoryToSave, job.frames, reason == PreviewEndReason.COMPLETE)
+                            coordinator.previewFramesSaved(file)
                         }
                     } catch (error: Exception) {
-                        DiagnosticLog.i("BtPreview", "Final buffer state unavailable · ${DiagnosticLog.errorSummary(error)}")
+                        DiagnosticLog.w("BtPreview", "Frame cache write failed · ${DiagnosticLog.errorSummary(error)}")
                     } finally {
-                        streams.revokeTicket(acquired.ticket.playbackSessionId)
+                        mutableState.value = failure?.let { PreviewState.Failed(file, it) }
+                            ?: PreviewState.Finished(job.copy(endReason = reason, statusHint = work.timeoutHint ?: job.statusHint))
                     }
                 }
-                try {
-                    backend?.close()
-                } catch (error: Exception) {
-                    DiagnosticLog.w("BtPreview", "Decoder close failed · ${DiagnosticLog.errorSummary(error)}")
-                } finally {
-                    localRef?.close()
-                }
-                val state = (mutableState.value as PreviewState.Running).job
-                mutableState.value = failure?.let { PreviewState.Failed(file, it) }
-                    ?: PreviewState.Finished(state.copy(endReason = reason, statusHint = work.timeoutHint ?: state.statusHint))
             }
         }
     }
@@ -267,13 +349,22 @@ class FramePreviewEngine(
         var lastProgress = System.nanoTime()
         var frames = 0
         var downloaded: Long? = null
+        var progressCheckFailed = false
         while (true) {
             delay(POLL_MS)
             val now = System.nanoTime()
             val buffer = try {
-                ref?.let { coordinator.previewBufferState(it) }
+                ref?.let { coordinator.previewBufferState(it) }.also { progressCheckFailed = false }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (_: PieceUnavailable) {
-                return
+                null
+            } catch (error: Exception) {
+                if (!progressCheckFailed) {
+                    DiagnosticLog.w("BtPreview", "Progress check failed · ${DiagnosticLog.errorSummary(error)}")
+                    progressCheckFailed = true
+                }
+                null
             }
             buffer?.let(::publishBuffer)
             val frameCount = work.frameCount.get()
@@ -281,7 +372,7 @@ class FramePreviewEngine(
                 lastProgress = now
             }
             frames = frameCount
-            downloaded = buffer?.downloadedBytes
+            if (buffer != null) downloaded = buffer.downloadedBytes
             val hint = when {
                 now - deadline >= 0 -> "预览达到 5 分钟安全时限。"
                 ref != null && now - lastProgress >= STALL_NS -> "连续 25 秒没有收到新数据或画面。"
@@ -310,10 +401,17 @@ class FramePreviewEngine(
         }
     }
 
-    private fun previewFailure(stage: String, error: Throwable, source: RangePreviewDataSource?): EngineError {
+    private fun previewFailure(
+        stage: String, error: Throwable, source: RangePreviewDataSource?, extension: String,
+    ): EngineError {
         val summary = DiagnosticLog.errorSummary(error)
         val readFailure = source?.lastReadError?.takeUnless { it == summary }
         val detail = if (readFailure == null) summary else "$summary · $readFailure"
+        if (source?.lastReadError == null && source?.hadReadError != true &&
+            error !is TimeoutCancellationException &&
+            (error is UnsupportedPreviewFormat ||
+                ((stage == "打开解码器" || stage == "抽帧") && extension in PLATFORM_LIMITED_CONTAINERS))
+        ) return EngineError("PREVIEW_UNSUPPORTED", "系统解码器无法预览此视频（$detail）。请尝试直接播放。")
         val hint = if (source == null) "检查视频格式或本地文件" else "等待下载更多分片后重试，或尝试直接播放"
         return EngineError("PREVIEW_DECODER", "$stage 失败（$detail）。$hint。")
     }
@@ -345,13 +443,15 @@ class FramePreviewEngine(
         lateinit var job: Job
         val input = AtomicReference<RangePreviewDataSource?>()
         val frameCount = AtomicInteger()
+        val started = AtomicBoolean()
         @Volatile var playbackSessionId: String? = null
         @Volatile var timeoutHint: String? = null
-        fun cancelReads() { input.get()?.close() }
+        fun cancelReads() { input.getAndSet(null)?.close() }
     }
 
     private companion object {
         const val POLL_MS = 250L
+        val PLATFORM_LIMITED_CONTAINERS = setOf("avi", "flv", "rmvb", "wmv", "vob")
         const val STALL_NS = 25_000_000_000L
         fun timeLeftMs(deadline: Long) = ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(1)
         fun samplePoint(length: Long, index: Int, count: Int) =
@@ -364,12 +464,42 @@ private class RangePreviewDataSource(
     private val url: String,
     private val sizeBytes: Long,
     private val deadline: Long,
+    private val cache: PreviewBlockCache,
+    private val pieceLength: Long,
+    private val fileOffsetInPiece: Long,
 ) : PreviewDataSource() {
     private val closed = AtomicBoolean()
     private val pending = AtomicReference<Call?>()
     @Volatile var lastReadError: String? = null
         private set
+    // Set on any failed read and never cleared; lastReadError is reset per frame, this one lives for the whole round.
+    @Volatile var hadReadError = false
+        private set
     @Volatile private var readDeadline = deadline
+    private var framePieces: MutableSet<Long>? = null
+
+    init {
+        require(pieceLength > 0)
+    }
+
+    private fun pieceAt(position: Long) = position / pieceLength +
+        (position % pieceLength + fileOffsetInPiece) / pieceLength
+
+    @Synchronized
+    fun beginFrameRead() {
+        lastReadError = null
+        framePieces = linkedSetOf()
+    }
+
+    @Synchronized
+    fun logFrameRead(index: Int, positionUs: Long, plannedOffset: Long) {
+        val actual = framePieces.orEmpty()
+        val first = pieceAt(plannedOffset)
+        val planned = first..minOf(first + 1, pieceAt(sizeBytes - 1))
+        val hits = actual.intersect(planned).size
+        DiagnosticLog.i("BtPreview", "Frame index=$index targetUs=$positionUs relativePieces=$actual planned=$planned hits=$hits")
+        framePieces = null
+    }
 
     override fun setReadDeadline(deadlineNs: Long) { readDeadline = minOf(deadline, deadlineNs) }
 
@@ -377,9 +507,16 @@ private class RangePreviewDataSource(
 
     @Synchronized
     override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-        if (position >= sizeBytes) return -1
-        if (size == 0) return 0
-        val count = minOf(size.toLong(), sizeBytes - position, 256L * 1024).toInt()
+        if (closed.get()) {
+            lastReadError = "IOException: Preview source closed"
+            hadReadError = true
+            throw IOException("Preview source closed")
+        }
+        if (position in 0 until sizeBytes && size > 0) framePieces?.add(pieceAt(position))
+        return cache.read(position, buffer, offset, size, ::load)
+    }
+
+    private fun load(position: Long, count: Int, buffer: ByteArray, offset: Int): Int {
         val last = position + count - 1
         val request = Request.Builder().url(url).header("Range", "bytes=$position-$last").build()
         while (!closed.get() && System.nanoTime() - readDeadline < 0) {
@@ -387,6 +524,7 @@ private class RangePreviewDataSource(
             readRange(request, position, last, buffer, offset)?.let { return it }
         }
         lastReadError = "IOException: Preview read timed out"
+        hadReadError = true
         throw IOException("Preview read timed out")
     }
 
@@ -420,6 +558,7 @@ private class RangePreviewDataSource(
             }
         } catch (error: IOException) {
             lastReadError = DiagnosticLog.errorSummary(error)
+            hadReadError = true
             throw error
         } finally {
             pending.compareAndSet(call, null)

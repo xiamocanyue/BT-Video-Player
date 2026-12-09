@@ -10,7 +10,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
-enum class PieceUse { PLAYBACK, PROBE, PREVIEW }
+enum class PieceUse { PLAYBACK, PROBE, PREVIEW, VERIFIED_ONLY }
 
 enum class PieceFailure { UNAVAILABLE, BUDGET, DEADLINE }
 
@@ -70,6 +70,11 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
     /**
      * Reads at most one verified Piece. A positive request at EOF returns zero.
      * The consumer may suspend while writing the data. Its slot remains reserved until it exits.
+     *
+     * [onWaiting] (V7-37), when given, receives the pending result right after the waiter is created and before it is
+     * registered with the coordinator. The caller may complete that result exceptionally to end the wait early: the
+     * await then throws that exception exactly as it does for a failure reported by the coordinator or for a timeout
+     * path, and the read is always released in the finally block. It is not called for a zero-length EOF read.
      */
     suspend fun withPiece(
         ref: TorrentReadRef,
@@ -78,6 +83,7 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
         use: PieceUse = PieceUse.PLAYBACK,
         seekGeneration: Long = 0,
         bitrateBitsPerSecond: Long? = null,
+        onWaiting: ((CompletableDeferred<PieceSlice>) -> Unit)? = null,
         consume: suspend (PieceSlice) -> Unit,
     ): Int {
         require(localOffset in 0..ref.sizeBytes && length > 0)
@@ -90,6 +96,7 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
                 if (leftMs <= 0) throw PieceUnavailable("Preview deadline reached", PieceFailure.DEADLINE)
                 minOf(25_000, leftMs)
             } else if (use == PieceUse.PLAYBACK) 30_000L else 12_000L
+            onWaiting?.invoke(waiter.result)
             val slice = withTimeout(timeLeft) {
                 coordinator.registerRead(waiter)
                 waiter.result.await()
@@ -120,16 +127,31 @@ internal class PiecePool {
     class Slot(val readKey: NativeReadKey, val bytes: ByteArray, val initialUse: PieceUse) {
         val consumers = mutableSetOf<PieceWaiter>()
         var actualSize: Int? = null
+        var idleSinceNs = 0L
     }
 
-    val slots = mutableMapOf<PieceKey, Slot>()
+    // Idle slots are ordered by last release. In-flight and borrowed buffers cannot be evicted.
+    private val retained = linkedMapOf<PieceKey, Slot>()
+    val slots: Map<PieceKey, Slot> get() = retained
     private val alertTargets = ConcurrentHashMap<NativeReadKey, ByteArray>()
 
     fun reserve(key: PieceKey, native: NativeReadKey, size: Int, use: PieceUse): Slot? {
-        if (slots.size == 2 || size > 32 * 1024 * 1024 - slots.values.sumOf { it.bytes.size }) return null
+        require(key !in retained && size > 0)
+        if (size > MAX_BYTES) return null
         if (use == PieceUse.PREVIEW && !canAttachPreview(key)) return null
-        return Slot(native, ByteArray(size), use).also {
-            slots[key] = it
+        val busy = retained.values.filter { it.actualSize == null || it.consumers.isNotEmpty() }
+        if (busy.size >= 2 || size > MAX_BYTES - busy.sumOf { it.bytes.size }) return null
+        while (retained.size >= 2 || size > MAX_BYTES - retained.values.sumOf { it.bytes.size }) {
+            val oldest = retained.entries.first { it.value.actualSize != null && it.value.consumers.isEmpty() }
+            release(oldest.key, oldest.value)
+        }
+        val bytes = try {
+            ByteArray(size)
+        } catch (_: OutOfMemoryError) {
+            throw PieceUnavailable("Unable to allocate BT piece buffer ($size bytes)")
+        }
+        return Slot(native, bytes, use).also {
+            retained[key] = it
             alertTargets[native] = it.bytes
         }
     }
@@ -141,8 +163,28 @@ internal class PiecePool {
             (slot.actualSize == null && slot.initialUse == PieceUse.PREVIEW))
     }
 
+    fun retainIdle(key: PieceKey, slot: Slot, nowNs: Long = System.nanoTime()) {
+        if (slot.consumers.isNotEmpty() || slots[key] !== slot) return
+        val size = slot.actualSize ?: return
+        release(key, slot)
+        if (size > 0) {
+            slot.idleSinceNs = nowNs
+            retained[key] = slot
+        }
+    }
+
+    fun trimIdle(backgrounded: Boolean = false, nowNs: Long = System.nanoTime()) {
+        for ((key, slot) in retained.toMap()) {
+            if (slot.actualSize != null && slot.consumers.isEmpty() &&
+                (backgrounded || nowNs - slot.idleSinceNs >= 60_000_000_000L)
+            ) release(key, slot)
+        }
+    }
+
     fun release(key: PieceKey, slot: Slot) {
-        slots.remove(key, slot)
+        retained.remove(key, slot)
         alertTargets.remove(slot.readKey, slot.bytes)
     }
+
+    private companion object { const val MAX_BYTES = 32 * 1024 * 1024 }
 }

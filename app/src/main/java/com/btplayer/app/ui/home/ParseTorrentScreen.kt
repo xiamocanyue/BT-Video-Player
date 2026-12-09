@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.ContentPaste
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Download
@@ -86,6 +87,7 @@ fun ParseTorrentScreen(
     onBack: () -> Unit,
     onChangeLink: () -> Unit,
     onRetryParse: () -> Unit = {},
+    onStopParse: () -> Unit = {},
     onStartParseMagnet: (String) -> Unit,
     onPickTorrentFile: () -> Unit,
     onPreviewFile: (torrentId: String, fileIndex: Int) -> Unit,
@@ -228,6 +230,7 @@ fun ParseTorrentScreen(
             }
 
             is TorrentParseState.Resolving -> {
+                val diag = parseState.diagnostics
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -236,7 +239,7 @@ fun ParseTorrentScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     ParseDiagnosticsCard(
-                        diagnostics = parseState.diagnostics,
+                        diagnostics = diag,
                         loading = true,
                         errorText = null,
                     )
@@ -250,16 +253,43 @@ fun ParseTorrentScreen(
                                 strokeWidth = 2.dp,
                                 color = palette.accent,
                             )
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
                                 Text(
-                                    text = "正在从 DHT 与公共 Tracker 获取种子元数据...",
+                                    text = if (diag.stillSearching) {
+                                        "仍在搜索，已发现 ${diag.discoveredPeers} 个 Peer"
+                                    } else {
+                                        "正在从 DHT 与公共 Tracker 获取种子元数据..."
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = palette.inkPrimary,
                                 )
                                 Text(
-                                    text = "仅拉取文件目录，不会提前消耗视频流量",
+                                    text = if (diag.stillSearching) {
+                                        "后台继续搜索中（最长 3 分钟），可随时点击停止或直接导入 .torrent"
+                                    } else {
+                                        "仅拉取文件目录，不会提前消耗视频流量"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted,
+                                )
+                            }
+                        }
+                        if (diag.canStop) {
+                            Spacer(Modifier.height(10.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CompactPillButton(
+                                    label = "停止搜索",
+                                    icon = Icons.Outlined.Close,
+                                    primary = diag.stillSearching,
+                                    onClick = onStopParse,
+                                )
+                                CompactPillButton(
+                                    label = "导入 .torrent",
+                                    icon = Icons.Outlined.FolderOpen,
+                                    onClick = onPickTorrentFile,
                                 )
                             }
                         }
@@ -535,6 +565,8 @@ private fun ParseDiagnosticsCard(
             Text(
                 text = when {
                     errorText != null -> errorText
+                    loading && diagnostics.stillSearching ->
+                        "仍在搜索，已发现 ${diagnostics.discoveredPeers} 个 Peer（${diagnostics.elapsedMs / 1000}s）"
                     loading -> "正在拉取元数据（${diagnostics.elapsedMs / 1000}s）"
                     else -> buildString {
                         append("元数据已就绪")

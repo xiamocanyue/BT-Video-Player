@@ -12,7 +12,7 @@ plugins {
 // (or set cmake.dir in local.properties) and pass -PbtplayerUseCmake=true.
 val useCmake = providers.gradleProperty("btplayerUseCmake").map(String::toBoolean).orElse(false).get()
 
-// The published AAR's Android wrapper requires compileSdk 37. M1 consumes its native libraries.
+// Extract only arm64-v8a native .so libraries from the libmpv AAR (excluding its Java wrapper libplayer.so).
 val libmpvNative by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false

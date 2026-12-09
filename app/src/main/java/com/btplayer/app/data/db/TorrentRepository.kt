@@ -40,6 +40,7 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
     suspend fun aliases(torrentId: String) = torrents.aliases(torrentId)
     suspend fun files(torrentId: String) = torrents.files(torrentId)
     suspend fun findHistory(mediaKey: String) = history.find(mediaKey)
+    suspend fun historyForTorrent(torrentId: String) = history.forTorrent(torrentId)
 
     suspend fun findOrCreate(
         kind: HashKind,
@@ -57,7 +58,7 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
                 val torrent = TorrentEntity(
                     torrentId = UUID.randomUUID().toString(),
                     lifecycle = TorrentLifecycle.ADDING,
-                    retention = RetentionIntent.EPHEMERAL,
+                    retention = RetentionIntent.PINNED,
                     userRunIntent = UserRunIntent.PAUSE,
                     storageVolumeId = volumeId,
                     storageGeneration = 0,
@@ -171,6 +172,7 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
                     if (previous == null || entry.updatedAt > previous.updatedAt) {
                         history.upsert(entry.copy(torrentId = survivor.torrentId, mediaKey = key))
                     }
+                    history.delete(entry.mediaKey)
                 }
                 torrents.delete(retired.torrentId)
             }
@@ -187,6 +189,7 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
         identity: TorrentStorageIdentity,
         selectedFileIndices: Set<Int>,
         now: Long,
+        runIntent: UserRunIntent = UserRunIntent.RUN,
     ): Boolean = db.withTransaction {
         val current = findIdentity(identity) ?: return@withTransaction false
         if (current.lifecycle != TorrentLifecycle.READY) return@withTransaction false
@@ -196,7 +199,7 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
         torrents.upsertFiles(files.map { it.copy(selectedForDownload = it.fileIndex in selectedFileIndices) })
         torrents.update(current.copy(
             retention = RetentionIntent.PINNED,
-            userRunIntent = UserRunIntent.RUN,
+            userRunIntent = runIntent,
             updatedAt = now,
         ))
         true
@@ -210,6 +213,17 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
             true
         }
 
+    suspend fun migrateLegacyTorrent(identity: TorrentStorageIdentity, selected: Set<Int>, now: Long) =
+        db.withTransaction {
+            val record = findIdentity(identity) ?: return@withTransaction
+            if (record.retention != RetentionIntent.EPHEMERAL) return@withTransaction
+            val files = torrents.files(record.torrentId)
+            if (files.isNotEmpty()) torrents.upsertFiles(files.map {
+                it.copy(selectedForDownload = !it.isPadding && it.fileIndex in selected)
+            })
+            torrents.update(record.copy(retention = RetentionIntent.PINNED, userRunIntent = UserRunIntent.PAUSE, updatedAt = now))
+        }
+
     suspend fun setMissingCover(identity: TorrentStorageIdentity, path: String, now: Long): Boolean =
         db.withTransaction {
             val current = findIdentity(identity) ?: return@withTransaction false
@@ -218,12 +232,45 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
             true
         }
 
+    /** Clears a cover whose file is gone so it can be rebuilt. Unlike [setMissingCover] the stored path must match. */
+    suspend fun clearMissingCover(identity: TorrentStorageIdentity, path: String, now: Long): Boolean =
+        db.withTransaction {
+            val current = findIdentity(identity) ?: return@withTransaction false
+            if (current.coverPath != path) return@withTransaction false
+            torrents.update(current.copy(coverPath = null, updatedAt = now))
+            true
+        }
+
+    /** Every cover path a torrent row or a history row still points at; the cache sweep must keep these files. */
+    suspend fun referencedCoverPaths(): Set<String> = db.withTransaction {
+        torrents.coverPaths().toSet() + history.coverPaths()
+    }
+
+    /** Re-keys this torrent's history under [newId] in one transaction. On a key conflict the newer entry wins. */
+    suspend fun moveHistoryToTorrent(oldId: String, newId: String) {
+        if (oldId == newId) return
+        db.withTransaction {
+            for (entry in history.forTorrent(oldId)) {
+                val key = PlaybackMediaKey.Bt(newId, requireNotNull(entry.fileIndex)).encoded
+                val previous = history.find(key)
+                if (previous == null || entry.updatedAt > previous.updatedAt) {
+                    history.upsert(entry.copy(torrentId = newId, mediaKey = key))
+                }
+                history.delete(entry.mediaKey)
+            }
+        }
+    }
+
     /** Persist before denying new references and draining native readers. */
-    suspend fun markDeleting(identity: TorrentStorageIdentity, now: Long): Boolean = db.withTransaction {
+    suspend fun markDeleting(identity: TorrentStorageIdentity, now: Long, forget: Boolean = false): Boolean = db.withTransaction {
         val current = findIdentity(identity) ?: return@withTransaction false
-        if (current.lifecycle == TorrentLifecycle.DELETED) return@withTransaction false
-        if (current.lifecycle != TorrentLifecycle.DELETING) {
-            torrents.update(current.copy(lifecycle = TorrentLifecycle.DELETING, updatedAt = now))
+        if (current.lifecycle == TorrentLifecycle.DELETED && !forget) return@withTransaction false
+        if (current.lifecycle != TorrentLifecycle.DELETING || (forget && !current.forgetRequested)) {
+            torrents.update(current.copy(
+                lifecycle = if (current.lifecycle == TorrentLifecycle.DELETED) current.lifecycle else TorrentLifecycle.DELETING,
+                forgetRequested = forget || current.forgetRequested,
+                updatedAt = now,
+            ))
         }
         true
     }
@@ -262,7 +309,7 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
     suspend fun prepareRedownload(identity: TorrentStorageIdentity, now: Long): TorrentStorageIdentity? =
         db.withTransaction {
             val current = findIdentity(identity) ?: return@withTransaction null
-            if (current.lifecycle != TorrentLifecycle.DELETED) return@withTransaction null
+            if (current.lifecycle != TorrentLifecycle.DELETED || current.forgetRequested) return@withTransaction null
             torrents.update(current.copy(
                 lifecycle = if (current.metadataRef == null) TorrentLifecycle.ADDING else TorrentLifecycle.READY,
                 userRunIntent = UserRunIntent.RUN,
@@ -284,8 +331,19 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
     suspend fun saveHistory(entry: PlaybackHistoryEntity): Boolean = db.withTransaction {
         val current = history.find(entry.mediaKey)
         if (current != null && current.updatedAt > entry.updatedAt) return@withTransaction false
-        history.upsert(entry)
+        if (entry.torrentId != null) {
+            val owner = torrents.find(entry.torrentId) ?: return@withTransaction false
+            if (owner.lifecycle != TorrentLifecycle.READY || owner.forgetRequested) return@withTransaction false
+        }
+        history.upsert(entry.copy(torrentMagnet = entry.torrentMagnet ?: current?.torrentMagnet))
         true
+    }
+
+    suspend fun archiveTorrentHistory(torrentId: String, magnet: String?, covers: Map<String, String?>) = db.withTransaction {
+        for (entry in history.forTorrent(torrentId)) {
+            val cover = if (entry.mediaKey in covers) covers[entry.mediaKey] else entry.coverPath
+            history.upsert(entry.copy(coverPath = cover, torrentMagnet = magnet ?: entry.torrentMagnet))
+        }
     }
 
     suspend fun deleteHistory(mediaKey: String) {

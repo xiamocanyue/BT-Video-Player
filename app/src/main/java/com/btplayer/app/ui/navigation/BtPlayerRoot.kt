@@ -173,7 +173,7 @@ fun BtPlayerRoot(
                     onPauseAllDownloads = viewModel::pauseAllDownloads,
                     onResumeAllDownloads = viewModel::resumeAllDownloads,
                     onStopNetwork = viewModel::stopNetwork,
-                    onCleanVideoData = viewModel::cleanVideoData,
+                    onDeleteTask = viewModel::forgetTorrent,
                     onRedownloadTask = viewModel::redownloadTask,
                 )
             }
@@ -221,11 +221,28 @@ fun BtPlayerRoot(
                 )
             }
 
-            composable(MainTab.HISTORY.route) {
+            composable(MainTab.HISTORY.route) { entry ->
+                val historyScope = rememberCoroutineScope()
+                val readdingMediaKey by viewModel.readdingHistoryMediaKey.collectAsState()
+                val activeTorrentIds = remember(cards) { cards.map { it.torrentId }.toSet() }
                 HistoryScreen(
                     items = history,
+                    activeTorrentIds = activeTorrentIds,
+                    readdingMediaKey = readdingMediaKey,
                     onResumeItem = { item ->
                         onOpenPlayer(item.target, item.title, item.positionMs)
+                    },
+                    onReaddAndResumeItem = { item ->
+                        historyScope.launch {
+                            val playback = viewModel.readdFromHistory(item)
+                            if (playback != null && navController.currentBackStackEntry == entry) {
+                                onOpenPlayer(
+                                    PlaybackTarget.Torrent(playback.file),
+                                    item.title,
+                                    playback.positionMs,
+                                )
+                            }
+                        }
                     },
                     onDeleteItem = viewModel::deleteHistory,
                     onClearAll = viewModel::clearAllHistory,
@@ -249,28 +266,27 @@ fun BtPlayerRoot(
                     onOpenSubtitleSources = {
                         viewModel.emitMessage("在线字幕多源管理将在 Phase 2 接入，当前已支持内封与本地 UTF-8/ZIP 外挂字幕")
                     },
+                    engineDiagnosticsFlow = viewModel.engineDiagnostics,
+                    cards = cards,
                 )
             }
 
             composable(SecondaryRoutes.STORAGE_CLEANUP) {
-                val ephemeralCount = cards.count {
-                    it.retention == RetentionIntent.EPHEMERAL && it.lifecycle != TorrentLifecycle.DELETED
-                }
                 val pinnedTasks = cards.filter {
-                    it.retention == RetentionIntent.PINNED &&
+                    it.inDownloadList &&
+                        it.retention == RetentionIntent.PINNED &&
                         it.lifecycle !in setOf(TorrentLifecycle.DELETED, TorrentLifecycle.DELETING)
                 }
                 val cleanedTasks = cards.filter {
-                    it.retention == RetentionIntent.PINNED && it.lifecycle == TorrentLifecycle.DELETED
+                    it.inDownloadList &&
+                        it.retention == RetentionIntent.PINNED && it.lifecycle == TorrentLifecycle.DELETED
                 }
                 StorageCleanupScreen(
                     summary = storageSummary,
-                    ephemeralTorrentCount = ephemeralCount,
                     pinnedTasks = pinnedTasks,
                     cleanedTasks = cleanedTasks,
                     onBack = { navController.popBackStack() },
                     onRefresh = viewModel::refreshStorageSummary,
-                    onClearEphemeralPayloads = viewModel::clearEphemeralPayloads,
                     onClearAllPinnedPayloads = viewModel::clearAllPinnedPayloads,
                     onCleanTaskData = viewModel::cleanVideoData,
                     onRedownloadTask = viewModel::redownloadTask,
@@ -292,6 +308,7 @@ fun BtPlayerRoot(
                     onBack = { navController.popBackStack() },
                     onChangeLink = viewModel::resetParse,
                     onRetryParse = viewModel::retryLastParse,
+                    onStopParse = viewModel::stopCurrentParse,
                     onStartParseMagnet = viewModel::startParseMagnet,
                     onPickTorrentFile = {
                         picker.launch(arrayOf("application/x-bittorrent", "application/x-torrent", "application/octet-stream", "*/*"))
@@ -352,7 +369,10 @@ fun BtPlayerRoot(
                         viewModel.exportSingleFileToDownloads(taskTitle, file)
                     },
                     onAddFileToDownload = { fileIndex ->
-                        viewModel.pinSingleFileDownload(torrentId, fileIndex)
+                        viewModel.setFileSelected(torrentId, fileIndex, true) { refresh++ }
+                    },
+                    onRemoveFileFromDownload = { fileIndex ->
+                        viewModel.setFileSelected(torrentId, fileIndex, false) { refresh++ }
                     },
                 )
             }

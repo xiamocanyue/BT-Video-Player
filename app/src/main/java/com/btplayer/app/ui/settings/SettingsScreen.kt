@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,6 +53,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -76,21 +78,47 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.RunBlockReason
+import com.btplayer.app.core.model.TorrentEngineDiagnostics
+import com.btplayer.app.core.model.TorrentFocusReason
+import com.btplayer.app.core.model.TorrentPauseReason
 import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.data.settings.ProxyMode
 import com.btplayer.app.data.settings.ThemeMode
 import com.btplayer.app.domain.StorageCleanupSummary
+import com.btplayer.app.domain.TorrentCardUiModel
 import com.btplayer.app.ui.components.BtSectionCard
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
+import com.btplayer.app.ui.components.formatSpeed
 import com.btplayer.app.ui.theme.AccentPresets
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
-private val UPLOAD_LIMIT_PRESETS = listOf(0 to "不限", 256 to "256K", 512 to "512K", 1024 to "1M", 2048 to "2M")
-private val TEMP_CACHE_PRESETS_GB = listOf(1L, 2L, 4L, 8L)
+// Engine rate() converts kbps * 1000 / 8 -> bytes/sec, so 16_000 kbps = 2 MB/s.
+private val UPLOAD_LIMIT_PRESETS = listOf(
+    0 to "不限",
+    4_000 to "500 KB/s",
+    8_000 to "1 MB/s",
+    16_000 to "2 MB/s",
+    40_000 to "5 MB/s",
+)
+
+private fun formatUploadLimitLabel(kbps: Int): String {
+    if (kbps <= 0) return "不限"
+    UPLOAD_LIMIT_PRESETS.firstOrNull { it.first == kbps }?.second?.let { return it }
+    val bytesPerSec = kbps.toLong() * 1_000L / 8L
+    return if (bytesPerSec >= 1_000_000L) {
+        String.format(Locale.US, "%.1f MB/s", bytesPerSec / 1_000_000.0)
+    } else {
+        "${(bytesPerSec / 1_000L).coerceAtLeast(1L)} KB/s"
+    }
+}
 
 @Composable
 fun SettingsScreen(
@@ -102,6 +130,8 @@ fun SettingsScreen(
     onOpenShareReceive: () -> Unit,
     onOpenSourceRules: () -> Unit,
     onOpenSubtitleSources: () -> Unit,
+    engineDiagnosticsFlow: StateFlow<TorrentEngineDiagnostics> = remember { MutableStateFlow(TorrentEngineDiagnostics()) },
+    cards: List<TorrentCardUiModel> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalBtPalette.current
@@ -298,8 +328,7 @@ fun SettingsScreen(
 
         // BT Engine Protection & Speed Limits (Phase 1 mandatory controls)
         item(key = "bt-protection") {
-            val upload = UPLOAD_LIMIT_PRESETS.firstOrNull { it.first == settings.uploadLimitKbps }?.second
-                ?: "${settings.uploadLimitKbps}K"
+            val upload = formatUploadLimitLabel(settings.uploadLimitKbps)
             CollapsibleSettingsCard(
                 title = "BT 下载与流量保护",
                 summary = "仅 Wi-Fi ${if (settings.wifiOnlyDownload) "开" else "关"} · 上传 $upload · " +
@@ -331,9 +360,14 @@ fun SettingsScreen(
                 )
 
                 HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 10.dp))
-                Text("上传速率上限", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                Text("上传速率上限（当前：$upload）", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
                 Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                ) {
                     UPLOAD_LIMIT_PRESETS.forEach { (kbps, label) ->
                         FilterChipPill(
                             label = label,
@@ -342,35 +376,27 @@ fun SettingsScreen(
                         )
                     }
                 }
-
-                Spacer(Modifier.height(12.dp))
-                Text("临时流播缓存配额（LRU 实际磁盘占用）", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    TEMP_CACHE_PRESETS_GB.forEach { gb ->
-                        val bytes = gb * 1024L * 1024L * 1024L
-                        FilterChipPill(
-                            label = "$gb GiB",
-                            selected = settings.tempStreamMaxBytes == bytes,
-                            onClick = { onUpdateSettings { it.copy(tempStreamMaxBytes = bytes) } },
-                        )
-                    }
-                }
             }
         }
 
         // Network Proxy & DoH
         item(key = "network") {
-            val proxy = if (settings.proxyMode == ProxyMode.DIRECT) "直连" else "${settings.proxyMode.name} 代理"
+            val proxy = if (settings.proxyMode == ProxyMode.DIRECT) "直连" else "${settings.proxyMode.name}（仅 HTTP）"
             val doh = if (settings.dohEnabled && settings.dohUrl.isNotBlank()) "开启" else "关闭"
             CollapsibleSettingsCard(title = "网络、代理与 DoH", summary = "$proxy · DoH $doh") {
                 SettingsValueRow(
-                    title = "自定义代理",
+                    title = "自定义代理（仅作用于 HTTP）",
                     subtitle = when (settings.proxyMode) {
-                        ProxyMode.DIRECT -> "直连（127.0.0.1 本地流始终绕过代理）"
-                        else -> "${settings.proxyMode.name} · ${settings.proxyHost}:${settings.proxyPort}"
+                        ProxyMode.DIRECT -> "直连（代理目前仅作用于 HTTP，不作用于 BT 流量）"
+                        else -> "${settings.proxyMode.name} · ${settings.proxyHost}:${settings.proxyPort}（仅 HTTP）"
                     },
                     onClick = { showProxyDialog = true },
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "说明：当前代理仅作用于 HTTP 请求（规则/封面/字幕），不作用于 BT/P2P 流量；127.0.0.1 本地流始终直连。",
+                    fontSize = 11.sp,
+                    color = palette.inkMuted,
                 )
                 HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 8.dp))
                 SettingsValueRow(
@@ -404,15 +430,21 @@ fun SettingsScreen(
         item(key = "diagnostics") {
             BtSectionCard {
                 SettingsValueRow(
-                    title = "诊断与崩溃日志",
-                    subtitle = "近期应用日志与系统进程退出记录",
+                    title = "BT 引擎诊断与崩溃日志",
+                    subtitle = "实时端口/DHT/入站/Tracker/暂停原因 与 近期日志",
                     onClick = { showDiagnostics = true },
                 )
             }
         }
     }
 
-    if (showDiagnostics) DiagnosticLogDialog(onDismiss = { showDiagnostics = false })
+    if (showDiagnostics) {
+        DiagnosticLogDialog(
+            engineDiagnosticsFlow = engineDiagnosticsFlow,
+            cards = cards,
+            onDismiss = { showDiagnostics = false },
+        )
+    }
     if (showProxyDialog) {
         ProxyConfigDialog(
             current = settings,
@@ -438,22 +470,37 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun DiagnosticLogDialog(onDismiss: () -> Unit) {
+private fun DiagnosticLogDialog(
+    engineDiagnosticsFlow: StateFlow<TorrentEngineDiagnostics>,
+    cards: List<TorrentCardUiModel>,
+    onDismiss: () -> Unit,
+) {
     val context = LocalContext.current
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
-    var report by remember { mutableStateOf<String?>(null) }
+    val engineDiag by engineDiagnosticsFlow.collectAsState()
+    var logReport by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(context) {
-        report = withContext(Dispatchers.IO) { DiagnosticLog.report(context.applicationContext) }
+        logReport = withContext(Dispatchers.IO) { DiagnosticLog.report(context.applicationContext) }
     }
+    val titleMap = remember(cards) { cards.associate { it.torrentId to it.title.ifBlank { it.code ?: it.torrentId } } }
+    val engineSection = remember(engineDiag, titleMap) { formatEngineDiagnosticsReport(engineDiag, titleMap) }
+    val fullReport = remember(engineSection, logReport) {
+        buildString {
+            append(engineSection)
+            append("\n\n")
+            append(logReport ?: "正在读取近期日志…")
+        }
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("诊断与崩溃日志") },
+        title = { Text("BT 引擎诊断与日志") },
         text = {
             SelectionContainer {
                 Text(
-                    report ?: "正在读取日志…",
-                    modifier = Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    text = fullReport,
+                    modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                 )
@@ -461,15 +508,73 @@ private fun DiagnosticLogDialog(onDismiss: () -> Unit) {
         },
         confirmButton = {
             TextButton(
-                enabled = report != null,
                 onClick = {
-                    val text = report ?: return@TextButton
-                    scope.launch { clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BT Player 诊断日志", text))) }
+                    scope.launch {
+                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BT Player 诊断日志", fullReport)))
+                    }
                 },
-            ) { Text("复制日志") }
+            ) { Text("复制全部") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )
+}
+
+private fun formatEngineDiagnosticsReport(
+    diag: TorrentEngineDiagnostics,
+    titles: Map<String, String>,
+): String = buildString {
+    appendLine("BT 引擎实时诊断")
+    val portText = when {
+        diag.listenPort == null -> "未绑定"
+        diag.systemAssignedListenPort -> "${diag.listenPort}（系统分配）"
+        else -> "${diag.listenPort}（持久化固定端口）"
+    }
+    appendLine("监听端口：$portText")
+    appendLine("入站连接累计：${diag.incomingConnections} · DHT 节点：${diag.dhtNodes ?: "未启动"}")
+    if (diag.torrents.isEmpty()) {
+        append("活跃任务：0")
+        return@buildString
+    }
+    appendLine("活跃任务 (${diag.torrents.size})：")
+    diag.torrents.forEachIndexed { idx, task ->
+        val name = titles[task.torrentId] ?: task.torrentId.take(12)
+        val totalTrackers = task.trackerSuccesses + task.trackerFailures
+        val trackerRate = if (totalTrackers > 0) "${task.trackerSuccesses * 100 / totalTrackers}%" else "—"
+        val swarmText = buildString {
+            append("Peer ${task.transfer.connectedPeers}")
+            task.swarmPeers?.let { append("/种群$it") }
+            append(" · Seed ${task.connectedSeeds}")
+            task.swarmSeeds?.let { append("/种群$it") }
+        }
+        val focusText = if (task.focusReasons.isEmpty()) "常规"
+        else task.focusReasons.joinToString("+") { reason ->
+            when (reason) {
+                TorrentFocusReason.PLAYBACK -> "播放"
+                TorrentFocusReason.PROBE -> "探测"
+                TorrentFocusReason.PREVIEW -> "预览"
+                TorrentFocusReason.SETTLING -> "聚焦缓冲"
+            }
+        }
+        val pauseText = when {
+            task.networkBlock == RunBlockReason.WIFI_REQUIRED -> "已因仅 Wi-Fi 设置暂停"
+            task.networkBlock == RunBlockReason.INSUFFICIENT_SPACE -> "磁盘空间不足暂停"
+            task.networkBlock == RunBlockReason.STORAGE_UNAVAILABLE -> "存储卷不可用暂停"
+            task.networkBlock == RunBlockReason.FOREGROUND_LIMIT -> "Android 15 后台 6h 限额暂停"
+            task.networkBlock == RunBlockReason.NETWORK_STOPPED -> "已停止联网"
+            task.pauseReason == TorrentPauseReason.USER_PAUSED -> "用户暂停"
+            task.pauseReason == TorrentPauseReason.COMPLETE -> "已下完停种"
+            task.pauseReason == TorrentPauseReason.NATIVE_ERROR -> "原生错误暂停"
+            task.pauseReason == TorrentPauseReason.NO_DEMAND -> "无活跃需求"
+            task.pauseReason == TorrentPauseReason.NETWORK_POLICY -> "网络策略暂停"
+            else -> "运行中"
+        }
+        appendLine("${idx + 1}. $name")
+        appendLine("   速率：↓${formatSpeed(task.transfer.downloadBytesPerSecond)}  ↑${formatSpeed(task.transfer.uploadBytesPerSecond)}")
+        appendLine("   节点：$swarmText · 入站:${if (task.hasIncoming) "有" else "无"} · WebSeed:${task.webSeedCount}")
+        appendLine("   Tracker：${task.trackerSuccesses}✓/${task.trackerFailures}✗ ($trackerRate) · 在途读片:${task.pendingPieceReads}")
+        append("   状态：$pauseText · 聚焦:$focusText")
+        if (idx != diag.torrents.lastIndex) appendLine()
+    }
 }
 
 @Composable
@@ -654,7 +759,7 @@ private fun ProxyConfigDialog(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "提示：Chromium WebView 仅支持无认证 SOCKS5 或 HTTP CONNECT；127.0.0.1 本地流始终直连。",
+                        text = "提示：当前代理仅作用于 HTTP 请求，不作用于 BT/P2P 流量；Chromium WebView 仅支持无认证 SOCKS5 或 HTTP CONNECT；127.0.0.1 本地流始终直连。",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

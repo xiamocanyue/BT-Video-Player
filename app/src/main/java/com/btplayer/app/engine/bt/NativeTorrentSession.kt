@@ -1,13 +1,17 @@
 package com.btplayer.app.engine.bt
 
+import android.system.OsConstants
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.HashKind
 import com.btplayer.app.core.model.TorrentHashAlias
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AlertListener
 import org.libtorrent4j.Hex
 import org.libtorrent4j.InfoHash
+import org.libtorrent4j.Operation
 import org.libtorrent4j.SessionHandle
 import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
@@ -18,6 +22,8 @@ import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
 import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.alerts.FileErrorAlert
+import org.libtorrent4j.alerts.IncomingConnectionAlert
+import org.libtorrent4j.alerts.ListenFailedAlert
 import org.libtorrent4j.alerts.ReadPieceAlert
 import org.libtorrent4j.alerts.SaveResumeDataAlert
 import org.libtorrent4j.alerts.TorrentAlert
@@ -32,6 +38,7 @@ import org.libtorrent4j.swig.libtorrent
 import org.libtorrent4j.swig.session_params
 import org.libtorrent4j.swig.settings_pack
 import org.libtorrent4j.swig.status_flags_t
+import org.libtorrent4j.swig.torrent_handle
 
 internal sealed interface NativeEvent {
     val handleId: Long
@@ -41,7 +48,98 @@ internal sealed interface NativeEvent {
     data class Removed(val generation: Long) : NativeEvent {
         override val handleId = 0L
     }
+    data class ListenPortBusy(val port: Int) : NativeEvent {
+        override val handleId = 0L
+    }
     data class Signal(override val handleId: Long, val type: AlertType, val detail: String? = null) : NativeEvent
+}
+
+/**
+ * V7-27: the libtorrent session keys this file writes explicitly, collected in one place.
+ *
+ * Keys not listed here (and not written by [NativeTorrentSession.networkSettings]) stay at libtorrent defaults.
+ * Defaults quoted below come from src/settings_pack.cpp at libtorrent commit 24a3adf, the submodule pin of
+ * libtorrent4j v2.1.0-39 (libtorrent 2.1 development line, not RC_2_0).
+ *
+ * Keys whose value depends on state are still written by NativeTorrentSession itself and are not tunable here:
+ * listen_interfaces, outgoing_interfaces, dht_bootstrap_nodes, announce_to_all_trackers, announce_to_all_tiers,
+ * upload_rate_limit, download_rate_limit, enable_outgoing_utp, enable_incoming_utp, enable_outgoing_tcp,
+ * enable_incoming_tcp, enable_upnp, enable_natpmp, enable_dht, enable_lsd, alert_mask,
+ * max_metadata_size (MAX_TORRENT_BYTES). The upload default stays NativeTorrentSession.DEFAULT_UPLOAD_KBPS.
+ */
+internal object SessionTuning {
+    /**
+     * Master switch for the candidate values in [applyCandidates]. 【待测速】
+     * false: none of the candidate keys is written and libtorrent keeps its defaults, so the generated
+     * settings_pack is identical to the one before V7-27.
+     */
+    const val APPLY_V7_27_TUNING = false
+
+    // ---- Keys written today; the values are unchanged by V7-27. ----
+
+    /** settings_pack `alert_queue_size`, currently 4096 (SettingsPack.alertQueueSize). */
+    const val ALERT_QUEUE_SIZE = 4096
+
+    /** settings_pack `stop_tracker_timeout`, currently 1 second (SettingsPack.stopTrackerTimeout). */
+    const val STOP_TRACKER_TIMEOUT_SECONDS = 1
+
+    /** settings_pack `in_enc_policy` and `out_enc_policy`, currently 1 (pe_enabled: encrypt when possible, plaintext still allowed). */
+    const val ENCRYPTION_POLICY = 1
+
+    /** settings_pack `max_retry_port_bind`, currently 0. */
+    const val MAX_RETRY_PORT_BIND = 0
+
+    /** settings_pack `listen_system_port_fallback`, currently false. */
+    const val LISTEN_SYSTEM_PORT_FALLBACK = false
+
+    /** settings_pack `enable_ip_notifier`, currently false. */
+    const val ENABLE_IP_NOTIFIER = false
+
+    /** settings_pack `ssrf_mitigation`, currently true. */
+    const val SSRF_MITIGATION = true
+
+    // ---- Candidate values, only written when APPLY_V7_27_TUNING is true. All 【待测速】. ----
+
+    /** `connections_limit`: libtorrent default 200. 300 is a phone-sized step; the high_performance_seed preset uses 8000 for seed boxes. */
+    private const val CANDIDATE_CONNECTIONS_LIMIT = 300
+
+    /** `unchoke_slots_limit`: libtorrent default 8. */
+    private const val CANDIDATE_UNCHOKE_SLOTS_LIMIT = 16
+
+    /** `max_out_request_queue`: libtorrent default 500. 1500 is the value in libtorrent's high_performance_seed preset. */
+    private const val CANDIDATE_MAX_OUT_REQUEST_QUEUE = 1_500
+
+    // V7-34 A13: `active_downloads` and `active_limit` are intentionally not candidates. They only limit
+    // auto_managed torrents, and the tasks added by TorrentCoordinator are not auto_managed, so they do nothing.
+
+    /**
+     * `max_queued_disk_bytes`: libtorrent default 1 MiB, 7 MiB in the high_performance_seed preset.
+     * With the posix disk I/O used by start() (async_write writes synchronously and returns false) this is expected
+     * to have little effect. 【待验证】
+     */
+    private const val CANDIDATE_MAX_QUEUED_DISK_BYTES = 7 * 1024 * 1024
+
+    /**
+     * `recv_socket_buffer_size`: libtorrent default 0 (leave the OS value). A non-zero value stops kernel auto-tuning
+     * for those sockets and is capped by the system limit. 不建议开启：会关闭内核自动调优。【待验证】
+     */
+    private const val CANDIDATE_RECV_SOCKET_BUFFER_BYTES = 1024 * 1024
+
+    /** `send_socket_buffer_size`: libtorrent default 0 (leave the OS value). 不建议开启：会关闭内核自动调优。【待验证】 */
+    private const val CANDIDATE_SEND_SOCKET_BUFFER_BYTES = 512 * 1024
+
+    /**
+     * Writes the candidate keys into the initial session pack. They are session-wide and are never rewritten by
+     * NativeTorrentSession.configure, which only applies the network keys, so they persist for the session.
+     */
+    fun applyCandidates(pack: SettingsPack) {
+        pack.setInteger(settings_pack.int_types.connections_limit.swigValue(), CANDIDATE_CONNECTIONS_LIMIT)
+        pack.setInteger(settings_pack.int_types.unchoke_slots_limit.swigValue(), CANDIDATE_UNCHOKE_SLOTS_LIMIT)
+        pack.setInteger(settings_pack.int_types.max_out_request_queue.swigValue(), CANDIDATE_MAX_OUT_REQUEST_QUEUE)
+        pack.setInteger(settings_pack.int_types.max_queued_disk_bytes.swigValue(), CANDIDATE_MAX_QUEUED_DISK_BYTES)
+        pack.setInteger(settings_pack.int_types.recv_socket_buffer_size.swigValue(), CANDIDATE_RECV_SOCKET_BUFFER_BYTES)
+        pack.setInteger(settings_pack.int_types.send_socket_buffer_size.swigValue(), CANDIDATE_SEND_SOCKET_BUFFER_BYTES)
+    }
 }
 
 internal class NativeTorrentSession(
@@ -49,13 +147,31 @@ internal class NativeTorrentSession(
     post: (NativeEvent) -> Unit,
 ) {
     private val manager = SessionManager()
+    private val incomingConnectionCount = AtomicLong()
     private val pendingPieceFinished = ConcurrentHashMap.newKeySet<Long>()
-    private val privateHandles = mutableSetOf<Long>()
+    private val resumeLimits = ConcurrentHashMap<Long, Int>()
+    // Private handles with 2+ trackers. Parallel tracker announces stay on unless this set is non-empty.
+    private val sequentialAnnounceHandles = mutableSetOf<Long>()
     private var networkAllowed = false
+    private val lastDroppedWarnNs = AtomicLong(System.nanoTime() - DROPPED_WARN_INTERVAL_NS)
     private val listener = object : AlertListener {
         override fun types(): IntArray = alertTypes.map { it.swig() }.toIntArray()
 
         override fun alert(alert: Alert<*>) {
+            if (alert.type() == AlertType.ALERTS_DROPPED) {
+                warnAlertsDropped()
+                return
+            }
+            if (alert is IncomingConnectionAlert) {
+                incomingConnectionCount.incrementAndGet()
+                return
+            }
+            if (alert is ListenFailedAlert) {
+                if (alert.operation() == Operation.SOCK_BIND && alert.error().value == OsConstants.EADDRINUSE) {
+                    post(NativeEvent.ListenPortBusy(alert.port()))
+                }
+                return
+            }
             if (alert !is TorrentAlert<*>) return
             if (alert is TorrentRemovedAlert) {
                 post(NativeEvent.Removed(alert.swig().getUserdata().get()))
@@ -72,11 +188,15 @@ internal class NativeTorrentSession(
                     NativeEvent.Read(id, piece, if (copied) length else 0)
                 }
                 is SaveResumeDataAlert -> NativeEvent.Resume(id, runCatching {
+                    val limit = resumeLimits.remove(id) ?: return@runCatching null
                     val params = alert.params()
                     if (!params.hasResumePieces()) return@runCatching null
                     val buffer = libtorrent.write_resume_data_buf_ex(params.swig())
                     try {
-                        buffer.takeIf { it.size <= ResumeDataStore.MAX_BYTES }?.let(Vectors::byte_vector2bytes)
+                        if (buffer.size !in 1..limit) {
+                            DiagnosticLog.w("BtTorrent", "Resume body exceeds snapshot limit: ${buffer.size} / $limit")
+                            null
+                        } else Vectors.byte_vector2bytes(buffer)
                     } finally {
                         buffer.delete()
                     }
@@ -88,7 +208,10 @@ internal class NativeTorrentSession(
                         .takeIf { it.size <= MAX_TORRENT_BYTES }
                 }.getOrNull())
                 else -> when (alert.type()) {
-                    AlertType.SAVE_RESUME_DATA_FAILED -> NativeEvent.Resume(id, null)
+                    AlertType.SAVE_RESUME_DATA_FAILED -> {
+                        resumeLimits.remove(id)
+                        NativeEvent.Resume(id, null)
+                    }
                     AlertType.PIECE_FINISHED -> {
                         if (!pendingPieceFinished.add(id)) return
                         NativeEvent.Signal(id, AlertType.PIECE_FINISHED)
@@ -109,16 +232,21 @@ internal class NativeTorrentSession(
     fun start(dhtBytes: ByteArray?) {
         if (manager.isRunning) return
         val restored = dhtBytes?.let(::decodeDht)
-        val pack = networkSettings(false, 0, 0)
+        val pack = networkSettings(false, DEFAULT_UPLOAD_KBPS * 1_000 / 8, 0, 0)
+        // getPeer() stays (V7-34 A13): INCOMING_CONNECTION needs it for the inbound-connection diagnostic. It also queues
+        // peer connect/disconnect alerts nobody reads, which adds queue pressure; ALERTS_DROPPED now reports overflow.
         val mask = libtorrent.getStatus().or_(libtorrent.getStorage()).or_(libtorrent.getError())
-            .or_(libtorrent.getTracker()).or_(libtorrent.getStats()).or_(Alert.PIECE_PROGRESS_NOTIFICATION)
+            .or_(libtorrent.getTracker()).or_(libtorrent.getStats()).or_(libtorrent.getPeer())
+            .or_(Alert.PIECE_PROGRESS_NOTIFICATION)
         pack.setInteger(settings_pack.int_types.alert_mask.swigValue(), mask.to_int())
-        pack.alertQueueSize(4096)
-        pack.stopTrackerTimeout(1)
+        pack.alertQueueSize(SessionTuning.ALERT_QUEUE_SIZE)
+        pack.stopTrackerTimeout(SessionTuning.STOP_TRACKER_TIMEOUT_SECONDS)
         pack.setMaxMetadataSize(MAX_TORRENT_BYTES)
         // PE/MSE is enabled in both directions and still permits compatible plaintext peers.
-        pack.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), 1)
-        pack.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), 1)
+        pack.setInteger(settings_pack.int_types.in_enc_policy.swigValue(), SessionTuning.ENCRYPTION_POLICY)
+        pack.setInteger(settings_pack.int_types.out_enc_policy.swigValue(), SessionTuning.ENCRYPTION_POLICY)
+        // V7-27 candidates. With the switch false nothing is written and every key keeps its previous value.
+        if (SessionTuning.APPLY_V7_27_TUNING) SessionTuning.applyCandidates(pack)
         val params = restored?.let(::SessionParams) ?: SessionParams()
         params.setSettings(pack)
         params.setPosixDiskIO()
@@ -136,7 +264,9 @@ internal class NativeTorrentSession(
         manager.stop()
         manager.removeListener(listener)
         pendingPieceFinished.clear()
-        privateHandles.clear()
+        resumeLimits.clear()
+        sequentialAnnounceHandles.clear()
+        incomingConnectionCount.set(0)
         networkAllowed = false
     }
 
@@ -144,23 +274,54 @@ internal class NativeTorrentSession(
         pendingPieceFinished.remove(handleId)
     }
 
+    /** V7-34 A13: libtorrent overflowed its alert queue, so piece/tracker/read events may be missing. At most once a minute. */
+    private fun warnAlertsDropped() {
+        val now = System.nanoTime()
+        val last = lastDroppedWarnNs.get()
+        if (now - last < DROPPED_WARN_INTERVAL_NS || !lastDroppedWarnNs.compareAndSet(last, now)) return
+        DiagnosticLog.w("BtTorrent", "libtorrent dropped alerts (queue ${SessionTuning.ALERT_QUEUE_SIZE}); some events may be missing")
+    }
+
     fun add(params: AddTorrentParams, isPrivate: Boolean): TorrentHandle {
-        val suspendParallel = isPrivate && privateHandles.isEmpty() && networkAllowed
+        val info = params.torrentInfo?.infoHashes() ?: params.infoHashes
+        val session = manager.swig()
+        if ((info.hasV1() && exists(session.find_torrent(info.getV1().swig()))) ||
+            (info.hasV2() && exists(session.find_torrent(info.swig().getV2())))
+        ) throw PieceUnavailable("Matching native torrent already exists without a reusable coordinator task")
+        val plannedTrackers = params.trackers.size
+        val suspendParallel = requiresSequentialAnnounce(isPrivate, plannedTrackers) &&
+            sequentialAnnounceHandles.isEmpty() && networkAllowed
         if (suspendParallel) setParallelTrackerAnnouncements(false)
         val error = error_code()
         try {
-            val native = manager.swig().add_torrent(params.swig(), error)
-            if (error.value() != 0 || !native.is_valid) throw IOException("libtorrent rejected the task")
-            if (isPrivate) privateHandles.add(native.id())
-            return TorrentHandle(native)
+            val native = session.add_torrent(params.swig(), error)
+            if (error.value() != 0 || !native.is_valid) {
+                throw IOException("libtorrent rejected the task (${error.value()}): ${error.message()}")
+            }
+            val handle = TorrentHandle(native)
+            if (requiresSequentialAnnounce(isPrivate, maxOf(plannedTrackers, handle.trackers().size))) {
+                trackSequentialAnnounce(native.id())
+            }
+            return handle
         } finally {
             error.delete()
-            if (suspendParallel && privateHandles.isEmpty()) setParallelTrackerAnnouncements(true)
+            if (suspendParallel && sequentialAnnounceHandles.isEmpty()) setParallelTrackerAnnouncements(true)
         }
     }
 
+    private fun exists(handle: torrent_handle): Boolean = try {
+        handle.is_valid
+    } finally {
+        handle.delete()
+    }
+
+    /** Call after the handle's tracker list is final; a private handle with 0 or 1 tracker keeps parallel on. */
     fun markPrivate(handle: TorrentHandle) {
-        if (privateHandles.add(handle.swig().id()) && privateHandles.size == 1 && networkAllowed) {
+        if (requiresSequentialAnnounce(true, handle.trackers().size)) trackSequentialAnnounce(handle.swig().id())
+    }
+
+    private fun trackSequentialAnnounce(id: Long) {
+        if (sequentialAnnounceHandles.add(id) && sequentialAnnounceHandles.size == 1 && networkAllowed) {
             setParallelTrackerAnnouncements(false)
         }
     }
@@ -168,33 +329,56 @@ internal class NativeTorrentSession(
     fun remove(handle: TorrentHandle) {
         val id = handle.swig().id()
         manager.remove(handle)
-        if (privateHandles.remove(id) && privateHandles.isEmpty() && networkAllowed) {
+        resumeLimits.remove(id)
+        if (sequentialAnnounceHandles.remove(id) && sequentialAnnounceHandles.isEmpty() && networkAllowed) {
             setParallelTrackerAnnouncements(true)
         }
     }
 
-    fun configure(allowed: Boolean, upload: Int, download: Int) {
+    fun saveResumeData(handle: TorrentHandle, maxPayloadBytes: Int, flush: Boolean) {
+        val id = handle.swig().id()
+        resumeLimits[id] = maxPayloadBytes
+        try {
+            if (flush) handle.saveResumeData(TorrentHandle.FLUSH_DISK_CACHE) else handle.saveResumeData()
+        } catch (error: Exception) {
+            resumeLimits.remove(id)
+            throw error
+        }
+    }
+
+    fun configure(allowed: Boolean, upload: Int, download: Int, listenPort: Int, reopen: Boolean = false) {
         if (!manager.isRunning) return
         if (!allowed && !manager.isPaused) manager.pause()
         networkAllowed = allowed
-        manager.applySettings(networkSettings(allowed, upload, download))
+        manager.applySettings(networkSettings(allowed, upload, download, listenPort))
+        if (allowed && reopen) manager.swig().reopen_network_sockets()
         if (allowed && manager.isPaused) manager.resume()
     }
 
     fun dhtNodes(): Int? = manager.dhtNodes().takeIf { manager.isRunning && it >= 0 }
         ?.coerceAtMost(Int.MAX_VALUE.toLong())?.toInt()
 
+    fun incomingConnections(): Long = incomingConnectionCount.get()
+
+    fun boundListenPort(): Int? =
+        if (manager.isRunning && networkAllowed) manager.swig().listen_port().takeIf { it in 1..65535 } else null
+
     fun dhtSnapshot(): ByteArray = Vectors.byte_vector2bytes(session_params.write_session_params_buf(
         manager.swig().session_state(SessionHandle.SAVE_DHT_STATE), SessionHandle.SAVE_DHT_STATE,
     ))
 
-    private fun networkSettings(allowed: Boolean, upload: Int, download: Int) =
+    private fun networkSettings(allowed: Boolean, upload: Int, download: Int, port: Int) =
         SettingsPack().apply {
-            listenInterfaces(if (allowed) "0.0.0.0:0,[::]:0" else LOOPBACK)
+            listenInterfaces(if (allowed) "0.0.0.0:$port,[::]:$port" else LOOPBACK)
+            setInteger(settings_pack.int_types.max_retry_port_bind.swigValue(), SessionTuning.MAX_RETRY_PORT_BIND)
+            setBoolean(
+                settings_pack.bool_types.listen_system_port_fallback.swigValue(),
+                SessionTuning.LISTEN_SYSTEM_PORT_FALLBACK,
+            )
             setString(settings_pack.string_types.outgoing_interfaces.swigValue(), if (allowed) "" else "127.0.0.1")
             setString(settings_pack.string_types.dht_bootstrap_nodes.swigValue(), if (allowed) DHT_BOOTSTRAP_NODES else "")
-            // These settings are session-wide. Private torrents require single-tracker announces.
-            parallelTrackerAnnouncements(allowed && privateHandles.isEmpty())
+            // Session-wide. Only private torrents with several trackers require BEP 12 sequential announces.
+            parallelTrackerAnnouncements(allowed && sequentialAnnounceHandles.isEmpty())
             uploadRateLimit(upload)
             downloadRateLimit(download)
             for (key in listOf(
@@ -203,8 +387,8 @@ internal class NativeTorrentSession(
                 settings_pack.bool_types.enable_upnp, settings_pack.bool_types.enable_natpmp,
                 settings_pack.bool_types.enable_dht, settings_pack.bool_types.enable_lsd,
             )) setBoolean(key.swigValue(), allowed)
-            setBoolean(settings_pack.bool_types.enable_ip_notifier.swigValue(), false)
-            setBoolean(settings_pack.bool_types.ssrf_mitigation.swigValue(), true)
+            setBoolean(settings_pack.bool_types.enable_ip_notifier.swigValue(), SessionTuning.ENABLE_IP_NOTIFIER)
+            setBoolean(settings_pack.bool_types.ssrf_mitigation.swigValue(), SessionTuning.SSRF_MITIGATION)
         }
 
     private fun setParallelTrackerAnnouncements(enabled: Boolean) {
@@ -218,6 +402,8 @@ internal class NativeTorrentSession(
 
     companion object {
         const val LOOPBACK = "127.0.0.1:0,[::1]:0"
+        const val DEFAULT_UPLOAD_KBPS = 16_000
+        private const val DROPPED_WARN_INTERVAL_NS = 60_000_000_000L
         private const val DHT_BOOTSTRAP_NODES =
             "router.bittorrent.com:6881,dht.transmissionbt.com:6881,router.utorrent.com:6881,dht.libtorrent.org:25401"
         val STATUS_FLAGS = status_flags_t()
@@ -225,7 +411,9 @@ internal class NativeTorrentSession(
             AlertType.READ_PIECE, AlertType.SAVE_RESUME_DATA, AlertType.SAVE_RESUME_DATA_FAILED,
             AlertType.METADATA_RECEIVED, AlertType.TRACKER_REPLY, AlertType.TRACKER_ERROR,
             AlertType.TORRENT_REMOVED, AlertType.FILE_PRIO, AlertType.PIECE_FINISHED, AlertType.TORRENT_FINISHED,
-            AlertType.TORRENT_ERROR, AlertType.FILE_ERROR, AlertType.TORRENT_CONFLICT,
+            AlertType.TORRENT_CHECKED, AlertType.HASH_FAILED, AlertType.INCOMING_CONNECTION,
+            AlertType.TORRENT_ERROR, AlertType.FILE_ERROR, AlertType.TORRENT_CONFLICT, AlertType.LISTEN_FAILED,
+            AlertType.ALERTS_DROPPED,
         )
 
         fun decodeDht(bytes: ByteArray): session_params? {

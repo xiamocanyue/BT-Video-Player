@@ -56,10 +56,8 @@ fun StorageCleanupScreen(
     summary: StorageCleanupSummary?,
     pinnedTasks: List<TorrentCardUiModel>,
     cleanedTasks: List<TorrentCardUiModel>,
-    ephemeralTorrentCount: Int,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
-    onClearEphemeralPayloads: () -> Unit,
     onClearAllPinnedPayloads: () -> Unit,
     onCleanTaskData: (TorrentCardUiModel) -> Unit,
     onRedownloadTask: (TorrentCardUiModel) -> Unit,
@@ -116,7 +114,7 @@ fun StorageCleanupScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "稀疏文件逻辑总长度：${formatBytes(logical)} · ${pinnedTasks.size} 个下载任务 / $ephemeralTorrentCount 个临时试看任务",
+                        text = "稀疏文件逻辑总长度：${formatBytes(logical)} · ${pinnedTasks.size} 个下载任务",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted,
                     )
@@ -153,20 +151,9 @@ fun StorageCleanupScreen(
                     Spacer(Modifier.height(10.dp))
 
                     StorageItemRow(
-                        title = "临时试看 / 流播缓存",
-                        usage = summary?.payload,
-                        extra = "含未加入书架的试看分片（当前 $ephemeralTorrentCount 个临时任务）",
-                        actionLabel = "清临时缓存",
-                        onAction = {
-                            pendingConfirm = "仅清理未固定到书架且无活跃播放引用的临时流播分片，已下载与历史记录不受影响。" to onClearEphemeralPayloads
-                        },
-                    )
-                    HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 10.dp))
-
-                    StorageItemRow(
                         title = "预览帧图与封面缓存",
                         usage = summary?.let { it.previews + it.covers },
-                        extra = "可随时重新生成或拉取",
+                        extra = "含持久化预览帧与封面缓存（删除任务后的孤立缓存也可在此清理）",
                         actionLabel = "清理缓存",
                         onAction = {
                             pendingConfirm = "将清理所有本地预览抽帧图片与封面磁盘缓存。" to onClearPreviewAndCoverCache
@@ -359,7 +346,7 @@ private fun StorageItemRow(
         if (actionLabel != null && onAction != null) {
             CompactPillButton(
                 label = actionLabel,
-                icon = if (actionLabel.contains("临时")) Icons.Outlined.CleaningServices else Icons.Outlined.DeleteOutline,
+                icon = Icons.Outlined.DeleteOutline,
                 onClick = onAction,
             )
         }

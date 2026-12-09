@@ -6,7 +6,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -30,6 +32,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,6 +45,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -211,6 +218,35 @@ fun EmptyStatePanel(
     }
 }
 
+private data class CoverPlaceholderPalette(
+    val lightStart: Color,
+    val lightEnd: Color,
+    val lightInk: Color,
+    val darkStart: Color,
+    val darkEnd: Color,
+    val darkInk: Color,
+)
+
+private val CoverPlaceholderPalettes = listOf(
+    CoverPlaceholderPalette(Color(0xFFDCE8FA), Color(0xFFC5D8F5), Color(0xFF163664), Color(0xFF1E304B), Color(0xFF152236), Color(0xFFDCEBFF)),
+    CoverPlaceholderPalette(Color(0xFFE7DDF8), Color(0xFFD4C4F0), Color(0xFF392066), Color(0xFF2D2148), Color(0xFF1F1634), Color(0xFFEDE4FF)),
+    CoverPlaceholderPalette(Color(0xFFD5EFEF), Color(0xFFBCE1E3), Color(0xFF104248), Color(0xFF16363C), Color(0xFF0F262B), Color(0xFFD7F7FA)),
+    CoverPlaceholderPalette(Color(0xFFD8EEDF), Color(0xFFC0E0CB), Color(0xFF174528), Color(0xFF193524), Color(0xFF112519), Color(0xFFD9F7E4)),
+    CoverPlaceholderPalette(Color(0xFFF6E4CE), Color(0xFFECD0B0), Color(0xFF5A330F), Color(0xFF3E2B18), Color(0xFF2B1D10), Color(0xFFFFEBD2)),
+    CoverPlaceholderPalette(Color(0xFFF6DBE4), Color(0xFFEAC2D0), Color(0xFF631C37), Color(0xFF431E2E), Color(0xFF2E1420), Color(0xFFFFE2EC)),
+    CoverPlaceholderPalette(Color(0xFFE0E5EC), Color(0xFFCDD5E0), Color(0xFF233042), Color(0xFF252D38), Color(0xFF1A2029), Color(0xFFE3EAF4)),
+    CoverPlaceholderPalette(Color(0xFFECE6D4), Color(0xFFDDD4BA), Color(0xFF453B19), Color(0xFF342E1D), Color(0xFF242014), Color(0xFFF5EED6)),
+)
+
+private fun pickCoverPlaceholderPalette(seed: String): CoverPlaceholderPalette {
+    var hash = 0
+    for (ch in seed) {
+        hash = 31 * hash + ch.code
+    }
+    val idx = (hash and 0x7FFFFFFF) % CoverPlaceholderPalettes.size
+    return CoverPlaceholderPalettes[idx]
+}
+
 @Composable
 fun PosterCoverBox(
     coverPathOrUrl: String?,
@@ -220,9 +256,11 @@ fun PosterCoverBox(
     progress: Float? = null,
     modifier: Modifier = Modifier,
     aspectRatio: Float = 3f / 4f,
+    placeholderTitle: String? = null,
+    colorSeed: String? = null,
 ) {
     val palette = LocalBtPalette.current
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(aspectRatio)
@@ -230,7 +268,10 @@ fun PosterCoverBox(
             .background(palette.insetSurface)
             .border(1.dp, palette.hairline, RoundedCornerShape(12.dp)),
     ) {
-        if (!coverPathOrUrl.isNullOrBlank()) {
+        val compact = maxWidth < 84.dp
+        // V7-34 A11: a cover file that no longer exists shows the text placeholder instead of an empty box.
+        var failed by remember(coverPathOrUrl) { mutableStateOf(false) }
+        if (!coverPathOrUrl.isNullOrBlank() && !failed) {
             val model: Any = if (coverPathOrUrl.startsWith("http://") || coverPathOrUrl.startsWith("https://") || coverPathOrUrl.startsWith("content://")) {
                 coverPathOrUrl
             } else {
@@ -241,24 +282,42 @@ fun PosterCoverBox(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
+                onError = { failed = true },
             )
         } else {
+            val label = placeholderTitle?.trim()?.takeIf { it.isNotEmpty() }
+                ?: codeBadge?.trim()?.takeIf { it.isNotEmpty() }
+            val seed = colorSeed?.takeIf { it.isNotBlank() } ?: label ?: ""
+            val colors = pickCoverPlaceholderPalette(seed)
+            val startColor = if (palette.isDark) colors.darkStart else colors.lightStart
+            val endColor = if (palette.isDark) colors.darkEnd else colors.lightEnd
+            val inkColor = if (palette.isDark) colors.darkInk else colors.lightInk
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(palette.insetSurface, palette.cardSurface),
-                        ),
-                    ),
+                    .background(Brush.verticalGradient(colors = listOf(startColor, endColor)))
+                    .padding(horizontal = if (compact) 6.dp else 10.dp, vertical = if (compact) 6.dp else 12.dp),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.Movie,
-                    contentDescription = null,
-                    tint = palette.inkMuted.copy(alpha = 0.55f),
-                    modifier = Modifier.size(34.dp),
-                )
+                if (label != null) {
+                    Text(
+                        text = label,
+                        color = inkColor,
+                        fontSize = if (compact) 10.sp else 13.sp,
+                        lineHeight = if (compact) 13.sp else 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        maxLines = if (compact) 3 else 4,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Outlined.Movie,
+                        contentDescription = null,
+                        tint = inkColor.copy(alpha = 0.65f),
+                        modifier = Modifier.size(if (compact) 24.dp else 34.dp),
+                    )
+                }
             }
         }
 

@@ -1,6 +1,6 @@
 # BT Player — 工程设计流程与踩坑规避手册
 
-本文档基于与 Codex（`gpt-6.2-sol` / `high`）的两轮联合架构评审及 Maven 原生制品 ELF 静态核查沉淀而成，作为 [DESIGN.md](file:///d:/Antifravity_download/BTPlayer/DESIGN.md) 的强制实施细则。**后续编码必须严格遵守本文档中的不变量、状态流转与避坑条款，避免重复踩已知的坑。**
+本文档基于与 Codex（`gpt-6.2-sol` / `high`）的两轮联合架构评审及 Maven 原生制品 ELF 静态核查沉淀而成，作为 [DESIGN.md](DESIGN.md) 的强制实施细则。**后续编码必须严格遵守本文档中的不变量、状态流转与避坑条款，避免重复踩已知的坑。**
 
 ---
 
@@ -16,7 +16,7 @@ flowchart TD
     Coord <--> LT["libtorrent4j SessionManager (唯一原生 handle 所有者)"]
     LT -->|"Alert 线程仅提取标量/立即拷贝缓冲"| Coord
     HTTP["Ktor CIO HTTP Range 206 流服务"] -->|"按需读取 (PieceReader)"| Coord
-    JNI["预览薄 JNI (AVIOContext)"] -->|"按需读取 (PieceReader)"| Coord
+    Preview["预览引擎 (FramePreviewEngine / PlatformPreviewBackend)"] -->|"会话票据 + Range 206"| HTTP
     MPV["libmpv 播放器"] -->|"会话票据 + Range 206"| HTTP
 ```
 
@@ -50,11 +50,10 @@ flowchart TD
 4. **Hybrid 元数据归并**：收到经验证的 hybrid（v1+v2）metadata 后，在同一个 Room 事务内完成别名归并，再开放文件树与后续调度。
 
 #### 流程 B：10 帧抽帧预览（预算受控 + 部分成功）
-1. 预览作业向 `TorrentCoordinator` 申请 `PreviewRef`（单作业顺序执行，不并发抢占带宽）。
-2. 全作业起测总预算：**32 MiB（按本作业新增的唯一缺失整 Piece 预扣） / 25 秒单调时钟 deadline**，探测与抽帧共用额度；已验证存在的 Piece 免费复用。
-3. 当 `pieceLength >= 8 MiB` 时，预览最多只允许 **1 个新增缺失 Piece 在途**；发起前预扣整 Piece 大小，余额不足一整块即停止安排新块（**Phase 1 不加“+32 MiB 追加预算”按钮**，避免大 Piece 下花流量却不出新图）。
-4. 先按容器实际读需求用小额探测额度拿到封装信息与首图，再对 `10%~90%` 渐进取图：seek 到目标前可解码位置 -> 清 decoder 状态 -> 以实际 PTS 选帧并去重（防长 GOP 重复帧）-> 限制单点前向解码帧数与时长。
-5. 结束态明确区分「`2/10 · 已达预览流量预算`」与「`2/10 · 可用分片不足或定位超时`」，主按钮引导「立即边下边播」并直接复用已拉取的 Piece；退出预览页仅释放 `PreviewRef`，**绝不直接删目录**。
+1. 预览作业向 `TorrentCoordinator` 申请 `PreviewRef`（单作业执行，当前通过 `PlatformPreviewBackend` / `MediaMetadataRetriever` 经本地 HTTP Range 206 流抽帧；薄 JNI FFmpeg AVIO 方案留待后续 v8 PoC）。
+2. 全作业预算与时限：总安全时限 **5 分钟（`PREVIEW_TIMEOUT_MS = 300_000`）+ 25 秒无新数据/无新帧停滞检测**；未加入下载的临时试看按本作业新增的**唯一缺失整 Piece** 预扣预算（默认 32 MiB，大 Piece `>= 8 MiB` 最多 1 块在途）；**已固定下载任务（`PINNED`）或用户显式放宽预算时**解除 32 MiB 与单块在途限制（所拉分片直接复用于正式下载）；已验证存在的 Piece 免费复用。
+3. 预缓冲头尾索引到位后打开解码器，先解码本地已校验分片覆盖的采样点，再并发拉取剩余采样点按就绪顺序出图（上限 10 帧），使用去重防止长 GOP 重复帧。
+4. 结束态明确区分「`N/10 · 已达试看流量上限`」与「`N/10 · 节点长时间无新分片/超时`」，主按钮引导「立即边下边播」并直接复用已拉取的 Piece；退出预览页仅释放 `PreviewRef`，**绝不直接删目录**。
 
 #### 流程 C：直接播放（BT 边下边播 & 临时转永久下载）
 1. 播放页向协调器申请 `PlaybackSession`，生成随机**会话票据**绑定 `(playbackSessionId, torrentId, fileIndex)`，允许同会话多次 HTTP Range 请求与重连（绝不使用一次性 Token）。
@@ -155,9 +154,9 @@ flowchart TD
 
 | 踩坑现象 | 根因 | 强制规避方案 |
 | --- | --- | --- |
-| **AVIO 只读几十 KiB，实际流量烧掉上百 MiB** | 每次 seek 落在新 Piece 都会触发下载整块（16 MiB × 12 块 = 192 MiB） | 调度前按本作业新增的**唯一缺失整 Piece** 预扣预算（默认起测 32 MiB / 25 秒）；大 Piece `>= 8 MiB` 最多 1 块在途；余额不够一整块立即停止，不强凑 10 帧 |
-| **十个时间点抽出同一张图，或大容器半天不出首图** | 尾置 `moov`、缺失 MKV Cues / AVI 索引、TS 时间戳不连续、长 GOP 关键帧稀疏 | 先出首图、余额允许继续渐进出图；seek 后清空 decoder 状态，按实际 PTS 选帧与去重，限制每点前向解码帧数；无可靠时长时允许顺序抓少量代表帧并展示实际结果（如 `3/10`） |
-| **用户点返回取消预览，后台 JNI 线程卡死不退出** | 取消 Kotlin 协程无法唤醒阻塞在原生自定义 AVIO 中的 read/seek | 统一单调时钟 deadline + 取消信号；自定义 AVIO `read`/`seek` 本身必须可被唤醒并返回错误码；**缺片绝不返回 EOF**（仅逻辑文件尾返回 EOF）；确认原生调用退出后再销毁 context |
+| **抽帧只读几十 KiB，实际流量烧掉上百 MiB** | 每次 seek 落在新 Piece 都会触发下载整块（16 MiB × 12 块 = 192 MiB） | 未加入下载的临时试看按本作业新增的**唯一缺失整 Piece** 预扣预算（默认 32 MiB，大 Piece `>= 8 MiB` 最多 1 块在途）；已固定下载任务或用户显式放宽时可不限预算；配合 5 分钟总安全时限与 25 秒无进展停滞检测 |
+| **十个时间点抽出同一张图，或大容器半天不出首图** | 尾置 `moov`、缺失 MKV Cues / AVI 索引、系统 `MediaMetadataRetriever` 不支持 AVI/FLV/RMVB/部分 10-bit HEVC、长 GOP 关键帧稀疏 | 先预缓冲头尾索引片到位再打开解码器；先出本地已有分片画面再渐进补齐并去重；系统解码器不支持的容器明确提示原因并引导「直接播放」（`libmpv` 可正常播放） |
+| **用户点返回取消预览，后台读流卡死不退出** | 取消 Kotlin 协程无法立即中断阻塞在 `MediaDataSource` / HTTP 中的同步读 | 统一单调时钟 deadline、25 秒停滞看门狗与取消信号；取消时主动关闭 `RangePreviewDataSource`、取消在途 OkHttp 请求并撤销本地票据；**缺片绝不返回 EOF**（仅逻辑文件尾返回 EOF）；确认解码器关闭后再释放引用 |
 
 ### 5. 存储、权限、恢复与分享
 

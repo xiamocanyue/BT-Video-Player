@@ -30,7 +30,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
@@ -38,6 +38,7 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SignalWifiOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,7 +98,7 @@ fun HomeDownloadsScreen(
     onPauseAllDownloads: () -> Unit,
     onResumeAllDownloads: () -> Unit,
     onStopNetwork: (TorrentCardUiModel) -> Unit,
-    onCleanVideoData: (TorrentCardUiModel) -> Unit,
+    onDeleteTask: (TorrentCardUiModel) -> Unit,
     onRedownloadTask: (TorrentCardUiModel) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -104,9 +106,10 @@ fun HomeDownloadsScreen(
     var filter by remember { mutableStateOf(BookshelfFilter.ALL) }
     var isGrid by remember { mutableStateOf(false) } // Default list view makes download progress bars & speeds immediately obvious; user can toggle poster wall anytime
     var activeActionCard by remember { mutableStateOf<TorrentCardUiModel?>(null) }
+    var confirmDeleteCard by remember { mutableStateOf<TorrentCardUiModel?>(null) }
 
     val pinnedCards = remember(cards) {
-        cards.filter { it.retention == RetentionIntent.PINNED }
+        cards.filter { it.retention == RetentionIntent.PINNED && it.inDownloadList }
     }
 
     val visibleCards = remember(pinnedCards, filter) {
@@ -230,7 +233,7 @@ fun HomeDownloadsScreen(
                     BookshelfFilter.DOWNLOADING -> "当前没有正在下载的任务"
                     BookshelfFilter.COMPLETED -> "还没有已完成的下载"
                 },
-                subtitle = "点击右上角「解析磁力/种子」添加任务；仅试看未下载的缓存归类在「历史」与「存储清理」中",
+                subtitle = "点击右上角「解析磁力/种子」添加任务；观看记录保存在「历史」页，缓存清理在「设置 → 存储清理」中",
                 action = if (filter == BookshelfFilter.ALL) {
                     {
                         CompactPillButton(
@@ -364,20 +367,44 @@ fun HomeDownloadsScreen(
                             onStopNetwork(card)
                         },
                     )
-                    HorizontalDivider(color = palette.hairline)
-                    ActionSheetRow(
-                        icon = Icons.Outlined.CleaningServices,
-                        label = "清理下载文件（保留历史与恢复入口）",
-                        tint = palette.warning,
-                        onClick = {
-                            activeActionCard = null
-                            onCleanVideoData(card)
-                        },
-                    )
                 }
+                HorizontalDivider(color = palette.hairline)
+                ActionSheetRow(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = "删除任务",
+                    tint = palette.danger,
+                    onClick = {
+                        activeActionCard = null
+                        confirmDeleteCard = card
+                    },
+                )
                 Spacer(Modifier.height(20.dp))
             }
         }
+    }
+
+    confirmDeleteCard?.let { target ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCard = null },
+            title = { Text("删除任务") },
+            text = {
+                Text(
+                    text = "确定删除「${target.title.ifBlank { target.code ?: target.torrentId }}」吗？\n删除下载文件和任务；观看历史保留，可在历史页单独删除。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteCard = null
+                        onDeleteTask(target)
+                    },
+                ) { Text("删除任务", color = palette.danger) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteCard = null }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -414,6 +441,8 @@ private fun BookshelfGridItem(
                 topLeftBadgeColor = badgeBg,
                 // Always display progress bar on pinned tasks (even at 0% while connecting)
                 progress = if (card.isCompleted()) 1f else fraction,
+                placeholderTitle = card.title.ifBlank { card.code ?: card.torrentId },
+                colorSeed = card.torrentId,
             )
             Box(
                 modifier = Modifier
@@ -484,6 +513,8 @@ private fun BookshelfListItem(
                     coverPathOrUrl = card.coverPath,
                     codeBadge = null,
                     aspectRatio = 3f / 4f,
+                    placeholderTitle = card.code?.takeIf { it.isNotBlank() } ?: card.title.ifBlank { card.torrentId },
+                    colorSeed = card.torrentId,
                 )
             }
             Column(
@@ -636,9 +667,12 @@ private fun TorrentCardUiModel.topLeftBadgeText(): String {
     if (isCompleted()) return "已完结"
     val shownBytes = downloadedSelectedBytes ?: verifiedSelectedBytes
     val pct = (progressFraction(shownBytes, selectedBytes) * 100).toInt()
-    return if (userRunIntent == UserRunIntent.PAUSE) "$pct% · 已暂停"
-    else if (downloadBytesPerSecond > 0L) "$pct% · ${formatSpeed(downloadBytesPerSecond)}"
-    else "$pct% · 连接节点"
+    return when {
+        downloadingForPlaybackWhilePaused -> "$pct% · 已暂停（播放按需取片）"
+        userRunIntent == UserRunIntent.PAUSE -> "$pct% · 已暂停"
+        downloadBytesPerSecond > 0L -> "$pct% · ${formatSpeed(downloadBytesPerSecond)}"
+        else -> "$pct% · 连接节点"
+    }
 }
 
 private fun TorrentCardUiModel.statusCaption(): String {
@@ -651,6 +685,10 @@ private fun TorrentCardUiModel.statusCaption(): String {
     val sizeText = "${formatBytes(shownBytes)} / ${formatBytes(selectedBytes)}"
     return when {
         isCompleted() -> "已完成 · ${formatBytes(selectedBytes)}"
+        downloadingForPlaybackWhilePaused -> {
+            val speedPart = if (downloadBytesPerSecond > 0L) " · ${formatSpeed(downloadBytesPerSecond)}" else ""
+            "已暂停 · 只下载播放需要的部分$speedPart · $sizeText"
+        }
         downloadBytesPerSecond > 0L -> "${formatSpeed(downloadBytesPerSecond)} · $sizeText"
         userRunIntent == UserRunIntent.PAUSE -> "已暂停 · $sizeText"
         else -> "寻找节点 · $sizeText"
@@ -658,7 +696,7 @@ private fun TorrentCardUiModel.statusCaption(): String {
 }
 
 private fun RunBlockReason.shortLabel(): String = when (this) {
-    RunBlockReason.WIFI_REQUIRED -> "等待 Wi-Fi"
+    RunBlockReason.WIFI_REQUIRED -> "已因仅 Wi-Fi 设置暂停"
     RunBlockReason.INSUFFICIENT_SPACE -> "空间不足"
     RunBlockReason.STORAGE_UNAVAILABLE -> "存储不可用"
     RunBlockReason.FOREGROUND_LIMIT -> "后台限额暂停"
@@ -666,7 +704,7 @@ private fun RunBlockReason.shortLabel(): String = when (this) {
 }
 
 private fun RunBlockReason.description(): String = when (this) {
-    RunBlockReason.WIFI_REQUIRED -> "仅 Wi-Fi 保护已拦截，请连接 Wi-Fi 或在设置中关闭"
+    RunBlockReason.WIFI_REQUIRED -> "已因仅 Wi-Fi 设置暂停，请连接 Wi-Fi 或在设置中关闭"
     RunBlockReason.INSUFFICIENT_SPACE -> "设备剩余空间不足，请先清理缓存"
     RunBlockReason.STORAGE_UNAVAILABLE -> "所在存储卷未挂载或不可访问"
     RunBlockReason.FOREGROUND_LIMIT -> "达到 Android 15 后台 6 小时限额，回到应用可恢复"

@@ -136,8 +136,11 @@ fun PreviewFramesScreen(
                 val used = job?.budgetBytesUsed ?: 0L
                 val limit = job?.budgetBytesLimit ?: (32L * 1024 * 1024)
                 val unlimited = job?.unlimitedBudget == true
+                val expandedHeadTailBytes = job?.expandedHeadTailBudgetBytes
                 val pieceLen = job?.pieceLengthBytes
                 val speed = job?.downloadBytesPerSecond ?: 0L
+                val isUnsupportedFormat = previewState is PreviewState.Failed &&
+                    previewState.error.code == "PREVIEW_UNSUPPORTED"
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -206,14 +209,31 @@ fun PreviewFramesScreen(
                         softWrap = false,
                     )
                 }
+                if (expandedHeadTailBytes != null && expandedHeadTailBytes > 0L && !unlimited) {
+                    val expandedMb = ((expandedHeadTailBytes + 512L * 1024L) / (1024L * 1024L)).coerceAtLeast(1L)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "已自动放宽预算以下载头尾，约 $expandedMb MB（抽帧部分仍受原预算限制）",
+                        fontSize = 11.sp,
+                        color = palette.accent,
+                    )
+                }
                 if (pieceLen != null && pieceLen >= 8L * 1024 * 1024) {
                     Spacer(Modifier.height(4.dp))
                     Text(
                         text = if (unlimited) {
                             "当前视频单分片 ${formatBytes(pieceLen)}（大视频分片），拉取分片将直接保留为下载进度。"
                         } else {
-                            "当前视频单分片高达 ${formatBytes(pieceLen)}，32 MiB 试看预算可能仅够部分帧；可放宽预算或直接加入下载。"
+                            "当前视频单分片高达 ${formatBytes(pieceLen)}，默认预览预算可能仅够部分帧；可放宽预算或直接加入下载。"
                         },
+                        fontSize = 11.sp,
+                        color = palette.warning,
+                    )
+                }
+                if (isUnsupportedFormat) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "当前容器或编码不被系统预览解码器支持（常见于 AVI/FLV/RMVB/WMV/VOB 或部分 10-bit HEVC），可直接使用内置 mpv 播放器播放。",
                         fontSize = 11.sp,
                         color = palette.warning,
                     )
@@ -221,11 +241,19 @@ fun PreviewFramesScreen(
                 val canRelax = previewState is PreviewState.Finished &&
                     previewState.job.endReason == PreviewEndReason.BYTE_BUDGET &&
                     !unlimited
-                val canRetry = previewState is PreviewState.Failed ||
+                val canRetry = (previewState is PreviewState.Failed && !isUnsupportedFormat) ||
                     (previewState is PreviewState.Finished && frames.size < targetCount && previewState.job.endReason != PreviewEndReason.CANCELLED)
-                if (canRelax || canRetry) {
+                if (isUnsupportedFormat || canRelax || canRetry) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (isUnsupportedFormat) {
+                            CompactPillButton(
+                                label = "直接播放",
+                                icon = Icons.Outlined.PlayArrow,
+                                primary = true,
+                                onClick = onPlayNow,
+                            )
+                        }
                         if (canRelax) {
                             CompactPillButton(
                                 label = "放宽预算加载全部 $targetCount 帧",
@@ -238,7 +266,7 @@ fun PreviewFramesScreen(
                             CompactPillButton(
                                 label = "重试预览",
                                 icon = Icons.Outlined.Refresh,
-                                primary = !canRelax,
+                                primary = !canRelax && !isUnsupportedFormat,
                                 onClick = onRetryPreview,
                             )
                         }
@@ -410,7 +438,7 @@ private fun statusText(state: PreviewState, count: Int, target: Int): String = w
     is PreviewState.Failed -> "预览失败：${state.error.message ?: state.error.code}"
     is PreviewState.Finished -> when (state.job.endReason) {
         PreviewEndReason.COMPLETE -> "$count/$target · 预览完成"
-        PreviewEndReason.BYTE_BUDGET -> "$count/$target · 已达试看流量上限（可放宽预算或直接播放）"
+        PreviewEndReason.BYTE_BUDGET -> "$count/$target · 已达预览流量上限（可放宽预算或直接播放）"
         PreviewEndReason.DEADLINE,
         PreviewEndReason.PIECE_UNAVAILABLE -> "$count/$target · 节点长时间无新分片，可重试或直接播放"
         PreviewEndReason.CANCELLED -> "$count/$target · 已取消预览"

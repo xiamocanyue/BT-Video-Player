@@ -17,6 +17,12 @@ namespace {
 constexpr const char *TAG = "BtMpv";
 constexpr int MPV_FORMAT_INT64 = 4;
 constexpr int MPV_EVENT_LOG_MESSAGE = 2;
+// Roll back the v7 cache tuning without changing the rest of the player options.
+constexpr bool EXPANDED_PLAYBACK_CACHE = true;
+constexpr const char *DEMUXER_FORWARD_CACHE = EXPANDED_PLAYBACK_CACHE ? "32MiB" : "16MiB";
+constexpr const char *DEMUXER_READAHEAD = EXPANDED_PLAYBACK_CACHE ? "20" : "5";
+constexpr const char *DEMUXER_BACK_CACHE = "16MiB";
+constexpr const char *CACHE_PAUSE_WAIT = "2";
 
 struct MpvApi {
     mpv_handle *(*create)();
@@ -180,7 +186,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_FN(create)(
         {"ao", "audiotrack,opensles"}, {"hwdec", hardware ? "mediacodec-copy" : "no"},
         {"pause", "yes"}, {"config", "no"}, {"terminal", "no"},
         {"input-default-bindings", "no"}, {"audio-client-name", "BT Player"},
-        {"demuxer-max-bytes", "16MiB"}, {"demuxer-readahead-secs", "5"},
+        {"demuxer-max-bytes", DEMUXER_FORWARD_CACHE}, {"demuxer-readahead-secs", DEMUXER_READAHEAD},
         {"sub-font", "Noto Sans CJK SC"}, {"force-window", "yes"},
         {"stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_http_error=503,reconnect_delay_max=2"},
         {"audio-pitch-correction", "yes"},
@@ -192,6 +198,16 @@ extern "C" JNIEXPORT jlong JNICALL JNI_FN(create)(
     for (const auto &option : options) {
         if (!checked(option.name, api.set_option(player->handle, option.name, option.value)))
             return fail(env, player, "libmpv rejected playback options");
+    }
+    if (EXPANDED_PLAYBACK_CACHE) {
+        const Option cache_options[] = {
+            {"demuxer-max-back-bytes", DEMUXER_BACK_CACHE},
+            {"cache-pause-wait", CACHE_PAUSE_WAIT},
+        };
+        for (const auto &option : cache_options) {
+            if (!checked(option.name, api.set_option(player->handle, option.name, option.value)))
+                return fail(env, player, "libmpv rejected playback cache options");
+        }
     }
     if (!checked("mpv_initialize", api.initialize(player->handle)))
         return fail(env, player, "mpv_initialize failed");

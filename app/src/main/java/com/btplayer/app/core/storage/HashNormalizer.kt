@@ -2,12 +2,17 @@ package com.btplayer.app.core.storage
 
 import com.btplayer.app.core.model.HashKind
 import com.btplayer.app.core.model.TorrentHashAlias
+import java.net.URI
 import java.net.URLDecoder
+
+data class MagnetPeer(val host: String, val port: Int)
 
 class ParsedMagnet internal constructor(
     val aliases: List<TorrentHashAlias>,
     val displayName: String?,
     val trackers: List<String>,
+    val webSeeds: List<String>,
+    val peerHints: List<MagnetPeer>,
 ) {
     val shortMagnet: String get() = HashNormalizer.shortMagnet(aliases)
 }
@@ -18,6 +23,8 @@ object HashNormalizer {
     private const val SHA256_MULTIHASH = "1220"
     private const val BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
     private const val HEX = "0123456789abcdef"
+    private const val MAX_WEB_SEEDS = 8
+    internal const val MAX_PEER_HINTS = 16
 
     /** Parsed aliases describe a request. Only verified metadata can establish hybrid identity. */
     fun parseMagnet(input: String): ParsedMagnet {
@@ -25,6 +32,8 @@ object HashNormalizer {
         require(magnet.startsWith("magnet:?", ignoreCase = true)) { "Expected a magnet URI" }
         val aliases = linkedMapOf<HashKind, TorrentHashAlias>()
         val trackers = linkedSetOf<String>()
+        val webSeeds = linkedSetOf<String>()
+        val peerHints = linkedSetOf<MagnetPeer>()
         var displayName: String? = null
 
         for (parameter in magnet.substring(8).substringBefore('#').split('&')) {
@@ -39,10 +48,35 @@ object HashNormalizer {
                 "dn" -> if (displayName == null) displayName = decode(value, spacesForPlus = true)
                     .takeIf { it.isNotBlank() }
                 "tr" -> decode(value).takeIf { it.isNotBlank() }?.let(trackers::add)
+                "ws" -> if (webSeeds.size < MAX_WEB_SEEDS) parseWebSeed(value)?.let(webSeeds::add)
+                "x.pe" -> if (peerHints.size < MAX_PEER_HINTS) parsePeer(value)?.let(peerHints::add)
             }
         }
         require(aliases.isNotEmpty()) { "No supported magnet hash" }
-        return ParsedMagnet(aliases.values.sortedBy { it.hashKind }, displayName, trackers.toList())
+        return ParsedMagnet(
+            aliases.values.sortedBy { it.hashKind }, displayName, trackers.toList(), webSeeds.toList(), peerHints.toList(),
+        )
+    }
+
+    private fun parseWebSeed(value: String): String? = try {
+        val decoded = decode(value)
+        val uri = URI.create(decoded)
+        val scheme = uri.scheme?.lowercase()
+        if (uri.host != null && (scheme == "https" || scheme == "http")) {
+            scheme + decoded.substring(uri.scheme.length)
+        } else null
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    private fun parsePeer(value: String): MagnetPeer? = try {
+        val uri = URI.create("tcp://${decode(value)}")
+        val host = uri.host?.removeSurrounding("[", "]")?.lowercase()
+        if (host == null || uri.port !in 1..65535 || uri.rawUserInfo != null ||
+            !uri.rawPath.isNullOrEmpty() || uri.rawQuery != null || uri.rawFragment != null
+        ) null else MagnetPeer(host, uri.port)
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     fun shortMagnet(aliases: Collection<TorrentHashAlias>): String {

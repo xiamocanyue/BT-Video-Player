@@ -11,6 +11,7 @@ import com.btplayer.app.core.model.PlaybackHistoryItem
 import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.RetentionIntent
+import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.model.TorrentHashAlias
 import com.btplayer.app.core.model.TorrentLifecycle
@@ -19,6 +20,7 @@ import com.btplayer.app.core.storage.HashNormalizer
 import com.btplayer.app.data.db.FollowedActorEntity
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.settings.AppSettings
+import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.domain.StorageCleanupSummary
 import com.btplayer.app.domain.TorrentCardUiModel
@@ -53,6 +55,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     )
 
     val cards: StateFlow<List<TorrentCardUiModel>> = container.coordinator.cards
+    val engineDiagnostics: StateFlow<TorrentEngineDiagnostics> = container.coordinator.engineDiagnostics
 
     val history: StateFlow<List<PlaybackHistoryItem>> = container.torrents.observeHistory()
         .map { entities -> entities.mapNotNull(::toHistoryItem) }
@@ -89,6 +92,9 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val _discoverItems = MutableStateFlow<List<DiscoverFeedItem>>(emptyList())
     val discoverItems: StateFlow<List<DiscoverFeedItem>> = _discoverItems.asStateFlow()
 
+    private val _readdingHistoryMediaKey = MutableStateFlow<String?>(null)
+    val readdingHistoryMediaKey: StateFlow<String?> = _readdingHistoryMediaKey.asStateFlow()
+
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
 
@@ -96,6 +102,9 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private var lastParseInput: TorrentInput? = null
 
     init {
+        viewModelScope.launch {
+            runCatching { container.settings.migrateDefaultsIfNeeded() }
+        }
         refreshStorageSummary()
     }
 
@@ -141,6 +150,18 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             return
         }
         startParse(input)
+    }
+
+    fun stopCurrentParse() {
+        val resolving = _parseState.value as? TorrentParseState.Resolving
+        val torrentId = resolving?.diagnostics?.torrentId
+        if (torrentId != null) {
+            viewModelScope.launch {
+                runCatching { container.coordinator.stopParse(torrentId) }
+            }
+        } else {
+            resetParse()
+        }
     }
 
     private fun startParse(input: TorrentInput) {
@@ -264,6 +285,44 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setFileSelected(
+        torrentId: String,
+        fileIndex: Int,
+        selected: Boolean,
+        onUpdated: () -> Unit = {},
+    ) {
+        val hint = if (selected) "已加入下载" else "已更新文件下载选择"
+        viewModelScope.launch {
+            val ok = runAction(hint) {
+                container.coordinator.setFileSelected(torrentId, fileIndex, selected)
+                listFiles(torrentId)
+                refreshStorageSummary()
+            }
+            if (ok) onUpdated()
+        }
+    }
+
+    suspend fun readdFromHistory(item: PlaybackHistoryItem): HistoryTorrentPlayback? {
+        val key = item.mediaKey.encoded
+        if (!_readdingHistoryMediaKey.compareAndSet(null, key)) {
+            emitMessage("正在恢复另一条历史记录，请稍候")
+            return null
+        }
+        return try {
+            emitMessage("正在重新解析历史种子并准备续播…")
+            val playback = container.coordinator.readdFromHistory(key)
+            refreshStorageSummary()
+            playback
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (e: Exception) {
+            emitMessage(e.message ?: "无法重新添加历史种子")
+            null
+        } finally {
+            _readdingHistoryMediaKey.compareAndSet(key, null)
+        }
+    }
+
     fun toggleRunIntent(card: TorrentCardUiModel) {
         val next = if (card.userRunIntent == UserRunIntent.RUN) UserRunIntent.PAUSE else UserRunIntent.RUN
         val hint = if (next == UserRunIntent.RUN) "已恢复下载" else "下载已暂停（正在播放时仍会按需取片）"
@@ -319,7 +378,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     fun forgetTorrent(card: TorrentCardUiModel) {
         viewModelScope.launch {
-            runAction("已彻底忘记任务并移除相关记录") {
+            runAction("已删除任务") {
                 container.coordinator.forgetTorrent(card.torrentId)
                 _filesCache.value = _filesCache.value - card.torrentId
                 refreshStorageSummary()
@@ -419,17 +478,15 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun clearEphemeralPayloads() {
-        clearPayloads(RetentionIntent.EPHEMERAL)
-    }
-
     fun clearAllPinnedPayloads() {
         clearPayloads(RetentionIntent.PINNED)
     }
 
     private fun clearPayloads(retention: RetentionIntent) {
         val ids = cards.value.filter {
-            it.retention == retention && it.lifecycle !in setOf(TorrentLifecycle.DELETED, TorrentLifecycle.DELETING)
+            // V7-34 A1: parse-only records are not download tasks; cleaning one would turn it into a restorable task.
+            it.retention == retention && it.inDownloadList &&
+                it.lifecycle !in setOf(TorrentLifecycle.DELETED, TorrentLifecycle.DELETING)
         }.map { it.torrentId }
         viewModelScope.launch {
             var cleared = 0
@@ -454,11 +511,8 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     fun clearPreviewAndCoverCache() {
         viewModelScope.launch {
             runAction("已清理预览图与封面缓存") {
-                val dirs = container.storage.cacheDirectories()
-                withContext(Dispatchers.IO) {
-                    deleteDirectoryContents(dirs.previews)
-                    deleteDirectoryContents(dirs.covers)
-                }
+                // V7-34 A11: the coordinator keeps referenced covers and the previews of existing torrents.
+                container.coordinator.clearPreviewAndCoverCache()
                 refreshStorageSummary()
             }
         }

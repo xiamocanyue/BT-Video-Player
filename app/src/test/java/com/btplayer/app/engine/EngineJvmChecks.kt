@@ -1,0 +1,90 @@
+package com.btplayer.app.engine
+
+import com.btplayer.app.core.storage.HashNormalizerTest
+import com.btplayer.app.engine.bt.PiecePoolTest
+import com.btplayer.app.engine.bt.PiecePriorityPlanTest
+import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
+import com.btplayer.app.engine.bt.ProbeBudgetTest
+import com.btplayer.app.engine.bt.TrackerTiersTest
+import com.btplayer.app.engine.preview.PreviewBlockCacheTest
+import com.btplayer.app.engine.preview.PreviewFrameCacheTest
+import com.btplayer.app.engine.preview.coverLuminanceHasPicture
+import com.btplayer.app.engine.player.offsetAtInvertsTimeInterpolation
+import com.btplayer.app.engine.player.playbackInterpolationIsMonotonic
+import com.btplayer.app.engine.player.readsContainerKeyframePositions
+import com.btplayer.app.engine.player.samplingKeepsBothAxesStrictlyMonotonic
+import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
+import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
+import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
+import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
+
+/** Standalone JVM suite so engine tests can run without changing the app's Gradle dependencies. */
+object EngineJvmChecks {
+    @JvmStatic
+    fun main(args: Array<String>) {
+        val tests = listOf(
+            PlaybackPieceWindowTest()::bookendsCoverFourMiBEvenWhenFileIsUnaligned,
+            PlaybackPieceWindowTest()::previewExpandsOnlyForMissingBookends,
+            PlaybackPieceWindowTest()::playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces,
+            PlaybackPieceWindowTest()::realRangeClearsTheSeekHintAndIgnoresOlderGenerations,
+            PlaybackPieceWindowTest()::cachedRunStillPrefetchesPastTheBoundaryAndLimitsTimedPieces,
+            PiecePriorityPlanTest()::pinnedFocusUsesLowAndRestoresBookendsAndDefaultPriorities,
+            PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,
+            PiecePriorityPlanTest()::removingSelectionRetainsSharedBoundaryAndPausesLastFile,
+            PiecePriorityPlanTest()::playbackFileOutranksOtherFilesAndRestoresAfterPlayback,
+            PiecePriorityPlanTest()::legacyMigrationSelectsOnlyFilesOverlappingVerifiedPieces,
+            PiecePriorityPlanTest()::focusLingersForTwoAndAHalfSecondsAfterPiecesAreVerified,
+            PiecePriorityPlanTest()::companionPiecesKeepPlaybackRankInsteadOfFive,
+            TrackerTiersTest()::flattensPublicAndUnknownButPreservesPrivateTiers,
+            TrackerTiersTest()::onlyMultiTrackerPrivateTorrentsRequireSequentialAnnounce,
+            PiecePoolTest()::reusesMostRecentlyReleasedPiece,
+            PiecePoolTest()::evictsOnlyWhenNewBufferFitsWithinByteLimit,
+            PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
+            ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
+            ProbeBudgetTest()::headAndTailPiecesDoNotConsumeTheSamplingBudget,
+            PreviewBlockCacheTest()::alignsReadsAndServesNearbyDecoderReadsFromCache,
+            PreviewBlockCacheTest()::honorsTorrentPieceBoundariesAndFileTail,
+            PreviewBlockCacheTest()::evictsLeastRecentlyUsedBlockAndRetriesIncompleteLoads,
+            PreviewFrameCacheTest()::deletesOnlyFrameImagesMissingFromTheManifest,
+            PreviewFrameCacheTest()::keepsListedFramesAndToleratesAnUnreadableDirectory,
+            ::coverRejectsDarkAndSolidFrames,
+            ::playbackInterpolationIsMonotonic,
+            ::readsContainerKeyframePositions,
+            ::thinsDenseKeyframeIndexEvenly,
+            ::samplingKeepsBothAxesStrictlyMonotonic,
+            ::snapSegmentsTrimPieceAndUseKeyframe,
+            ::offsetAtInvertsTimeInterpolation,
+            ::staleBlockedReadCancelsOnlyWhenWaitingPastGrace,
+            ::quickJumpSnapKeepsDirectionAndStepLimit,
+            HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
+            HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,
+            HashNormalizerTest()::capsUniqueHintsAfterValidation,
+        )
+        tests.forEach { test ->
+            test()
+            println("PASS ${test.name}")
+        }
+        println("${tests.size} engine JVM checks passed")
+    }
+}
+
+private fun coverRejectsDarkAndSolidFrames() {
+    check(!coverLuminanceHasPicture(IntArray(256)))
+    check(!coverLuminanceHasPicture(IntArray(256) { 220 }))
+    check(!coverLuminanceHasPicture(IntArray(256) { if (it % 2 == 0) 0 else 20 }))
+    check(coverLuminanceHasPicture(IntArray(256) { if (it % 2 == 0) 20 else 80 }))
+}
+
+internal fun assertEquals(expected: Any?, actual: Any?) {
+    check(expected == actual) { "Expected $expected, got $actual" }
+}
+
+internal inline fun <reified T : Exception> assertThrows(action: () -> Unit): T {
+    try {
+        action()
+    } catch (error: Exception) {
+        if (error is T) return error
+        throw error
+    }
+    error("Expected ${T::class.simpleName}")
+}

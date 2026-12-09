@@ -8,6 +8,9 @@ import java.io.ByteArrayOutputStream
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
@@ -26,14 +29,14 @@ internal class PublicMetadataCacheClient(client: OkHttpClient) {
         .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    suspend fun fetch(privacy: TorrentPrivacy, aliases: List<TorrentHashAlias>, wifi: Network? = null): ByteArray? {
+    suspend fun fetch(privacy: TorrentPrivacy, aliases: List<TorrentHashAlias>, activeNetwork: Network? = null): ByteArray? {
         if (privacy != TorrentPrivacy.PUBLIC) return null
         val v1 = aliases.firstOrNull { it.hashKind == HashKind.V1 } ?: return null
         val hash = v1.hashBytes.joinToString("") { "%02X".format(it.toInt() and 255) }
-        val transport = if (wifi == null) client else client.newBuilder()
-            .socketFactory(wifi.socketFactory)
+        val transport = if (activeNetwork == null) client else client.newBuilder()
+            .socketFactory(activeNetwork.socketFactory)
             .dns(object : Dns {
-                override fun lookup(hostname: String) = wifi.getAllByName(hostname).toList()
+                override fun lookup(hostname: String) = activeNetwork.getAllByName(hostname).toList()
             })
             .proxy(Proxy.NO_PROXY)
             .build()
@@ -42,11 +45,23 @@ internal class PublicMetadataCacheClient(client: OkHttpClient) {
             "https://btcache.me/torrent/$hash",
             "https://torrage.info/torrent.php?h=$hash",
         )
-        for (url in urls) {
-            val bytes = fetchEndpoint(transport, url) ?: continue
-            if (isVerifiedPublicMetadata(bytes, aliases)) return bytes
+        return coroutineScope {
+            val results = Channel<ByteArray?>(urls.size)
+            val jobs = urls.map { url ->
+                launch {
+                    val bytes = fetchEndpoint(transport, url)
+                    results.send(bytes?.takeIf { isVerifiedPublicMetadata(it, aliases) })
+                }
+            }
+            try {
+                repeat(urls.size) {
+                    results.receive()?.let { return@coroutineScope it }
+                }
+                null
+            } finally {
+                jobs.forEach { it.cancel() }
+            }
         }
-        return null
     }
 
     private suspend fun fetchEndpoint(transport: OkHttpClient, url: String): ByteArray? =

@@ -17,7 +17,7 @@ class ResumeDataStore(private val snapshots: AtomicSnapshot, private val session
 
     suspend fun write(identity: TorrentStorageIdentity, meta: File, bytes: ByteArray) = withContext(Dispatchers.IO) {
         val prefix = prefix(identity)
-        require(bytes.size <= MAX_BYTES - prefix.size - HASH_BYTES)
+        require(bytes.size in 1..maxPayloadBytes(identity))
         val data = ByteBuffer.allocate(prefix.size + HASH_BYTES + bytes.size)
             .put(prefix).put(MessageDigest.getInstance("SHA-256").digest(bytes)).put(bytes).array()
         snapshots.write(File(meta, "session.fastresume"), data, MAX_BYTES) { matches(it, prefix) }
@@ -30,6 +30,22 @@ class ResumeDataStore(private val snapshots: AtomicSnapshot, private val session
     suspend fun writeDht(bytes: ByteArray, isValid: (ByteArray) -> Boolean) = withContext(Dispatchers.IO) {
         snapshots.write(sessionState, bytes, MAX_BYTES, isValid)
     }
+
+    fun maxPayloadBytes(identity: TorrentStorageIdentity): Int = MAX_BYTES - prefix(identity).size - HASH_BYTES
+
+    private val listenPortFile get() = File(sessionState.parentFile, "listen_port")
+
+    suspend fun readListenPort(): Int? = withContext(Dispatchers.IO) {
+        snapshots.read(listenPortFile, 5) { decodeListenPort(it) != null }?.let(::decodeListenPort)
+    }
+
+    suspend fun writeListenPort(port: Int) = withContext(Dispatchers.IO) {
+        require(port in LISTEN_PORT_RANGE)
+        snapshots.write(listenPortFile, port.toString().encodeToByteArray(), 5) { decodeListenPort(it) != null }
+    }
+
+    private fun decodeListenPort(bytes: ByteArray) =
+        bytes.decodeToString().toIntOrNull()?.takeIf { it in LISTEN_PORT_RANGE }
 
     private fun prefix(identity: TorrentStorageIdentity) =
         "BTRESUME1\n${identity.torrentId}\n${identity.storageGeneration}\n".encodeToByteArray()
@@ -46,5 +62,6 @@ class ResumeDataStore(private val snapshots: AtomicSnapshot, private val session
     companion object {
         private const val HASH_BYTES = 32
         const val MAX_BYTES = 32 * 1024 * 1024
+        internal val LISTEN_PORT_RANGE = 20_000..60_000
     }
 }

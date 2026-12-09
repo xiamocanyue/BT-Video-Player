@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -23,9 +24,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -58,7 +61,10 @@ import com.btplayer.app.ui.theme.LocalBtPalette
 @Composable
 fun HistoryScreen(
     items: List<PlaybackHistoryItem>,
+    activeTorrentIds: Set<String> = emptySet(),
+    readdingMediaKey: String? = null,
     onResumeItem: (PlaybackHistoryItem) -> Unit,
+    onReaddAndResumeItem: (PlaybackHistoryItem) -> Unit = onResumeItem,
     onDeleteItem: (PlaybackHistoryItem) -> Unit = {},
     onClearAll: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -83,7 +89,7 @@ fun HistoryScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = "观看历史", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
                 Text(
-                    text = "长按单条记录可删除 · 清理下载文件不会抹除历史",
+                    text = "长按单条记录可删除 · 删除任务后历史仍保留，点击可重新添加续播",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted,
                 )
@@ -113,6 +119,9 @@ fun HistoryScreen(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 items(items, key = { it.mediaKey.encoded }) { item ->
+                    val torrentTarget = item.target as? PlaybackTarget.Torrent
+                    val isDeletedTask = torrentTarget != null && torrentTarget.file.torrentId !in activeTorrentIds
+                    val isReadding = readdingMediaKey == item.mediaKey.encoded
                     val kindTag = when (item.target) {
                         is PlaybackTarget.Torrent -> "BT"
                         is PlaybackTarget.Local -> "本地"
@@ -121,7 +130,11 @@ fun HistoryScreen(
                     val fraction = progressFraction(item.positionMs, item.durationMs)
                     BtSectionCard(
                         modifier = Modifier.combinedClickable(
-                            onClick = { onResumeItem(item) },
+                            enabled = !isReadding,
+                            onClick = {
+                                if (isDeletedTask) onReaddAndResumeItem(item)
+                                else onResumeItem(item)
+                            },
                             onLongClick = { pendingDelete = item },
                         ),
                         padding = PaddingValues(10.dp),
@@ -135,6 +148,8 @@ fun HistoryScreen(
                                 PosterCoverBox(
                                     coverPathOrUrl = item.coverPath,
                                     codeBadge = kindTag,
+                                    placeholderTitle = item.title,
+                                    colorSeed = torrentTarget?.file?.torrentId ?: item.mediaKey.encoded,
                                 )
                             }
                             Column(
@@ -154,6 +169,15 @@ fun HistoryScreen(
                                     fontFamily = FontFamily.Monospace,
                                     color = palette.inkMuted,
                                 )
+                                if (isDeletedTask) {
+                                    Text(
+                                        text = if (isReadding) "正在重新解析种子元数据…" else "任务已删除 · 点击重新添加并续播",
+                                        fontSize = 11.sp,
+                                        color = palette.accent,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
                                 LinearProgressIndicator(
                                     progress = { fraction },
                                     modifier = Modifier
@@ -164,11 +188,19 @@ fun HistoryScreen(
                                     trackColor = palette.insetSurface,
                                 )
                             }
-                            Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
-                                contentDescription = "继续播放",
-                                tint = palette.accent,
-                            )
+                            if (isReadding) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    strokeWidth = 2.dp,
+                                    color = palette.accent,
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (isDeletedTask) Icons.Outlined.Download else Icons.Outlined.PlayArrow,
+                                    contentDescription = if (isDeletedTask) "重新添加并续播" else "继续播放",
+                                    tint = palette.accent,
+                                )
+                            }
                         }
                     }
                 }

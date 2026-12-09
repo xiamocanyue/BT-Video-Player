@@ -110,6 +110,8 @@ fun PlayerScreen(
     subtitleScale: Float,
     surfaceEpoch: Long,
     cachedRanges: List<CachedRangeSegment> = emptyList(),
+    cachedRangesEstimated: Boolean = false,
+    snapRanges: List<CachedRangeSegment>? = null,
     onSurfaceAttached: (Surface, Long) -> Unit,
     onSurfaceSizeChanged: (Long, Int, Int) -> Unit,
     onSurfaceDetached: (Long) -> Unit,
@@ -145,6 +147,7 @@ fun PlayerScreen(
     var draggingSlider by remember { mutableStateOf(false) }
     var previewSeekMs by remember { mutableLongStateOf(0L) }
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
+    var previewSnappedToCached by remember { mutableStateOf(false) }
     var hudOverlayHint by remember { mutableStateOf<String?>(null) }
 
     val durationMs = state.durationMs?.takeIf { it > 0L } ?: 0L
@@ -171,9 +174,17 @@ fun PlayerScreen(
 
     val quickJump: (Long) -> Unit = { deltaMs ->
         if (durationMs > 0L) {
-            val target = (shownPositionMs + deltaMs).coerceIn(0L, durationMs)
+            // V7-38: same snapping as scrubbing, limited to the button's direction and one step from the raw target.
+            val jump = snapQuickJumpTarget(shownPositionMs, deltaMs, durationMs, cachedRanges, snapRanges)
+            val target = jump.targetMs
             onSeekCommit(target)
-            hudOverlayHint = if (deltaMs >= 0L) "+${deltaMs / 1000L}s · ${formatDuration(target)}"
+            hudOverlayHint = if (jump.snapped) {
+                if (cachedRangesEstimated) {
+                    "已吸附至已缓冲片段 ${formatDuration(target)} · 位置为估算"
+                } else {
+                    "已吸附至已缓冲片段 ${formatDuration(target)}"
+                }
+            } else if (deltaMs >= 0L) "+${deltaMs / 1000L}s · ${formatDuration(target)}"
             else "${deltaMs / 1000L}s · ${formatDuration(target)}"
         }
     }
@@ -391,6 +402,20 @@ fun PlayerScreen(
                         fontWeight = FontWeight.Medium,
                     )
                 }
+                if (previewSnappedToCached) {
+                    Text(
+                        text = if (cachedRangesEstimated) "已吸附至已缓冲片段 · 位置为估算" else "已吸附至已缓冲片段",
+                        color = Color(0xFF4ADE80),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                } else if (cachedRangesEstimated && cachedRanges.isNotEmpty()) {
+                    Text(
+                        text = "缓冲位置为估算",
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 11.sp,
+                    )
+                }
             }
         }
 
@@ -418,7 +443,7 @@ fun PlayerScreen(
         // Download paused while streaming banner
         if (isDownloadPausedWhileStreaming) {
             Text(
-                text = "下载已暂停，播放仍在按需取片",
+                text = "已暂停 · 只下载播放需要的部分",
                 color = Color(0xFFFBBF24),
                 fontSize = 11.sp,
                 modifier = Modifier
@@ -530,6 +555,14 @@ fun PlayerScreen(
                             }
                         }
 
+                        if (cachedRangesEstimated && cachedRanges.isNotEmpty()) {
+                            Text(
+                                text = "已缓冲区间位置为估算",
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 10.sp,
+                                modifier = Modifier.padding(bottom = 2.dp),
+                            )
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -550,29 +583,43 @@ fun PlayerScreen(
                                 onScrubStart = { frac ->
                                     if (durationMs > 0L) {
                                         draggingSlider = true
-                                        val target = (frac * durationMs).roundToLong().coerceIn(0L, durationMs)
+                                        val snap = snapSeekFractionToCached(frac, cachedRanges, snapRanges)
+                                        val target = (snap.fraction * durationMs).roundToLong().coerceIn(0L, durationMs)
                                         previewSeekMs = target
+                                        previewSnappedToCached = snap.snapped
                                         seekDeltaMs = target - state.positionMs
                                     }
                                 },
                                 onScrubMove = { frac ->
                                     if (durationMs > 0L) {
-                                        val target = (frac * durationMs).roundToLong().coerceIn(0L, durationMs)
+                                        val snap = snapSeekFractionToCached(frac, cachedRanges, snapRanges)
+                                        val target = (snap.fraction * durationMs).roundToLong().coerceIn(0L, durationMs)
                                         previewSeekMs = target
+                                        previewSnappedToCached = snap.snapped
                                         seekDeltaMs = target - state.positionMs
                                     }
                                 },
                                 onScrubCommit = { frac ->
                                     if (durationMs > 0L) {
-                                        val target = (frac * durationMs).roundToLong().coerceIn(0L, durationMs)
+                                        val snap = snapSeekFractionToCached(frac, cachedRanges, snapRanges)
+                                        val target = (snap.fraction * durationMs).roundToLong().coerceIn(0L, durationMs)
                                         previewSeekMs = target
                                         draggingSlider = false
+                                        previewSnappedToCached = false
                                         seekDeltaMs = 0L
+                                        if (snap.snapped) {
+                                            hudOverlayHint = if (cachedRangesEstimated) {
+                                                "已吸附至已缓冲片段 ${formatDuration(target)} · 位置为估算"
+                                            } else {
+                                                "已吸附至已缓冲片段 ${formatDuration(target)}"
+                                            }
+                                        }
                                         onSeekCommit(target)
                                     }
                                 },
                                 onScrubCancel = {
                                     draggingSlider = false
+                                    previewSnappedToCached = false
                                     seekDeltaMs = 0L
                                 },
                                 modifier = Modifier.weight(1f),
@@ -594,7 +641,7 @@ fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                IconButton(onClick = { quickJump(-10_000L) }) {
+                                IconButton(onClick = { quickJump(-QUICK_JUMP_STEP_MS) }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Replay10,
                                         contentDescription = "快退 10 秒",
@@ -610,7 +657,7 @@ fun PlayerScreen(
                                         modifier = Modifier.size(30.dp),
                                     )
                                 }
-                                IconButton(onClick = { quickJump(10_000L) }) {
+                                IconButton(onClick = { quickJump(QUICK_JUMP_STEP_MS) }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Forward10,
                                         contentDescription = "快进 10 秒",
@@ -846,7 +893,7 @@ private fun PlayerSeekBar(
             cachedRanges.forEach { seg ->
                 val startX = (size.width * seg.startFraction.coerceIn(0f, 1f))
                 val endX = (size.width * seg.endFraction.coerceIn(0f, 1f))
-                val segWidth = (endX - startX).coerceAtLeast(if (endX > startX) 2f else 0f)
+                val segWidth = endX - startX
                 if (segWidth > 0f) {
                     drawRoundRect(
                         color = Color.White.copy(alpha = 0.65f),

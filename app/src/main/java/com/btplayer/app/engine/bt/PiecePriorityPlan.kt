@@ -1,0 +1,63 @@
+package com.btplayer.app.engine.bt
+
+import org.libtorrent4j.Priority
+
+/** A null selection means pause while preserving the last selected file. */
+internal fun changeFileSelection(current: Set<Int>, index: Int, selected: Boolean): Set<Int>? =
+    if (selected) current + index else if (current == setOf(index)) null else current - index
+
+internal fun Array<Priority>.raiseFilePieces(pieces: IntRange, priority: Priority) {
+    for (piece in pieces) this[piece] = maxOf(this[piece], priority)
+}
+
+/** Diffs the requested picker priorities against the last applied window. */
+internal class PiecePriorityPlan(
+    private val baseline: Array<Priority>,
+    private val bookends: Set<Int>,
+    private val playback: Set<Int> = emptySet(),
+    private val fileBaseline: Array<Priority> = baseline,
+    previous: PiecePriorityPlan? = null,
+    /** Same-stem subtitles and the automatic cover image: ranked like playback pieces while a playback session exists. */
+    private val companionPieces: Set<Int> = emptySet(),
+) {
+    private var previousPlan = previous
+    private var focused = false
+    private var urgent = emptySet<Int>()
+    private val normalOverrides = baseline.indices.filter {
+        priority(it, baseline[it], false, emptySet()) != fileBaseline[it]
+    }
+
+    fun changes(nextFocus: Boolean, nextUrgent: Set<Int>, force: Boolean = false): Map<Int, Priority> {
+        val previous = previousPlan
+        if (previous == null && !force && focused == nextFocus && urgent == nextUrgent) return emptyMap()
+        val changes = linkedMapOf<Int, Priority>()
+        fun consider(piece: Int) {
+            val base = baseline[piece]
+            val before = previous?.current(piece) ?: priority(piece, base, focused, urgent)
+            val after = priority(piece, base, nextFocus, nextUrgent)
+            if (before != after || (force && after != fileBaseline[piece])) changes[piece] = after
+        }
+        if (previous != null || ((focused || nextFocus) && (focused != nextFocus || force))) {
+            for (piece in baseline.indices) consider(piece)
+        } else {
+            if (force) normalOverrides.forEach(::consider)
+            urgent.forEach(::consider)
+            nextUrgent.forEach(::consider)
+        }
+        focused = nextFocus
+        urgent = nextUrgent
+        previousPlan = null
+        return changes
+    }
+
+    private fun current(piece: Int) = priority(piece, baseline[piece], focused, urgent)
+
+    private fun priority(piece: Int, base: Priority, focus: Boolean, urgentPieces: Set<Int>): Priority = when {
+        piece in urgentPieces -> Priority.TOP_PRIORITY
+        piece in playback -> if (focus) Priority.TWO else Priority.SIX
+        playback.isNotEmpty() && piece in companionPieces -> if (focus) Priority.TWO else Priority.SIX
+        focus && base != Priority.IGNORE -> Priority.LOW
+        piece in bookends && !focus -> if (playback.isEmpty()) Priority.TOP_PRIORITY else Priority.FIVE
+        else -> if (playback.isEmpty()) base else minOf(base, Priority.FIVE)
+    }
+}

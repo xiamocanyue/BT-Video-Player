@@ -39,7 +39,6 @@ import com.btplayer.app.engine.player.AspectMode
 import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
 import com.btplayer.app.ui.theme.BtPlayerTheme
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class PlayerActivity : ComponentActivity() {
@@ -84,10 +83,10 @@ class PlayerActivity : ComponentActivity() {
             val torrentCard = torrentTarget?.let { t -> cards.firstOrNull { it.torrentId == t.file.torrentId } }
             val isPinned = torrentTarget == null || torrentCard?.retention == RetentionIntent.PINNED
             val isDownloadPausedWhileStreaming =
-                torrentCard != null &&
-                    torrentCard.retention == RetentionIntent.PINNED &&
-                    torrentCard.userRunIntent == UserRunIntent.PAUSE &&
-                    (playbackState.phase == PlaybackPhase.PLAYING || playbackState.phase == PlaybackPhase.BUFFERING)
+                torrentCard?.downloadingForPlaybackWhilePaused == true ||
+                    (torrentCard != null &&
+                        torrentCard.userRunIntent == UserRunIntent.PAUSE &&
+                        (playbackState.phase == PlaybackPhase.PLAYING || playbackState.phase == PlaybackPhase.BUFFERING))
 
             var brightnessFraction by remember {
                 val current = window.attributes.screenBrightness
@@ -102,19 +101,26 @@ class PlayerActivity : ComponentActivity() {
             var aspectMode by remember { mutableStateOf(PlayerAspectMode.FIT) }
             var subtitleDelayMs by remember { mutableLongStateOf(0L) }
             var subtitleScale by remember { mutableFloatStateOf(1.0f) }
-            var cachedRanges by remember {
+            var fallbackCachedRanges by remember {
                 mutableStateOf(
                     if (target is PlaybackTarget.Local) listOf(CachedRangeSegment(0f, 1f)) else emptyList(),
                 )
             }
+            // Torrent cached ranges arrive through PlaybackState.cachedTimeRanges (engine-side, time-mapped, with
+            // snap segments), so no second byte-fraction watcher runs here. Until the first state arrives the bar is empty.
 
-            LaunchedEffect(torrentTarget) {
-                val file = torrentTarget?.file ?: return@LaunchedEffect
-                while (true) {
-                    runCatching { container.torrentEngine.fileCachedRanges(file) }
-                        .onSuccess { cachedRanges = it }
-                    delay(1_200L)
-                }
+            val timeRanges = playbackState.cachedTimeRanges
+            val effectiveSnapRanges = timeRanges?.snapSegments
+            val effectiveCachedRanges = when {
+                target is PlaybackTarget.Local -> listOf(CachedRangeSegment(0f, 1f))
+                timeRanges != null -> timeRanges.segments
+                else -> fallbackCachedRanges
+            }
+            val effectiveCachedRangesEstimated = when {
+                target is PlaybackTarget.Local -> false
+                timeRanges != null -> timeRanges.estimated
+                else -> fallbackCachedRanges.isNotEmpty() &&
+                    fallbackCachedRanges != listOf(CachedRangeSegment(0f, 1f))
             }
 
             val subtitlePicker = rememberLauncherForActivityResult(
@@ -166,7 +172,9 @@ class PlayerActivity : ComponentActivity() {
                     subtitleDelayMs = subtitleDelayMs,
                     subtitleScale = subtitleScale,
                     surfaceEpoch = surfaceEpoch,
-                    cachedRanges = cachedRanges,
+                    cachedRanges = effectiveCachedRanges,
+                    cachedRangesEstimated = effectiveCachedRangesEstimated,
+                    snapRanges = effectiveSnapRanges,
                     onSurfaceAttached = { surface, generation ->
                         container.dispatchPlayerHost { attachHostSurface(playbackHost, surface, generation) }
                     },

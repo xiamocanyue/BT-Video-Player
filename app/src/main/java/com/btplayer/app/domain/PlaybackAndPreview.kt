@@ -12,6 +12,18 @@ data class CachedRangeSegment(
     val endFraction: Float,
 )
 
+/**
+ * [segments] are drawn on the seek bar. [snapSegments] are the sub-ranges (same time-fraction scale) that are safe to
+ * seek into: the right edge is trimmed by one piece and the left edge starts at the first cached keyframe (or one
+ * piece in when no keyframe index exists). null means "unknown" (e.g. piece length not known yet): the UI falls back
+ * to its own margin. An empty list means "known, but no part of the cached ranges is safe": the UI must not snap.
+ */
+data class CachedTimeRanges(
+    val segments: List<CachedRangeSegment>,
+    val estimated: Boolean,
+    val snapSegments: List<CachedRangeSegment>? = null,
+)
+
 enum class PlaybackPhase { IDLE, OPENING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
 
 data class PlaybackState(
@@ -20,6 +32,7 @@ data class PlaybackState(
     val positionMs: Long = 0,
     val durationMs: Long? = null,
     val error: EngineError? = null,
+    val cachedTimeRanges: CachedTimeRanges? = null,
 )
 
 interface PlaybackSessionController {

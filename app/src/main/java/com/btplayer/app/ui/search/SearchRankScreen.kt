@@ -247,6 +247,8 @@ private fun DiscoverGridCard(
             PosterCoverBox(
                 coverPathOrUrl = item.coverRef,
                 codeBadge = item.code ?: item.stableMediaId,
+                placeholderTitle = item.title,
+                colorSeed = "${item.sourceId}:${item.stableMediaId}",
             )
             Row(
                 modifier = Modifier
@@ -288,7 +290,12 @@ private fun DiscoverListCard(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(modifier = Modifier.width(62.dp)) {
-                PosterCoverBox(coverPathOrUrl = item.coverRef, codeBadge = null)
+                PosterCoverBox(
+                    coverPathOrUrl = item.coverRef,
+                    codeBadge = null,
+                    placeholderTitle = item.code?.takeIf { it.isNotBlank() } ?: item.title,
+                    colorSeed = "${item.sourceId}:${item.stableMediaId}",
+                )
             }
             Column(
                 modifier = Modifier.weight(1f),

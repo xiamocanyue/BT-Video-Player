@@ -38,13 +38,16 @@ import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.RemoveCircleOutline
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Subtitles
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -60,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.btplayer.app.core.model.RunBlockReason
 import com.btplayer.app.core.model.UserRunIntent
 import com.btplayer.app.domain.TorrentCardUiModel
 import com.btplayer.app.domain.TorrentFileProgressItem
@@ -91,15 +96,25 @@ fun TorrentDetailScreen(
     onExportAll: () -> Unit = {},
     onExportFile: (TorrentFileProgressItem) -> Unit = {},
     onAddFileToDownload: (fileIndex: Int) -> Unit = {},
+    onRemoveFileFromDownload: (fileIndex: Int) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalBtPalette.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showUnselected by remember { mutableStateOf(false) }
+    var confirmRemoveLastFile by remember { mutableStateOf<TorrentFileProgressItem?>(null) }
 
     val selectedFiles = remember(files) { files.filter { it.selectedForDownload } }
     val unselectedFiles = remember(files) { files.filterNot { it.selectedForDownload } }
     val primaryFiles = remember(files, selectedFiles) { selectedFiles.ifEmpty { files } }
+
+    val requestRemoveFile: (TorrentFileProgressItem) -> Unit = { file ->
+        if (selectedFiles.size == 1 && selectedFiles.first().fileIndex == file.fileIndex) {
+            confirmRemoveLastFile = file
+        } else {
+            onRemoveFileFromDownload(file.fileIndex)
+        }
+    }
 
     val videos = remember(primaryFiles) { primaryFiles.filter { isDetailVideo(it.relativePath) } }
     val images = remember(primaryFiles) { primaryFiles.filter { isDetailImage(it.relativePath) } }
@@ -185,6 +200,8 @@ fun TorrentDetailScreen(
                                     coverPathOrUrl = card.coverPath,
                                     codeBadge = null,
                                     aspectRatio = 3f / 4f,
+                                    placeholderTitle = card.code?.takeIf { it.isNotBlank() } ?: card.title.ifBlank { card.torrentId },
+                                    colorSeed = card.torrentId,
                                 )
                             }
                             Column(
@@ -207,7 +224,9 @@ fun TorrentDetailScreen(
                                         text = when {
                                             completed -> "已完成"
                                             card.error != null -> card.error.message ?: "异常"
+                                            card.runBlock == RunBlockReason.WIFI_REQUIRED -> "已因仅 Wi-Fi 设置暂停"
                                             card.runBlock != null -> "已拦截"
+                                            card.downloadingForPlaybackWhilePaused -> "已暂停 · 只下载播放需要的部分"
                                             card.userRunIntent == UserRunIntent.PAUSE -> "已暂停"
                                             card.downloadBytesPerSecond > 0L -> formatSpeed(card.downloadBytesPerSecond)
                                             else -> "连接节点中"
@@ -322,48 +341,70 @@ fun TorrentDetailScreen(
                         modifier = Modifier.clickable { onPlayVideo(file.fileIndex, name) },
                         padding = PaddingValues(12.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(Icons.Outlined.Movie, contentDescription = null, tint = palette.accent, modifier = Modifier.size(22.dp))
-                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(
-                                    text = name,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.inkPrimary,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${(fileFrac * 100).toInt()}% · ${formatBytes(file.downloadedBytes)} / ${formatBytes(file.sizeBytes)}",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = palette.inkMuted,
-                                )
-                                LinearProgressIndicator(
-                                    progress = { if (file.isComplete) 1f else fileFrac },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(4.dp)
-                                        .clip(CircleShape),
-                                    color = if (file.isComplete) palette.success else palette.accent,
-                                    trackColor = palette.insetSurface,
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Icon(Icons.Outlined.Movie, contentDescription = null, tint = palette.accent, modifier = Modifier.size(22.dp))
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.inkPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${(fileFrac * 100).toInt()}% · ${formatBytes(file.downloadedBytes)} / ${formatBytes(file.sizeBytes)}",
+                                        fontSize = 11.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = palette.inkMuted,
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { if (file.isComplete) 1f else fileFrac },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(CircleShape),
+                                        color = if (file.isComplete) palette.success else palette.accent,
+                                        trackColor = palette.insetSurface,
+                                    )
+                                }
                             }
-                            CompactPillButton(
-                                label = "预览",
-                                icon = Icons.Outlined.PhotoLibrary,
-                                onClick = { onPreviewVideo(file.fileIndex) },
-                            )
-                            CompactPillButton(
-                                label = "播放",
-                                icon = Icons.Outlined.PlayArrow,
-                                primary = true,
-                                onClick = { onPlayVideo(file.fileIndex, name) },
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CompactPillButton(
+                                    label = "播放",
+                                    icon = Icons.Outlined.PlayArrow,
+                                    primary = true,
+                                    onClick = { onPlayVideo(file.fileIndex, name) },
+                                )
+                                CompactPillButton(
+                                    label = "预览",
+                                    icon = Icons.Outlined.PhotoLibrary,
+                                    onClick = { onPreviewVideo(file.fileIndex) },
+                                )
+                                Spacer(Modifier.weight(1f))
+                                if (file.selectedForDownload) {
+                                    CompactPillButton(
+                                        label = "移出下载",
+                                        icon = Icons.Outlined.RemoveCircleOutline,
+                                        onClick = { requestRemoveFile(file) },
+                                    )
+                                } else {
+                                    CompactPillButton(
+                                        label = "加入下载",
+                                        icon = Icons.Outlined.Download,
+                                        onClick = { onAddFileToDownload(file.fileIndex) },
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -373,7 +414,7 @@ fun TorrentDetailScreen(
             if (images.isNotEmpty()) {
                 item {
                     Text(
-                        text = "图片 (${images.size}) · 点击放大与左右翻页",
+                        text = "图片 (${images.size}) · 点击放大 · 右上角可移出下载",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.inkPrimary,
                     )
@@ -421,6 +462,25 @@ fun TorrentDetailScreen(
                                             fontSize = 10.sp,
                                             fontFamily = FontFamily.Monospace,
                                             color = palette.inkMuted,
+                                        )
+                                    }
+                                }
+                                if (img.selectedForDownload) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0x99000000))
+                                            .clickable { requestRemoveFile(img) },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.RemoveCircleOutline,
+                                            contentDescription = "移出下载",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(14.dp),
                                         )
                                     }
                                 }
@@ -473,6 +533,19 @@ fun TorrentDetailScreen(
                                     label = "导出",
                                     icon = Icons.Outlined.Download,
                                     onClick = { onExportFile(file) },
+                                )
+                            }
+                            if (file.selectedForDownload) {
+                                CompactPillButton(
+                                    label = "移出下载",
+                                    icon = Icons.Outlined.RemoveCircleOutline,
+                                    onClick = { requestRemoveFile(file) },
+                                )
+                            } else {
+                                CompactPillButton(
+                                    label = "加入下载",
+                                    icon = Icons.Outlined.Download,
+                                    onClick = { onAddFileToDownload(file.fileIndex) },
                                 )
                             }
                         }
@@ -538,7 +611,7 @@ fun TorrentDetailScreen(
                                             )
                                         }
                                         CompactPillButton(
-                                            label = "补选",
+                                            label = "加入下载",
                                             icon = Icons.Outlined.Download,
                                             onClick = { onAddFileToDownload(file.fileIndex) },
                                         )
@@ -550,6 +623,31 @@ fun TorrentDetailScreen(
                 }
             }
         }
+    }
+
+    confirmRemoveLastFile?.let { file ->
+        val fileName = file.relativePath.substringAfterLast('/')
+        AlertDialog(
+            onDismissRequest = { confirmRemoveLastFile = null },
+            title = { Text("将暂停整个任务") },
+            text = {
+                Text(
+                    text = "「$fileName」是当前任务最后一个已选文件，移出下载将暂停整个任务（已下载数据不会删除，恢复下载时将继续从该文件下载）。",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRemoveLastFile = null
+                        onRemoveFileFromDownload(file.fileIndex)
+                    },
+                ) { Text("确认暂停") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemoveLastFile = null }) { Text("取消") }
+            },
+        )
     }
 }
 

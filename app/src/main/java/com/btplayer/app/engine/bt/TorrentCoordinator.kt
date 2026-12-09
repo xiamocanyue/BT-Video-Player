@@ -11,16 +11,24 @@ import com.btplayer.app.core.model.ParseDiagnostics
 import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.model.RetentionIntent
 import com.btplayer.app.core.model.RunBlockReason
+import com.btplayer.app.core.model.RuntimeTransferStats
 import com.btplayer.app.core.model.TorrentFileLayout
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.model.TorrentHashAlias
+import com.btplayer.app.engine.preview.PosterCover
+import com.btplayer.app.engine.preview.PreviewFrameCache
 import com.btplayer.app.core.model.TorrentLifecycle
+import com.btplayer.app.core.model.TorrentEngineDiagnostics
+import com.btplayer.app.core.model.TorrentFocusReason
+import com.btplayer.app.core.model.TorrentPauseReason
+import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
 import com.btplayer.app.core.model.TorrentStorageIdentity
 import com.btplayer.app.core.model.UserRunIntent
 import com.btplayer.app.core.network.NetworkPolicyMonitor
 import com.btplayer.app.core.network.PublicTrackerCatalog
 import com.btplayer.app.core.network.TorrentPrivacy
 import com.btplayer.app.core.storage.HashNormalizer
+import com.btplayer.app.core.storage.MagnetPeer
 import com.btplayer.app.core.storage.StorageManager
 import com.btplayer.app.core.storage.TorrentDirectories
 import com.btplayer.app.data.db.HybridMergeResult
@@ -32,6 +40,7 @@ import com.btplayer.app.data.settings.AppSettingsStore
 import com.btplayer.app.data.storage.AtomicSnapshot
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.EngineError
+import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.TorrentCardUiModel
 import com.btplayer.app.domain.TorrentCoordinatorApi
 import com.btplayer.app.domain.TorrentFileProgressItem
@@ -40,20 +49,27 @@ import com.btplayer.app.domain.TorrentParseState
 import com.btplayer.app.torrent.TorrentForegroundService
 import java.io.File
 import java.io.IOException
+import java.net.InetAddress
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardCopyOption.REPLACE_EXISTING
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
@@ -64,7 +80,9 @@ import okhttp3.OkHttpClient
 import org.libtorrent4j.AddTorrentParams
 import org.libtorrent4j.AnnounceEntry
 import org.libtorrent4j.Priority
+import org.libtorrent4j.PieceIndexBitfield
 import org.libtorrent4j.StorageMode
+import org.libtorrent4j.TcpEndpoint
 import org.libtorrent4j.TorrentFlags
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.TorrentInfo
@@ -74,6 +92,8 @@ import org.libtorrent4j.alerts.AlertType
 import org.libtorrent4j.swig.file_storage
 import org.libtorrent4j.swig.client_data_t
 import org.libtorrent4j.swig.int_string_map
+import org.libtorrent4j.swig.int_byte_pair
+import org.libtorrent4j.swig.int_byte_pair_vector
 import org.libtorrent4j.swig.libtorrent
 
 data class DownloadActivity(
@@ -89,6 +109,7 @@ internal const val PREVIEW_TIMEOUT_MS = 300_000L
 internal data class CompletedPayload(val file: File, val ref: TorrentReadRef, val pieceLengthBytes: Long)
 internal data class PreviewBufferState(
     val pieceLengthBytes: Long,
+    val fileOffsetInPiece: Long,
     val readyOffsets: Set<Long>,
     val headTailReady: Boolean,
     val waitingForPlan: Boolean,
@@ -103,7 +124,7 @@ class TorrentCoordinator internal constructor(
     context: Context,
     private val scope: CoroutineScope,
     private val repo: TorrentRepository,
-    settingsStore: AppSettingsStore,
+    internal val settingsStore: AppSettingsStore,
     private val storage: StorageManager,
     private val snapshots: AtomicSnapshot,
     private val network: NetworkPolicyMonitor,
@@ -114,6 +135,7 @@ class TorrentCoordinator internal constructor(
     private val app = context.applicationContext
     private val cache = PublicMetadataCacheClient(OkHttpClient())
     private val mailbox = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val dhtSnapshots = Channel<ByteArray>(Channel.CONFLATED)
     private val sequence = AtomicLong()
     private val pool = PiecePool()
     private val native by lazy { NativeTorrentSession(pool) { event -> post { receive(event) } } }
@@ -121,12 +143,14 @@ class TorrentCoordinator internal constructor(
     private val refs = mutableMapOf<Long, Reference>()
     private val pending = mutableSetOf<PieceWaiter>()
     private val cleanup = mutableMapOf<String, Cleanup>()
+    private val cachedRangeWatches = mutableMapOf<TorrentFileRef, CachedRangeWatch>()
     private val stopped = mutableSetOf<String>()
     private val errors = mutableMapOf<String, EngineError>()
     private val storageBlocks = mutableSetOf<String>()
-    private val recentAccess = mutableMapOf<String, Long>()
     private val mutableCards = MutableStateFlow<List<TorrentCardUiModel>>(emptyList())
     override val cards: StateFlow<List<TorrentCardUiModel>> = mutableCards
+    private val mutableDiagnostics = MutableStateFlow(TorrentEngineDiagnostics())
+    override val engineDiagnostics: StateFlow<TorrentEngineDiagnostics> = mutableDiagnostics
     private val mutableDownload = MutableStateFlow(DownloadActivity())
     val downloadActivity: StateFlow<DownloadActivity> = mutableDownload
     val pieceReader = PieceReader(this)
@@ -138,18 +162,39 @@ class TorrentCoordinator internal constructor(
     private var serviceActive = false
     private val foregroundLimit = AtomicBoolean()
     private var binding: NetworkBinding? = null
+    private var listenPort = 0
+    private var listenPortRetries = 0
     private var lastMaintenance = 0L
     private var lastSnapshot = 0L
 
     init {
         scope.launch(Dispatchers.IO) {
+            for (bytes in dhtSnapshots) {
+                try {
+                    resumeStore.writeDht(bytes) { NativeTorrentSession.decodeDht(it) != null }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    DiagnosticLog.w("BtTorrent", "DHT snapshot write failed · ${DiagnosticLog.errorSummary(error)}")
+                }
+            }
+        }
+        scope.launch(Dispatchers.IO) {
+            // Only this single consumer coroutine touches it, so it needs no synchronisation.
+            var lastFailureLogMs = 0L
             for (work in mailbox) {
                 try {
                     work()
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (error: Exception) {
                     // A command reports its own failure. A background tick must leave the mailbox alive.
+                    // Fire-and-forget posts (e.g. postPlaybackSeek) have no caller to report to, so leave a rate-limited trace.
+                    val now = System.currentTimeMillis()
+                    if (now - lastFailureLogMs >= 30_000L) {
+                        lastFailureLogMs = now
+                        DiagnosticLog.w("BtTorrent", "Mailbox action failed · ${DiagnosticLog.errorSummary(error)}")
+                    }
                 }
             }
         }
@@ -190,7 +235,7 @@ class TorrentCoordinator internal constructor(
             when (input) {
             is TorrentInput.Magnet -> {
                 val magnet = HashNormalizer.parseMagnet(input.uri.toString())
-                ParseRequest(magnet.aliases, magnet.trackers, null)
+                ParseRequest(magnet.aliases, magnet.trackers, null, magnet.webSeeds, magnet.peerHints)
             }
             is TorrentInput.TorrentDocument -> {
                 val bytes = withContext(Dispatchers.IO) {
@@ -229,10 +274,20 @@ class TorrentCoordinator internal constructor(
             post {
                 tasks.values.firstOrNull { watchId in it.watchers }?.let {
                     it.watchers.remove(watchId)
+                    if (!it.wantsMetadata()) it.cacheJob?.cancel()
                     applyTask(it)
                 }
             }
         }
+    }
+
+    override suspend fun stopParse(torrentId: String) = call {
+        val task = tasks[torrentId] ?: return@call
+        if (task.files.isNotEmpty() || task.parse.state.value !is TorrentParseState.Resolving) return@call
+        task.resumeAfterMetadata = false
+        failParse(task, "METADATA_STOPPED", "已停止搜索种子元数据")
+        applyTask(task)
+        publishCards()
     }
 
     override suspend fun pinDownload(torrentId: String, selectedFileIndices: Set<Int>) =
@@ -255,23 +310,23 @@ class TorrentCoordinator internal constructor(
         check(repo.pinDownload(task.identity, selected, time()))
         stopped.remove(torrentId)
         refreshRecord(torrentId)
-        if (task.selected != selected) task.snapshotSavedSelectedBytes = 0L
         task.selected = selected
         refreshFileProgress(task)
-        recentAccess[torrentId] = time()
         refreshFilePriorities(task, force = true)
         applyTask(task)
         if (task.verifiedSelectedBytes() > 0) requestSnapshot(task)
         applyPolicy()
         requestForeground()
+        publishCards()
     }
 
     fun onAppBackgrounded() = post {
+        pool.trimIdle(backgrounded = true)
         if (!initialized) return@post
         DiagnosticLog.i("BtTorrent", "App backgrounded; requesting resume snapshots")
         for (task in tasks.values) {
-            refreshFileProgress(task)
-            requestSnapshot(task)
+            refreshFileProgress(task, trackCompletions = false)
+            requestSnapshot(task, flush = true)
         }
     }
 
@@ -281,15 +336,19 @@ class TorrentCoordinator internal constructor(
     }
 
     /** Verification and acquisition share one mailbox turn, so cleanup can't race them. */
-    internal suspend fun acquireCompletedPayload(file: TorrentFileRef, onRevoke: () -> Unit): CompletedPayload? {
+    internal suspend fun acquireCompletedPayload(
+        file: TorrentFileRef, playback: Boolean = false, onRevoke: () -> Unit,
+    ): CompletedPayload? {
         val id = sequence.incrementAndGet()
         try {
             return call {
                 val task = findCompletedTask(file) ?: return@call null
                 val path = completedPayloadFile(task, file.fileIndex) ?: return@call null
+                if (playback) pinOnPlayback(task, file.fileIndex)
                 val sizeBytes = task.files[file.fileIndex].layout.sizeBytes
                 val ref = TorrentReadRef(file, sizeBytes, id, task.generation, Job(), release = ::releaseRef)
-                registerRef(task, ref, preview = false, onRevoke)
+                registerRef(task, ref, preview = false, onRevoke, playback)
+                if (playback) applyTask(task)
                 CompletedPayload(path, ref, task.pieceLength.toLong())
             }
         } catch (failure: Throwable) {
@@ -316,10 +375,36 @@ class TorrentCoordinator internal constructor(
         return readablePayload(task, layout, verified)?.let(::File)
     }
 
-    override suspend fun setRunIntent(torrentId: String, intent: UserRunIntent) = call {
+    override suspend fun setFileSelected(torrentId: String, fileIndex: Int, selected: Boolean) = call {
         ensureInitialized()
-        val record = repo.find(torrentId) ?: return@call
-        if (record.lifecycle == TorrentLifecycle.DELETING) return@call
+        val task = readyTask(torrentId, reopen = selected)
+        require(task.files.getOrNull(fileIndex)?.layout?.isPadding == false)
+        val next = changeFileSelection(task.selected, fileIndex, selected)
+        if (next == null) {
+            setRunIntentInMailbox(torrentId, UserRunIntent.PAUSE)
+        } else if (next != task.selected) {
+            // V7-34 A2: same rule as pinOnPlayback. The first selection starts running; later changes keep the user's intent.
+            val firstDownload = task.record.retention == RetentionIntent.EPHEMERAL || task.selected.isEmpty()
+            val intent = if (firstDownload) UserRunIntent.RUN else task.record.userRunIntent
+            check(repo.pinDownload(task.identity, next, time(), intent))
+            refreshRecord(torrentId)
+            task.selected = next
+            if (firstDownload) stopped.remove(torrentId)
+            refreshFilePriorities(task, force = true)
+            applyPolicy()
+            requestSnapshot(task)
+            if (intent == UserRunIntent.RUN) requestForeground()
+            publishCards()
+        }
+    }
+
+    override suspend fun setRunIntent(torrentId: String, intent: UserRunIntent) =
+        call { setRunIntentInMailbox(torrentId, intent) }
+
+    private suspend fun setRunIntentInMailbox(torrentId: String, intent: UserRunIntent) {
+        ensureInitialized()
+        val record = repo.find(torrentId) ?: return
+        if (record.lifecycle == TorrentLifecycle.DELETING) return
         if (intent == UserRunIntent.RUN) stopped.remove(torrentId)
         if (record.lifecycle != TorrentLifecycle.DELETED) {
             repo.setRunIntent(record.storageIdentity(), intent, time())
@@ -348,7 +433,7 @@ class TorrentCoordinator internal constructor(
                 clearNativeErrorIfRecovered(it, refreshStatus = true)
             }
             applyTask(it)
-            requestSnapshot(it)
+            requestSnapshot(it, flush = intent == UserRunIntent.PAUSE)
         }
         applyPolicy()
         if (intent == UserRunIntent.RUN) requestForeground()
@@ -383,7 +468,7 @@ class TorrentCoordinator internal constructor(
         tasks[torrentId]?.let {
             if (stopped) it.cacheJob?.cancel()
             applyTask(it)
-            requestSnapshot(it)
+            requestSnapshot(it, flush = stopped)
         }
         publishCards()
     }
@@ -431,7 +516,7 @@ class TorrentCoordinator internal constructor(
                     refreshRecord(record.torrentId)
                     tasks[record.torrentId]?.let {
                         applyTask(it)
-                        requestSnapshot(it)
+                        requestSnapshot(it, flush = true)
                     }
                 }
             }
@@ -460,7 +545,7 @@ class TorrentCoordinator internal constructor(
 
     suspend fun stopAllNetworking() = call {
         stopped.addAll(tasks.keys)
-        tasks.values.forEach { it.cacheJob?.cancel(); applyTask(it); requestSnapshot(it) }
+        tasks.values.forEach { it.cacheJob?.cancel(); applyTask(it); requestSnapshot(it, flush = true) }
         for (record in repo.observeTorrents().first()) {
             if (record.retention == RetentionIntent.PINNED &&
                 repo.setRunIntent(record.storageIdentity(), UserRunIntent.PAUSE, time())
@@ -468,7 +553,6 @@ class TorrentCoordinator internal constructor(
                 refreshRecord(record.torrentId)
                 tasks[record.torrentId]?.let {
                     applyTask(it)
-                    requestSnapshot(it)
                 }
             }
         }
@@ -483,49 +567,167 @@ class TorrentCoordinator internal constructor(
     suspend fun openPlaybackSession(file: TorrentFileRef, onRevoke: () -> Unit = {}): TorrentReadRef =
         acquire(file, null, null, onRevoke, playback = true)
 
-    suspend fun hintPlaybackSeek(file: TorrentFileRef, estimatedByteOffset: Long?) = call {
+    suspend fun hintPlaybackSeek(
+        file: TorrentFileRef, estimatedByteOffset: Long?, generation: Long = 0, indexedKeyframe: Boolean = false,
+    ) = call {
         val task = activeTask(file.torrentId) ?: return@call
         val layout = task.files.getOrNull(file.fileIndex)?.takeIf { it.layout.sizeBytes > 0 } ?: return@call
-        val first = pieceAt(task, layout, 0)
-        val last = pieceAt(task, layout, layout.layout.sizeBytes - 1)
         val piece = pieceAt(task, layout, (estimatedByteOffset ?: 0).coerceIn(0, layout.layout.sizeBytes - 1))
         for (owner in refs.values) {
             if (!owner.playback || owner.ref.file != file || owner.ref.generation != task.generation ||
                 !owner.ref.lifetime.isActive
             ) continue
-            task.scheduler?.hintPlayback(owner.ref.id, piece, first, last, bookendPieces(first, last))
+            task.scheduler?.hintPlayback(owner.ref.id, piece, generation, indexedKeyframe)
         }
         applyTask(task)
     }
 
-    suspend fun fileCachedRanges(file: TorrentFileRef): List<CachedRangeSegment> = call {
-        val task = activeTask(file.torrentId) ?: return@call emptyList()
-        val entry = task.files.getOrNull(file.fileIndex)?.takeIf { !it.layout.isPadding } ?: return@call emptyList()
-        val size = entry.layout.sizeBytes
-        if (size == 0L) return@call emptyList()
-        if (task.verifiedBytes(entry.layout) == size) return@call listOf(CachedRangeSegment(0f, 1f))
-        val first = pieceAt(task, entry, 0)
-        val last = pieceAt(task, entry, size - 1)
-        fun fraction(boundary: Long): Float {
-            val offset = (boundary * task.pieceLength - entry.offset).coerceIn(0L, size)
-            return (offset.toDouble() / size).toFloat()
-        }
-        buildList {
-            var start = -1
-            for (piece in first..last) {
-                if (task.handle.havePiece(piece)) {
-                    if (start < 0) start = piece
-                } else if (start >= 0) {
-                    add(CachedRangeSegment(fraction(start.toLong()), fraction(piece.toLong())))
-                    start = -1
-                }
+    /**
+     * Non-suspending equivalent of [tracePlaybackSeek] followed by [hintPlaybackSeek]. It only enqueues, so a caller
+     * that posts it before issuing the player seek is guaranteed (the mailbox is FIFO) that the hint is processed
+     * before any read caused by that seek. A null [estimatedByteOffset] records the trace but sends no hint.
+     */
+    internal fun postPlaybackSeek(
+        file: TorrentFileRef, generation: Long, targetMs: Long, estimatedByteOffset: Long?,
+        indexedKeyframe: Boolean = false,
+    ) {
+        post {
+            refs.values.filter { it.playback && it.ref.file == file }.forEach {
+                it.seekTrace = PlaybackSeekTrace(generation, targetMs)
             }
-            if (start >= 0) add(CachedRangeSegment(fraction(start.toLong()), 1f))
+            if (estimatedByteOffset == null) return@post
+            val task = activeTask(file.torrentId) ?: return@post
+            val layout = task.files.getOrNull(file.fileIndex)?.takeIf { it.layout.sizeBytes > 0 } ?: return@post
+            val piece = pieceAt(task, layout, estimatedByteOffset.coerceIn(0, layout.layout.sizeBytes - 1))
+            for (owner in refs.values) {
+                if (!owner.playback || owner.ref.file != file || owner.ref.generation != task.generation ||
+                    !owner.ref.lifetime.isActive
+                ) continue
+                task.scheduler?.hintPlayback(owner.ref.id, piece, generation, indexedKeyframe)
+            }
+            applyTask(task)
         }
     }
 
+    internal suspend fun verifiedPlaybackBytes(file: TorrentFileRef, offset: Long, count: Int): ByteArray {
+        val ref = call {
+            refs.values.firstOrNull { it.playback && it.ref.file == file && it.ref.lifetime.isActive }?.ref
+        } ?: throw PieceUnavailable("Playback reference closed")
+        require(count > 0 && offset in 0..ref.sizeBytes - count)
+        val result = ByteArray(count)
+        var read = 0
+        while (read < count) {
+            read += pieceReader.withPiece(ref, offset + read, (count - read).toLong(), PieceUse.VERIFIED_ONLY) {
+                it.copyInto(result, read)
+            }
+        }
+        return result
+    }
+
+    internal suspend fun tracePlaybackSeek(file: TorrentFileRef, generation: Long, targetMs: Long) = call {
+        refs.values.filter { it.playback && it.ref.file == file }.forEach {
+            it.seekTrace = PlaybackSeekTrace(generation, targetMs)
+        }
+    }
+
+    suspend fun fileCachedRanges(file: TorrentFileRef): List<CachedRangeSegment> = call {
+        val task = activeTask(file.torrentId) ?: return@call emptyList()
+        withPieceSnapshot(task) { cachedRanges(task, file.fileIndex, it) }
+    }
+
+    override fun observeFileCachedRanges(file: TorrentFileRef): Flow<List<CachedRangeSegment>> = flow {
+        val id = sequence.incrementAndGet()
+        try {
+            val watch = call {
+                cachedRangeWatches.getOrPut(file) { CachedRangeWatch() }.also {
+                    if (it.collectors.isEmpty()) refreshCachedRanges(file.torrentId)
+                    it.collectors.add(id)
+                }
+            }
+            emitAll(watch.state)
+        } finally {
+            post {
+                cachedRangeWatches[file]?.let { watch ->
+                    watch.collectors.remove(id)
+                    if (watch.collectors.isEmpty()) cachedRangeWatches.remove(file)
+                }
+            }
+        }
+    }
+
+    private fun refreshCachedRanges(torrentId: String) {
+        val watches = cachedRangeWatches.filterKeys { it.torrentId == torrentId }
+        if (watches.isEmpty()) return
+        val task = activeTask(torrentId)
+        if (task == null) {
+            watches.values.forEach { it.state.value = emptyList() }
+            return
+        }
+        withPieceSnapshot(task) { pieces ->
+            for ((file, watch) in watches) watch.state.value = cachedRanges(task, file.fileIndex, pieces)
+        }
+        task.cachedRangesDirty = false
+    }
+
+    private inline fun <T> withPieceSnapshot(task: Task, action: (PieceIndexBitfield) -> T): T {
+        val snapshot = task.handle.status(TorrentHandle.QUERY_PIECES)
+        return try {
+            action(snapshot.pieces())
+        } finally {
+            snapshot.swig().delete()
+        }
+    }
+
+    private fun cachedRanges(task: Task, fileIndex: Int, pieces: PieceIndexBitfield): List<CachedRangeSegment> {
+        val entry = task.files.getOrNull(fileIndex)?.takeIf { !it.layout.isPadding } ?: return emptyList()
+        val size = entry.layout.sizeBytes
+        if (size == 0L) return emptyList()
+        val first = pieceAt(task, entry, 0)
+        val last = pieceAt(task, entry, size - 1)
+        val available = pieces.size()
+        if (available > last && pieces.isAllSet) return listOf(CachedRangeSegment(0f, 1f))
+        fun offsetOf(boundary: Long): Long = (boundary * task.pieceLength - entry.offset).coerceIn(0L, size)
+        fun fraction(boundary: Long): Float = (offsetOf(boundary).toDouble() / size).toFloat()
+        // Runs shorter than 3 pieces or 0.2% of the file are dropped, never merged (merging would paint gaps as
+        // cached). A run covering the whole file always survives. At most maxSegments of the longest runs are kept.
+        val minBytes = minOf(size, maxOf(3L * task.pieceLength, size / 500))
+        val maxSegments = 256
+        val runs = ArrayList<Pair<CachedRangeSegment, Long>>()
+        fun addRun(from: Int, until: Int, toEnd: Boolean) {
+            val startOffset = offsetOf(from.toLong())
+            val endOffset = if (toEnd) size else offsetOf(until.toLong())
+            if (endOffset - startOffset < minBytes) return
+            val end = if (toEnd) 1f else fraction(until.toLong())
+            runs.add(CachedRangeSegment(fraction(from.toLong()), end) to (endOffset - startOffset))
+        }
+        var start = -1
+        for (piece in first..last) {
+            if (piece < available && pieces.getBit(piece)) {
+                if (start < 0) start = piece
+            } else if (start >= 0) {
+                addRun(start, piece, toEnd = false)
+                start = -1
+            }
+        }
+        if (start >= 0) addRun(start, last + 1, toEnd = true)
+        if (runs.size <= maxSegments) return runs.map { it.first }
+        return runs.sortedByDescending { it.second }.take(maxSegments).map { it.first }.sortedBy { it.startFraction }
+    }
+
     internal suspend fun isPinnedTask(torrentId: String): Boolean = call {
-        (tasks[torrentId]?.record ?: repo.find(torrentId))?.retention == RetentionIntent.PINNED
+        val task = tasks[torrentId]
+        (task?.record ?: repo.find(torrentId))?.retention == RetentionIntent.PINNED &&
+            (task?.selected?.isNotEmpty() ?: repo.files(torrentId).any { it.selectedForDownload })
+    }
+
+    internal suspend fun previewFileInfo(file: TorrentFileRef): Pair<File?, String> {
+        val (aliases, layout) = call {
+            val layout = repo.files(file.torrentId).firstOrNull {
+                it.fileIndex == file.fileIndex && !it.isPadding
+            } ?: return@call null
+            storedAliases(file.torrentId) to layout
+        } ?: throw IOException("Preview file is unavailable")
+        return PreviewFrameCache.directory(storage, aliases, file.fileIndex, layout.sizeBytes) to layout.relativePath
     }
 
     suspend fun readPiece(ref: TorrentReadRef, offset: Long, length: Long, consume: suspend (PieceSlice) -> Unit): Int =
@@ -562,15 +764,22 @@ class TorrentCoordinator internal constructor(
             ?.scheduler?.previewBudgetExhausted(ref.probeBudgetId) == true
     }
 
-    /** Null offsets request the file's first two and last two pieces. */
+    /** Null offsets request at least one piece and four MiB at each end. */
     internal suspend fun planPreview(ref: TorrentReadRef, offsets: List<Long>?) = call {
         val task = previewTask(ref)
         val file = task.files[ref.file.fileIndex]
         if (ref.sizeBytes == 0L) throw PieceUnavailable("Preview file is empty")
-        val pieces = offsets?.map { pieceAt(task, file, it) }
-            ?: bookendPieces(pieceAt(task, file, 0), pieceAt(task, file, ref.sizeBytes - 1))
-        task.scheduler?.planPreview(ref.id, pieces.associateWith { pieceSize(task, it) })
+        val last = pieceAt(task, file, ref.sizeBytes - 1)
+        // V7-34: the main piece of every sample point comes first; the +1 neighbours queue behind all main pieces.
+        val pieces = offsets?.let { points ->
+            val main = points.map { pieceAt(task, file, it) }
+            (main + main.filter { it < last }.map { it + 1 }).distinct()
+        } ?: previewBookends(task, file, ref.sizeBytes).filterNot(task.handle::havePiece)
+        val expanded = task.scheduler?.planPreview(
+            ref.id, pieces.associateWith { pieceSize(task, it) }, headTail = offsets == null,
+        )
         applyTask(task)
+        expanded
     }
 
     internal suspend fun previewBufferState(ref: TorrentReadRef, offsets: Collection<Long> = emptyList()): PreviewBufferState = call {
@@ -579,8 +788,9 @@ class TorrentCoordinator internal constructor(
         val scheduler = requireNotNull(task.scheduler)
         PreviewBufferState(
             task.pieceLength.toLong(),
+            file.offset % task.pieceLength,
             offsets.filterTo(mutableSetOf()) { task.handle.havePiece(pieceAt(task, file, it)) },
-            bookendPieces(pieceAt(task, file, 0), pieceAt(task, file, ref.sizeBytes - 1)).all(task.handle::havePiece),
+            previewBookends(task, file, ref.sizeBytes).all(task.handle::havePiece),
             scheduler.previewWaitingForPlan(ref.id),
             scheduler.previewBudgetExhausted(ref.id),
             task.status?.totalPayloadDownload() ?: 0L,
@@ -600,10 +810,12 @@ class TorrentCoordinator internal constructor(
     private fun pieceAt(task: Task, file: NativeFile, offset: Long) =
         PieceLocation.map(file.offset, offset, task.pieceLength).index
 
-    private fun bookendPieces(first: Int, last: Int) =
-        listOf(first, (first.toLong() + 1).coerceAtMost(last.toLong()).toInt(), maxOf(first, last - 1), last).distinct()
+    private fun previewBookends(task: Task, file: NativeFile, size: Long): List<Int> =
+        videoBookends(file.offset, size, task.pieceLength).flatMap { it.toList() }
 
-    suspend fun advanceSeek(ref: TorrentReadRef, generation: Long) = call {
+    internal suspend fun advanceSeek(
+        ref: TorrentReadRef, generation: Long, byteOffset: Long, use: PieceUse, bitrate: Long?,
+    ) = call {
         val reference = refs[ref.id] ?: throw PieceUnavailable("Read reference was closed")
         require(generation >= reference.seek)
         reference.seek = generation
@@ -611,7 +823,15 @@ class TorrentCoordinator internal constructor(
             it.ref.probeBudgetId == ref.probeBudgetId && it.use == PieceUse.PLAYBACK &&
                 it.seekGeneration < generation
         }) abortWaiter(waiter, "Seek superseded")
-        tasks[ref.file.torrentId]?.let(::applyTask)
+        val task = tasks[ref.file.torrentId]?.takeIf { it.generation == ref.generation } ?: return@call
+        val piece = pieceAt(task, task.files[ref.file.fileIndex], byteOffset)
+        refs[ref.probeBudgetId]?.seekTrace?.takeIf { it.generation == generation && it.remainingRanges > 0 }?.let {
+            it.remainingRanges--
+            DiagnosticLog.i("BtSeek", "Range generation=$generation targetMs=${it.targetMs} offset=$byteOffset " +
+                "piece=$piece verified=${task.handle.havePiece(piece)} use=$use")
+        }
+        task.scheduler?.observePlaybackRead(ref.probeBudgetId, piece, generation, use, bitrate)
+        applyTask(task)
     }
 
     internal suspend fun registerRead(waiter: PieceWaiter) = call {
@@ -627,14 +847,20 @@ class TorrentCoordinator internal constructor(
         val file = task.files[waiter.ref.file.fileIndex]
         val scheduler = requireNotNull(task.scheduler)
         val location = PieceLocation.map(file.offset, waiter.localOffset, task.pieceLength)
-        val last = PieceLocation.map(file.offset, file.layout.sizeBytes - 1, task.pieceLength).index
         waiter.location = location
         waiter.key = PieceKey(task.record.torrentId, task.generation, location.index)
         val alreadyVerified = task.handle.havePiece(location.index)
+        if (waiter.use == PieceUse.VERIFIED_ONLY && !alreadyVerified) {
+            throw PieceUnavailable("Cover read requires a verified piece")
+        }
         if (!alreadyVerified && blockReason(task.record.torrentId) != null) {
             throw PieceUnavailable("Network policy blocks missing Piece")
         }
-        scheduler.demand(waiter, pieceSize(task, location.index), last, alreadyVerified)
+        scheduler.demand(waiter, pieceSize(task, location.index), alreadyVerified)
+        if (!alreadyVerified && waiter.use == PieceUse.PREVIEW) {
+            val last = pieceAt(task, file, waiter.ref.sizeBytes - 1)
+            scheduler.extendPreviewPlan(waiter.ref.probeBudgetId, location.index, last) { pieceSize(task, it) }
+        }
         pending.add(waiter)
         applyTask(task)
         pumpReads()
@@ -647,7 +873,7 @@ class TorrentCoordinator internal constructor(
             val slot = pool.slots[waiter.key]
             if (slot != null) {
                 slot.consumers.remove(waiter)
-                if (slot.consumers.isEmpty() && slot.actualSize != null) pool.release(waiter.key, slot)
+                pool.retainIdle(waiter.key, slot)
             }
             task?.let(::applyTask)
             pumpReads()
@@ -701,6 +927,15 @@ class TorrentCoordinator internal constructor(
                 if (preview != null) {
                     task.scheduler?.registerPreview(id, preview.first, requireNotNull(deadline))
                 }
+                if (playback && layout.sizeBytes > 0) {
+                    pinOnPlayback(task, file.fileIndex)
+                    val nativeFile = task.files[file.fileIndex]
+                    task.scheduler?.openPlayback(
+                        id, pieceAt(task, nativeFile, 0), pieceAt(task, nativeFile, layout.sizeBytes - 1),
+                        videoBookends(nativeFile.offset, layout.sizeBytes, task.pieceLength),
+                    )
+                    applyTask(task)
+                }
                 ref
             }
         } catch (error: Throwable) {
@@ -712,7 +947,31 @@ class TorrentCoordinator internal constructor(
     private fun registerRef(task: Task, ref: TorrentReadRef, preview: Boolean, onRevoke: () -> Unit, playback: Boolean = false) {
         check(!task.deleteRequested && !task.removalPosted) { "Torrent is closing" }
         refs[ref.id] = Reference(ref, preview, onRevoke, playback)
-        recentAccess[ref.file.torrentId] = time()
+    }
+
+    /** Same-stem subtitle/image files that [pinOnPlayback] selects together with the video at [index]. */
+    private fun sameStemCompanions(task: Task, index: Int): List<Int> {
+        val video = task.files.getOrNull(index)?.layout ?: return emptyList()
+        val stem = video.relativePath.substringBeforeLast('.')
+        return task.files.map { it.layout }.filter {
+            val name = it.relativePath.substringBeforeLast('.')
+            !it.isPadding && extension(it) in companionExtensions && (name == stem || name.startsWith("$stem."))
+        }.map { it.fileIndex }
+    }
+
+    private suspend fun pinOnPlayback(task: Task, index: Int) {
+        val companions = sameStemCompanions(task, index)
+        val selected = task.selected + index + companions
+        val firstDownload = task.record.retention == RetentionIntent.EPHEMERAL || task.selected.isEmpty()
+        val intent = if (firstDownload) UserRunIntent.RUN else task.record.userRunIntent
+        if (!firstDownload && selected == task.selected) return
+        check(repo.pinDownload(task.identity, selected, time(), intent))
+        refreshRecord(task.record.torrentId)
+        task.selected = selected
+        if (firstDownload) stopped.remove(task.record.torrentId)
+        applyPolicy()
+        if (intent == UserRunIntent.RUN) requestForeground()
+        publishCards()
     }
 
     private fun releaseRef(id: Long) = post {
@@ -728,12 +987,31 @@ class TorrentCoordinator internal constructor(
         if (initialized) return
         records = repo.observeTorrents().first()
         // Complete old deletion intents before opening any native handle.
-        for (record in records.filter { it.lifecycle == TorrentLifecycle.DELETING }) {
-            requestCleanup(record.torrentId, forget = false)
+        for (record in records.filter { it.lifecycle == TorrentLifecycle.DELETING || it.forgetRequested }) {
+            requestCleanup(record.torrentId, forget = record.forgetRequested)
         }
+        for (record in records.filter { it.retention == RetentionIntent.EPHEMERAL && !it.forgetRequested }) {
+            val selected = try {
+                readLegacySelection(record)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                DiagnosticLog.w("BtTorrent", "Legacy selection unavailable · ${DiagnosticLog.errorSummary(error)}")
+                emptySet()
+            }
+            repo.migrateLegacyTorrent(record.storageIdentity(), selected, time())
+            refreshRecord(record.torrentId)
+        }
+        // V7-34 A1: only records with a selected file belong to the download list and get a native handle.
+        for (record in records.filter { it.lifecycle == TorrentLifecycle.READY }) {
+            if (repo.files(record.torrentId).any { it.selectedForDownload }) downloadListIds.add(record.torrentId)
+        }
+        purgeStaleParseOnlyRecords()
         ensureSession()
         for (record in records) {
-            if (record.retention == RetentionIntent.PINNED && record.lifecycle == TorrentLifecycle.READY) {
+            if (record.retention == RetentionIntent.PINNED && record.lifecycle == TorrentLifecycle.READY &&
+                record.torrentId in downloadListIds
+            ) {
                 try {
                     readyTask(record.torrentId, reopen = false)
                 } catch (_: CachedMetadataUnavailable) {
@@ -749,37 +1027,139 @@ class TorrentCoordinator internal constructor(
         publishCards()
     }
 
+    /**
+     * V7-34 A1: forgets parse-only records (no selected file, no watch history, not a recoverable cleaned task) that
+     * were idle for [PARSE_ONLY_RETENTION_DAYS] days. Uses the newer of updatedAt and lastAccessAt. Goes through the
+     * same cleanup as [forgetTorrent] (payload, .parts, resume, metadata, task row; preview frames stay) and runs
+     * before any native handle is opened.
+     */
+    private suspend fun purgeStaleParseOnlyRecords() {
+        val cutoff = time() - PARSE_ONLY_RETENTION_DAYS * 24L * 60L * 60L * 1000L
+        for (record in records.toList()) {
+            val id = record.torrentId
+            if (id in downloadListIds || record.forgetRequested ||
+                record.lifecycle == TorrentLifecycle.DELETED || record.lifecycle == TorrentLifecycle.DELETING ||
+                maxOf(record.updatedAt, record.lastAccessAt) > cutoff ||
+                tasks.containsKey(id) || cleanup.containsKey(id) || refs.values.any { it.ref.file.torrentId == id }
+            ) continue
+            try {
+                if (repo.historyForTorrent(id).isNotEmpty()) continue
+                requestCleanup(id, forget = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                DiagnosticLog.w("BtTorrent", "Stale parse-only cleanup failed · ${DiagnosticLog.errorSummary(error)}")
+            }
+        }
+    }
+
+    private suspend fun readLegacySelection(record: TorrentEntity): Set<Int> {
+        if (record.lifecycle != TorrentLifecycle.READY) return emptySet()
+        val meta = storage.existingTorrentMetadata(record.storageIdentity()) ?: return emptySet()
+        val info = readStoredMetadata(record, meta).torrentInfo
+        val saved = resumeStore.read(record.storageIdentity(), meta)?.let(::restoreResume) ?: return emptySet()
+        if (saved.infoHashes.aliases().toSet() != info.infoHashes().aliases().toSet()) return emptySet()
+        val files = layout(info).filter { !it.layout.isPadding && it.layout.sizeBytes > 0 }.associate {
+            val lead = PieceLocation.map(it.offset, 0, info.pieceLength()).index
+            val tail = PieceLocation.map(it.offset, it.layout.sizeBytes - 1, info.pieceLength()).index
+            it.layout.fileIndex to (lead..tail)
+        }
+        val have = saved.swig().get_have_pieces()
+        val verified = saved.swig().get_verified_pieces()
+        return verifiedLegacySelection(files) { piece ->
+            (piece < have.size() && have.get_bit(piece)) || (piece < verified.size() && verified.get_bit(piece))
+        }
+    }
+
     private suspend fun ensureSession() {
         if (started) return
+        listenPort = try {
+            resumeStore.readListenPort()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            DiagnosticLog.w("BtTorrent", "Listen port read failed · ${DiagnosticLog.errorSummary(error)}")
+            null
+        } ?: chooseListenPort()
         val dht = resumeStore.readDht { NativeTorrentSession.decodeDht(it) != null }
         native.start(dht)
         started = true
         applyPolicy()
     }
 
+    private suspend fun chooseListenPort(): Int {
+        val range = ResumeDataStore.LISTEN_PORT_RANGE
+        val port = generateSequence { Random.nextInt(range.first, range.last + 1) }.first { it != listenPort }
+        try {
+            resumeStore.writeListenPort(port)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            DiagnosticLog.w("BtTorrent", "Listen port write failed · ${DiagnosticLog.errorSummary(error)}")
+        }
+        return port
+    }
+
     private suspend fun beginParse(request: ParseRequest, watchId: Long?, resumeAfterMetadata: Boolean = false): ParseWatch {
-        ensureInitialized()
-        val document = request.bytes?.let(::loadTorrent)
+        var aliases = request.aliases
+        try {
+            ensureInitialized()
+            val document = request.bytes?.let(::loadTorrent)
+            aliases = document?.torrentInfo?.infoHashes()?.aliases() ?: aliases
+            return startParse(request, watchId, resumeAfterMetadata, document, aliases)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            val matching = tasks.values.filter { task -> task.aliases.any { it in aliases } }
+            val ids = matching.map { it.record.torrentId }.toSet()
+            val hashes = aliases.joinToString(",") {
+                val hex = it.hashBytes.joinToString("") { byte -> "%02x".format(byte) }
+                "${it.hashKind}:${hex.take(12)}…${hex.takeLast(8)}"
+            }
+            val state = matching.joinToString(",") {
+                "${it.record.lifecycle}/${it.record.retention} valid=${it.handle.isValid}" +
+                    " removing=${it.removalPosted} deleting=${it.deleteRequested} watchers=${it.watchers.size}"
+            }
+            DiagnosticLog.w("BtTorrent", "beginParse failed infohash=[$hashes] tasks=${tasks.size} [$state]" +
+                " refs=${refs.size}/${refs.values.count { it.ref.file.torrentId in ids }}" +
+                " cleanup=${cleanup.size}/${ids.count { it in cleanup }} · ${DiagnosticLog.errorSummary(error)}")
+            throw error
+        }
+    }
+
+    private suspend fun startParse(
+        request: ParseRequest, watchId: Long?, resumeAfterMetadata: Boolean,
+        document: AddTorrentParams?, aliases: List<TorrentHashAlias>,
+    ): ParseWatch {
         val info = document?.torrentInfo
-        val aliases = info?.infoHashes()?.aliases() ?: request.aliases
         require(aliases.isNotEmpty())
         if (info != null) layout(info)
         val primary = aliases.first()
         var record = repo.findOrCreate(primary.hashKind, primary.hashBytes, StorageManager.INTERNAL_VOLUME_ID, time())
         rememberRecord(record)
-        if (record.lifecycle == TorrentLifecycle.DELETING) throw PieceUnavailable("Torrent is closing")
-        var task = tasks[record.torrentId]
-        if (task == null) {
-            // Reuse an already pending native identity when a hybrid magnet supplies either alias.
-            task = tasks.values.firstOrNull { existing -> existing.aliases.any { it in aliases } && !existing.deleteRequested }
-            if (task != null) record = task.record
+        if (record.lifecycle == TorrentLifecycle.DELETING || record.torrentId in cleanup) {
+            throw PieceUnavailable("Torrent is closing")
+        }
+        // An existing task can outlive its last preview/parse reference.
+        var task = tasks[record.torrentId] ?: tasks.values.firstOrNull { it.aliases.any { alias -> alias in aliases } }
+        if (task != null) {
+            record = task.record
+            if (task.deleteRequested || record.torrentId in cleanup) throw PieceUnavailable("Torrent is closing")
+            if (task.replacement != null) {
+                task.magnetWebSeeds.addAll(request.webSeeds)
+                rememberPeerHints(task, request.peerHints)
+                if (watchId != null) task.watchers.add(watchId)
+                if (resumeAfterMetadata) task.resumeAfterMetadata = true
+                return task.parse
+            }
+            if (task.removalPosted || !task.handle.isValid) throw PieceUnavailable("Torrent handle is retiring")
         }
         if (task == null && record.metadataRef != null && info == null) {
             if (record.lifecycle == TorrentLifecycle.DELETED && aliases.size == 1) {
                 val meta = storage.existingTorrentMetadata(record.storageIdentity())
                 if (meta != null) {
                     try {
-                        val cached = readStoredMetadata(record, meta).torrentInfo
+                        val cached = readStoredMetadata(record, meta, request.webSeeds).torrentInfo
                         val watch = ParseWatch()
                         watch.verified = cached.infoHashes().aliases()
                         watch.state.value = TorrentParseState.Ready(
@@ -793,7 +1173,7 @@ class TorrentCoordinator internal constructor(
             }
             if (record.lifecycle == TorrentLifecycle.READY) {
                 try {
-                    return readyTask(record.torrentId, false).parse
+                    task = readyTask(record.torrentId, false)
                 } catch (_: CachedMetadataUnavailable) {
                     // Repair a missing verified .torrent through the normal metadata path.
                 }
@@ -817,6 +1197,7 @@ class TorrentCoordinator internal constructor(
             if (document == null) {
                 params.trackers = if (privacy == true) privateTrackers else (explicit + publicTrackers).distinct()
                 params.trackerTiers = params.trackers.indices.toList()
+                params.urlSeeds = request.webSeeds
             }
             if (record.lifecycle != TorrentLifecycle.READY) {
                 check(repo.markMetadataPending(record.storageIdentity(), time()))
@@ -828,12 +1209,23 @@ class TorrentCoordinator internal constructor(
             if (document == null) task.privateMagnetTrackers = privateTrackers
         }
         if (task.deleteRequested) throw PieceUnavailable("Torrent is closing")
+        val restarting = task.files.isEmpty() &&
+            (!task.wantsMetadata() || task.parse.state.value is TorrentParseState.Failed)
+        if (request.webSeeds.isNotEmpty()) {
+            if (task.files.isNotEmpty()) readStoredMetadata(task.record, task.dirs.meta, request.webSeeds)
+            task.magnetWebSeeds.addAll(request.webSeeds)
+            if (addMissingWebSeeds(task, request.webSeeds)) requestSnapshot(task)
+        }
+        rememberPeerHints(task, request.peerHints)
         if (watchId != null) task.watchers.add(watchId)
         if (resumeAfterMetadata) task.resumeAfterMetadata = true
-        if (task.parse.state.value is TorrentParseState.Failed) {
-            task.parse = ParseWatch()
+        if (restarting) {
+            if (task.parse.state.value is TorrentParseState.Failed) task.parse = ParseWatch()
             task.parseStartedNs = System.nanoTime()
             task.cacheAttempted = false
+        }
+        if (task.parse.state.value is TorrentParseState.Resolving) {
+            task.parse.state.value = TorrentParseState.Resolving(diagnostics(task, resolving = true))
         }
         if (info != null) {
             if (task.files.isEmpty() && info.isPrivate && task.privateMagnetTrackers != null) {
@@ -852,8 +1244,8 @@ class TorrentCoordinator internal constructor(
 
     private suspend fun readyTask(id: String, reopen: Boolean): Task {
         tasks[id]?.let {
-            if (it.files.isNotEmpty() && !it.deleteRequested) return it
-            if (it.deleteRequested) throw PieceUnavailable("Torrent is closing")
+            if (it.deleteRequested || it.removalPosted || !it.handle.isValid) throw PieceUnavailable("Torrent is closing")
+            if (it.files.isNotEmpty()) return it
             throw CachedMetadataUnavailable()
         }
         var record = repo.find(id) ?: throw PieceUnavailable("Unknown torrent")
@@ -874,24 +1266,25 @@ class TorrentCoordinator internal constructor(
         val storedFiles = repo.files(id)
         val layout = layout(info)
         require(storedFiles.map { it.layout() } == layout.map { it.layout } && record.isPrivate == info.isPrivate)
-        val resume = resumeStore.read(record.storageIdentity(), dirs.meta)?.let(::restoreResume)
+        val savedResume = resumeStore.read(record.storageIdentity(), dirs.meta)?.let(::restoreResume)
             ?.takeIf { it.infoHashes.aliases().toSet() == aliases.toSet() }
-            ?.takeUnless {
-                val stale = !it.hasResumePieces() && hasPayloadData(dirs.payload)
-                if (stale) DiagnosticLog.w("BtTorrent", "Discarded zero-piece resume; checking payload on disk")
-                stale
-            }
+        val resume = savedResume?.takeUnless {
+            val stale = !it.hasResumePieces() && hasPayloadData(dirs.payload)
+            if (stale) DiagnosticLog.w("BtTorrent", "Discarded zero-piece resume; checking payload on disk")
+            stale
+        }
         val restored = resume?.apply {
             torrentInfo = info
             trackers = params.trackers
             trackerTiers = params.trackerTiers
             swig().set_renamed_files(int_string_map())
         } ?: params
+        restored.urlSeeds = (params.urlSeeds + savedResume?.urlSeeds.orEmpty()).distinct()
         val selected = storedFiles.filter { it.selectedForDownload }.map { it.fileIndex }.toSet()
         val task = addTask(record, restored, aliases, info.isPrivate, dirs, selected)
         installLayout(task, info, layout, selected)
         refreshFileProgress(task, trackCompletions = false)
-        if (resume?.hasResumePieces() == true) task.snapshotSavedSelectedBytes = task.verifiedSelectedBytes()
+        if (resume?.hasResumePieces() == true) task.snapshotSavedBytes = task.fileProgress.sum()
         storageBlocks.remove(id)
         if (errors[id]?.code == "BAD_METADATA") errors.remove(id)
         applyTask(task)
@@ -936,6 +1329,7 @@ class TorrentCoordinator internal constructor(
         params.flags = TorrentFlags.PAUSED.or_(TorrentFlags.DEFAULT_DONT_DOWNLOAD)
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER)
         if (privateTorrent == true) params.flags = params.flags.or_(privacyFlags)
+        params.trackerTiers = trackerTiersFor(privateTorrent, params.trackers.size, params.trackerTiers)
         params.peers(emptyList())
         val generation = sequence.incrementAndGet()
         params.swig().setUserdata(client_data_t(generation))
@@ -949,6 +1343,7 @@ class TorrentCoordinator internal constructor(
         val handle = native.add(params, privateTorrent == true)
         return Task(record, handle, generation, dirs, aliases).also {
             tasks[record.torrentId] = it
+            handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
         }
     }
 
@@ -969,12 +1364,19 @@ class TorrentCoordinator internal constructor(
         try {
             val params = loadTorrent(replacement.bytes)
             val info = requireNotNull(params.torrentInfo)
+            val webSeeds = old.magnetWebSeeds + old.conflictPeer?.magnetWebSeeds.orEmpty()
+            mergeWebSeeds(params, webSeeds)
             val task = addTask(old.record, params, old.aliases, info.isPrivate, old.dirs)
+            task.magnetWebSeeds.addAll(webSeeds)
+            if (!info.isPrivate) {
+                rememberPeerHints(task, old.peerHints + old.conflictPeer?.peerHints.orEmpty())
+            }
             task.parse = old.parse
             task.parseStartedNs = old.parseStartedNs
             task.trackerFailures = old.trackerFailures
             task.trackerSuccesses = old.trackerSuccesses
             task.resumeAfterMetadata = old.resumeAfterMetadata
+            task.backgroundSearch = old.backgroundSearch
             task.watchers.addAll(old.watchers)
             commitMetadata(task, info, replacement.bytes, replacement.fromCache)
         } catch (_: Exception) {
@@ -988,7 +1390,8 @@ class TorrentCoordinator internal constructor(
 
     private suspend fun commitMetadata(task: Task, info: TorrentInfo, bytes: ByteArray, fromCache: Boolean = false) {
         val verified = info.infoHashes().aliases()
-        val actual = loadTorrent(bytes).torrentInfo.infoHashes().aliases()
+        val params = loadTorrent(bytes)
+        val actual = params.torrentInfo.infoHashes().aliases()
         require(actual.toSet() == verified.toSet() && verified.containsAll(task.aliases))
         val files = layout(info)
         val metadata = VerifiedTorrentMetadata("verified.torrent", info.name(), info.pieceLength(), info.isPrivate, files.map { it.layout })
@@ -1012,12 +1415,12 @@ class TorrentCoordinator internal constructor(
                 task.deferredMetadata = bytes
                 return
             }
+            task.magnetWebSeeds.addAll(retiring.magnetWebSeeds)
+            if (!info.isPrivate) rememberPeerHints(task, retiring.peerHints)
         }
-        withContext(Dispatchers.IO) {
-            snapshots.write(File(task.dirs.meta, metadata.storageRef), bytes, MAX_TORRENT_BYTES) {
-                runCatching { loadTorrent(it).torrentInfo.infoHashes().aliases().toSet() == verified.toSet() }.getOrDefault(false)
-            }
-        }
+        val body = if (mergeWebSeeds(params, task.magnetWebSeeds)) encodeTorrentMetadata(params) else bytes
+        writeMetadataFile(File(task.dirs.meta, metadata.storageRef), body, verified.toSet())
+        addMissingWebSeeds(task, task.magnetWebSeeds)
         val v1 = verified.firstOrNull { it.hashKind == HashKind.V1 }
         val v2 = verified.firstOrNull { it.hashKind == HashKind.V2 }
         if (v1 != null && v2 != null) {
@@ -1050,17 +1453,29 @@ class TorrentCoordinator internal constructor(
 
     private fun installLayout(task: Task, info: TorrentInfo, files: List<NativeFile>, selected: Set<Int>) {
         task.files = files
+        task.cachedRangesDirty = true
+        val videoStems = files.map { it.layout }.filter { extension(it) in videoExtensions }
+            .mapTo(hashSetOf()) { it.relativePath.substringBeforeLast('.').lowercase() }
         task.images = files.map { it.layout }.filter {
             !it.isPadding && it.sizeBytes > 0 &&
                 extension(it) in coverExtensions
+        }.sortedBy { file ->
+            val stem = file.relativePath.substringBeforeLast('.').lowercase()
+            when {
+                listOf("cover", "poster", "folder", "thumb", "fanart").any { it in stem.substringAfterLast('/') } -> 0
+                stem in videoStems -> 1
+                else -> 2
+            }
         }
         task.pieceLength = info.pieceLength()
         task.pieceCount = info.numPieces()
         task.totalEngineBytes = info.totalSize()
         task.selected = selected
         task.privateMagnetTrackers = null
+        task.backgroundSearch = false
         if (task.scheduler == null) task.scheduler = newScheduler(task.pieceLength)
         if (info.isPrivate) {
+            task.peerHints.clear()
             task.handle.setFlags(privacyFlags)
         } else {
             task.handle.unsetFlags(privacyFlags)
@@ -1075,9 +1490,11 @@ class TorrentCoordinator internal constructor(
     }
 
     private fun restrictPrivate(task: Task) {
-        native.markPrivate(task.handle)
+        task.peerHints.clear()
         task.handle.setFlags(privacyFlags)
         task.handle.replaceTrackers(emptyList())
+        // After the public trackers are gone; the re-added private handle is counted again in native.add.
+        native.markPrivate(task.handle)
         task.handle.pause()
         task.running = false
         task.handle.swig().clear_peers()
@@ -1119,15 +1536,242 @@ class TorrentCoordinator internal constructor(
     }
 
     private suspend fun publishImageCover(task: Task) {
-        if (task.record.coverPath != null) return
-        val cover = task.images.firstNotNullOfOrNull { file ->
+        if (task.deleteRequested || task.removalPosted) return
+        // V7-34 A11: a cover whose file vanished (cache cleanup, manual delete) counts as missing and is rebuilt.
+        if (task.record.coverPath != null && !clearCoverIfMissing(task)) return
+        if (task.coverJob?.isActive == true) return
+        val image = task.images.firstNotNullOfOrNull { file ->
             val downloaded = task.verifiedBytes(file)
-            if (downloaded == file.sizeBytes) readablePayload(task, file, downloaded) else null
-        } ?: return
-        if (repo.setMissingCover(task.identity, cover, time())) {
-            refreshRecord(task.record.torrentId)
-            requestSnapshot(task)
+            if (downloaded == file.sizeBytes) readablePayload(task, file, downloaded)?.let { file to File(it) } else null
         }
+        // V7-34 A10: wait only while an image is complete or still worth downloading; otherwise fall back to a video frame.
+        if (image == null && imageCoverPending(task)) return
+        val video = if (image == null) task.files.firstOrNull {
+            it.layout.fileIndex in task.selected && extension(it.layout) in videoExtensions
+        } ?: task.files.firstOrNull { !it.layout.isPadding && extension(it.layout) in videoExtensions } else null
+        if (video != null && video.layout.sizeBytes > 0) {
+            val size = video.layout.sizeBytes
+            // V7-34 A8: a video smaller than 16 MiB must still be able to reach its own minimum.
+            val minimum = minOf(size, maxOf(16L * 1024 * 1024, (size - 1) / 10 + 1))
+            if (task.verifiedBytes(video.layout) >= minimum) {
+                val prefix = verifiedPrefix(task, video)
+                val attempted = task.coverAttemptPrefix
+                val now = SystemClock.elapsedRealtime()
+                val backedOff = attempted != 0L && now - task.coverAttemptAtMs < coverRetryDelayMs(task.coverFailures)
+                if (prefix >= minimum && !backedOff) {
+                    val complete = prefix == size
+                    val retry = when {
+                        attempted == 0L -> true
+                        complete -> prefix != attempted
+                        // V7-34 A7: the sampler already read past the verified prefix, so prefix growth alone cannot
+                        // help. Retry once when the tail piece is verified, then again when the file is complete.
+                        task.coverExceededPrefix -> !task.coverTailTried &&
+                            task.handle.havePiece(pieceAt(task, video, size - 1))
+                        else -> prefix - attempted >= maxOf(task.pieceLength.toLong(), 16L * 1024 * 1024, size / 20)
+                    }
+                    if (retry) {
+                        task.coverAttemptPrefix = prefix
+                        task.coverAttemptAtMs = now
+                        val tailFrom = if (task.coverExceededPrefix && !complete) {
+                            task.coverTailTried = true
+                            verifiedTailStart(task, video)
+                        } else null
+                        scheduleCover(task, video.layout, prefix = prefix, tailFrom = tailFrom)
+                        return
+                    }
+                }
+            }
+            if (!task.coverCacheChecked) {
+                task.coverCacheChecked = true
+                scheduleCover(task, video.layout)
+            }
+        } else if (image != null) {
+            scheduleCover(task, image.first, image = image.second)
+        }
+    }
+
+    internal suspend fun previewFramesSaved(file: TorrentFileRef) = call {
+        val task = activeTask(file.torrentId) ?: return@call
+        if (task.record.coverPath != null || imageCoverPending(task) || task.coverJob?.isActive == true) return@call
+        val layout = task.files.getOrNull(file.fileIndex)?.layout ?: return@call
+        scheduleCover(task, layout)
+    }
+
+    /**
+     * V7-34 A11: true only when the stored cover file is gone and the database field was cleared, so the caller can
+     * rebuild it right away. Checked at most every 30 s per task and skipped while the volume is unavailable.
+     */
+    private suspend fun clearCoverIfMissing(task: Task): Boolean {
+        val path = task.record.coverPath ?: return false
+        val id = task.record.torrentId
+        if (id in storageBlocks) return false
+        val now = SystemClock.elapsedRealtime()
+        if (task.coverExistsCheckedAtMs != 0L && now - task.coverExistsCheckedAtMs < 30_000L) return false
+        task.coverExistsCheckedAtMs = now
+        if (File(path).isFile) return false
+        if (!repo.clearMissingCover(task.identity, path, time())) return false
+        task.coverCacheChecked = false
+        task.coverAttemptPrefix = 0L
+        task.coverAttemptAtMs = 0L
+        task.coverFailures = 0
+        task.coverExceededPrefix = false
+        task.coverTailTried = false
+        refreshRecord(id)
+        publishCards()
+        return true
+    }
+
+    override suspend fun clearPreviewAndCoverCache() {
+        withTimeout(60_000) { call { clearOrphanedCaches() } }
+    }
+
+    /**
+     * V7-34 A11 (item 6): runs in the mailbox. Keeps every cover a torrent or history row references (archived
+     * history-cover.* included) and every preview directory of an existing torrent; a cover written during the sweep
+     * is either already referenced or rebuilt later by [clearCoverIfMissing].
+     */
+    private suspend fun clearOrphanedCaches() {
+        ensureInitialized()
+        val dirs = storage.cacheDirectories()
+        val referenced = repo.referencedCoverPaths()
+            .mapTo(hashSetOf()) { File(it).toPath().toAbsolutePath().normalize().toString() }
+        val keptPreviews = hashSetOf<String>()
+        for (record in repo.observeTorrents().first()) {
+            keptPreviews.add(requireNotNull(storage.previewDirectory(TorrentFileRef(record.torrentId, 0)).parentFile).name)
+            PreviewFrameCache.torrentDirectory(storage, storedAliases(record.torrentId))?.let { keptPreviews.add(it.name) }
+        }
+        withContext(Dispatchers.IO) { deleteUnreferencedCovers(dirs.covers, referenced) }
+        val orphanedPreviews = withContext(Dispatchers.IO) {
+            dirs.previews.listFiles()?.filter { it.name !in keptPreviews }.orEmpty()
+        }
+        for (entry in orphanedPreviews) deleteTree(entry)
+    }
+
+    private fun deleteUnreferencedCovers(root: File, referenced: Set<String>) {
+        val rootPath = root.toPath()
+        if (!Files.isDirectory(rootPath, NOFOLLOW_LINKS)) return
+        val freshTemp = System.currentTimeMillis() - 10 * 60_000L
+        Files.walk(rootPath).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach { path ->
+                if (path == rootPath) return@forEach
+                val file = path.toFile()
+                if (Files.isDirectory(path, NOFOLLOW_LINKS)) {
+                    if (file.list()?.isEmpty() == true) Files.delete(path)
+                } else if (path.toAbsolutePath().normalize().toString() !in referenced &&
+                    !(file.name.endsWith(".tmp") && file.lastModified() > freshTemp)
+                ) {
+                    Files.delete(path)
+                }
+            }
+        }
+    }
+
+    /** V7-34 A9: resumes from the last confirmed piece instead of rescanning from the file start every tick. */
+    private fun verifiedPrefix(task: Task, file: NativeFile): Long {
+        val first = pieceAt(task, file, 0)
+        val last = pieceAt(task, file, file.layout.sizeBytes - 1)
+        var piece = maxOf(first, task.prefixScan[file.layout.fileIndex] ?: first)
+        while (piece <= last && task.handle.havePiece(piece)) piece++
+        task.prefixScan[file.layout.fileIndex] = piece
+        if (piece > last) return file.layout.sizeBytes
+        return (piece.toLong() * task.pieceLength - file.offset).coerceAtLeast(0)
+    }
+
+    /** Start offset of the contiguous verified run that ends at the file's last piece, or null if the tail is missing. */
+    private fun verifiedTailStart(task: Task, file: NativeFile): Long? {
+        val first = pieceAt(task, file, 0)
+        var piece = pieceAt(task, file, file.layout.sizeBytes - 1)
+        if (!task.handle.havePiece(piece)) return null
+        while (piece > first && task.handle.havePiece(piece - 1)) piece--
+        return (piece.toLong() * task.pieceLength - file.offset).coerceAtLeast(0)
+    }
+
+    /** 30 s shl failures, capped at 10 minutes. */
+    private fun coverRetryDelayMs(failures: Int): Long = (30_000L shl failures.coerceIn(0, 5)).coerceAtMost(10 * 60_000L)
+
+    /** An automatic cover image must be small and span few pieces, otherwise it costs more than a video frame. */
+    private fun coverImageFits(task: Task, layout: TorrentFileLayout): Boolean {
+        if (layout.sizeBytes <= 0 || layout.sizeBytes > 2L * 1024 * 1024) return false
+        val file = task.files.getOrNull(layout.fileIndex) ?: return false
+        val span = pieceAt(task, file, layout.sizeBytes - 1) - pieceAt(task, file, 0) + 1
+        return span.toLong() * task.pieceLength <= 4L * 1024 * 1024
+    }
+
+    /** True while an image cover is complete or still worth waiting for; false means fall back to a video frame. */
+    private fun imageCoverPending(task: Task): Boolean =
+        task.images.any { task.verifiedBytes(it) == it.sizeBytes } || automaticCoverFile(task) != null
+
+    private suspend fun recordCoverFailure(task: Task, exceededPrefix: Boolean) {
+        try {
+            call {
+                if (activeTask(task.record.torrentId) === task) {
+                    task.coverFailures = minOf(task.coverFailures + 1, 16)
+                    if (exceededPrefix) task.coverExceededPrefix = true
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            // The task is closing; there is nothing left to back off.
+        }
+    }
+
+    private fun scheduleCover(
+        task: Task, layout: TorrentFileLayout, image: File? = null, prefix: Long = 0L, tailFrom: Long? = null,
+    ) {
+        val id = task.record.torrentId
+        val exceeded = java.util.concurrent.atomic.AtomicBoolean(false)
+        val file = TorrentFileRef(id, layout.fileIndex)
+        val aliases = task.aliases.toList()
+        val ref = TorrentReadRef(file, layout.sizeBytes, sequence.incrementAndGet(), task.generation, Job(), release = ::releaseRef)
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            try {
+                val directory = storage.coverDirectory(PlaybackMediaKey.Bt(id, layout.fileIndex))
+                val output = if (image != null) {
+                    PosterCover.save(directory, extension(layout)) { image.copyTo(it, overwrite = true) }
+                } else {
+                    val preview = PreviewFrameCache.directory(storage, aliases, layout.fileIndex, layout.sizeBytes)
+                    val bitmap = PosterCover.fromPreview(preview)
+                        ?: PosterCover.fromVerifiedPrefix(pieceReader, ref, prefix, tailFrom ?: Long.MAX_VALUE) { exceeded.set(true) }
+                    if (bitmap == null) {
+                        // A cache-only attempt (prefix == 0) is not a decode failure and must not extend the backoff.
+                        if (prefix > 0) recordCoverFailure(task, exceeded.get())
+                        return@launch
+                    }
+                    try {
+                        PosterCover.save(directory, "jpg") { target ->
+                            target.outputStream().use {
+                                if (!bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, it)) {
+                                    throw IOException("Cannot save video cover")
+                                }
+                            }
+                        }
+                    } finally {
+                        bitmap.recycle()
+                    }
+                }
+                call {
+                    if (activeTask(id) === task && repo.setMissingCover(task.identity, output.absolutePath, time())) {
+                        task.coverFailures = 0
+                        refreshRecord(id)
+                        requestSnapshot(task)
+                        applyTask(task)
+                        publishCards()
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                DiagnosticLog.i("BtTorrent", "Cover pending · ${DiagnosticLog.errorSummary(error)}")
+                if (prefix > 0) recordCoverFailure(task, exceeded.get())
+            } finally {
+                ref.close()
+            }
+        }
+        registerRef(task, ref, preview = false, onRevoke = { job.cancel() })
+        job.invokeOnCompletion { ref.close() }
+        task.coverJob = job
+        job.start()
     }
 
     private fun layout(info: TorrentInfo): List<NativeFile> {
@@ -1147,12 +1791,51 @@ class TorrentCoordinator internal constructor(
     private suspend fun storedAliases(id: String): List<TorrentHashAlias> =
         repo.aliases(id).map { TorrentHashAlias(it.hashKind, it.hashBytes) }
 
-    private suspend fun readStoredMetadata(record: TorrentEntity, meta: File): AddTorrentParams {
+    private suspend fun readStoredMetadata(
+        record: TorrentEntity, meta: File, webSeeds: Collection<String> = emptyList(),
+    ): AddTorrentParams {
         val saved = record.metadataRef?.takeIf { it == "verified.torrent" } ?: throw CachedMetadataUnavailable()
         val aliases = storedAliases(record.torrentId).toSet()
-        val bytes = readMetadataFile(File(meta, saved), aliases)
-        return loadTorrent(bytes)
+        val file = File(meta, saved)
+        val params = loadTorrent(readMetadataFile(file, aliases))
+        // Save configuration even when there are no verified pieces for a resume snapshot.
+        if (mergeWebSeeds(params, webSeeds)) writeMetadataFile(file, encodeTorrentMetadata(params), aliases)
+        return params
     }
+
+    private fun mergeWebSeeds(params: AddTorrentParams, seeds: Collection<String>): Boolean {
+        if (seeds.isEmpty()) return false
+        val existing = params.urlSeeds
+        val merged = (existing + seeds).distinct()
+        if (merged == existing) return false
+        params.urlSeeds = merged
+        return true
+    }
+
+    private fun encodeTorrentMetadata(params: AddTorrentParams): ByteArray {
+        val buffer = libtorrent.write_torrent_file_buf_ex(params.swig())
+        return try {
+            require(buffer.size in 1..MAX_TORRENT_BYTES)
+            Vectors.byte_vector2bytes(buffer)
+        } finally {
+            buffer.delete()
+        }
+    }
+
+    private fun addMissingWebSeeds(task: Task, seeds: Collection<String>): Boolean {
+        if (seeds.isEmpty()) return false
+        val existing = task.handle.urlSeeds().toHashSet()
+        val missing = seeds.filter { existing.add(it) }
+        missing.forEach(task.handle::addUrlSeed)
+        return missing.isNotEmpty()
+    }
+
+    private suspend fun writeMetadataFile(file: File, bytes: ByteArray, aliases: Set<TorrentHashAlias>) =
+        withContext(Dispatchers.IO) {
+            snapshots.write(file, bytes, MAX_TORRENT_BYTES) {
+                runCatching { loadTorrent(it).torrentInfo.infoHashes().aliases().toSet() == aliases }.getOrDefault(false)
+            }
+        }
 
     private suspend fun readMetadataFile(file: File, aliases: Set<TorrentHashAlias>): ByteArray = withContext(Dispatchers.IO) {
         snapshots.read(file, MAX_TORRENT_BYTES) {
@@ -1162,16 +1845,60 @@ class TorrentCoordinator internal constructor(
 
     private fun refreshFilePriorities(task: Task, force: Boolean = false) {
         if (task.files.isEmpty()) return
-        val wanted = if (task.record.retention == RetentionIntent.PINNED &&
+        val downloading = task.record.retention == RetentionIntent.PINNED &&
             task.record.userRunIntent == UserRunIntent.RUN
-        ) task.selected else emptySet()
-        if (!force && task.baseline == wanted) return
+        val playing = refs.values.filter {
+            it.playback && it.ref.generation == task.generation && it.ref.lifetime.isActive
+        }.mapTo(mutableSetOf()) { it.ref.file.fileIndex }
+        val coverFile = automaticCoverFile(task)
+        val wanted = if (downloading) task.selected + playing + listOfNotNull(coverFile?.fileIndex)
+            else emptySet()
+        // V7-34: same-stem subtitles pinned for playback and the automatic cover image must not be capped below playback pieces.
+        val companionFiles = mutableSetOf<Int>()
+        if (downloading) {
+            playing.forEach { companionFiles.addAll(sameStemCompanions(task, it)) }
+            coverFile?.let { companionFiles.add(it.fileIndex) }
+        }
+        if (!force && task.baseline == wanted && task.priorityPlayback == playing) return
         task.baseline = wanted
+        task.priorityPlayback = playing
+        val baseline = Array(task.pieceCount) { Priority.IGNORE }
+        val fileBaseline = Array(task.pieceCount) { Priority.IGNORE }
+        val bookends = mutableSetOf<Int>()
+        val playbackPieces = mutableSetOf<Int>()
+        val companionPieces = mutableSetOf<Int>()
+        val storageWanted = wanted + playing
+        for (index in storageWanted) {
+            val file = task.files[index]
+            if (file.layout.sizeBytes == 0L || file.layout.isPadding) continue
+            val priority = baselinePriority(file.layout)
+            val pieces = pieceAt(task, file, 0)..pieceAt(task, file, file.layout.sizeBytes - 1)
+            fileBaseline.raiseFilePieces(pieces, priority)
+            if (index !in wanted) continue
+            baseline.raiseFilePieces(pieces, priority)
+            if (index in playing) {
+                playbackPieces.addAll(pieces)
+            } else if (index in companionFiles) {
+                companionPieces.addAll(pieces)
+            }
+            if (extension(file.layout) in videoExtensions) {
+                videoBookends(file.offset, file.layout.sizeBytes, task.pieceLength).forEach { bookends.addAll(it) }
+            }
+        }
+        task.priorityPlan = PiecePriorityPlan(
+            baseline, bookends, playbackPieces, fileBaseline, task.priorityPlan, companionPieces,
+        )
         task.handle.prioritizeFiles(Array(task.files.size) {
-            if (it in wanted) baselinePriority(task.files[it].layout) else Priority.IGNORE
+            if (it in storageWanted) baselinePriority(task.files[it].layout) else Priority.IGNORE
         })
         applyWindow(task, true)
     }
+
+    /** V7-34 A10: the first image of at most 2 MiB that spans at most 4 MiB of pieces and is not complete yet. */
+    private fun automaticCoverFile(task: Task): TorrentFileLayout? =
+        task.images.firstOrNull { coverImageFits(task, it) }?.takeIf {
+            task.selected.isNotEmpty() && task.record.coverPath == null && task.verifiedBytes(it) < it.sizeBytes
+        }
 
     private fun baselinePriority(file: TorrentFileLayout): Priority = when {
         file.isPadding -> Priority.IGNORE
@@ -1189,61 +1916,108 @@ class TorrentCoordinator internal constructor(
             task.parse.state.value is TorrentParseState.Resolving else {
             val wantsDownload = task.record.retention == RetentionIntent.PINNED &&
                 task.record.userRunIntent == UserRunIntent.RUN && task.selected.isNotEmpty()
-            val missingDemand = task.scheduler?.focused == true
-            missingDemand || (wantsDownload && !(settings?.stopSeedingOnComplete == true && task.downloadFinished()))
+            val missingDemand = task.scheduler?.hasMissingDemand == true
+            missingDemand || task.scheduler?.hasPlaybackSession == true ||
+                (wantsDownload && (automaticCoverFile(task) != null ||
+                    !(settings?.stopSeedingOnComplete == true && task.downloadFinished())))
         }
         val running = allowed && needed
         if (running != task.running) {
             task.running = running
             if (running) task.handle.resume() else task.handle.pause()
         }
+        if (allowed) connectPeerHints(task)
+    }
+
+    private fun rememberPeerHints(task: Task, peers: Collection<MagnetPeer>) {
+        if (task.record.isPrivate == true) return
+        for (peer in peers) {
+            if (task.peerHints.size >= HashNormalizer.MAX_PEER_HINTS) break
+            task.peerHints.add(peer)
+        }
+    }
+
+    private fun connectPeerHints(task: Task) {
+        if (task.record.isPrivate == true || task.peerHints.isEmpty() || task.resolvingPeerHints) return
+        val network = binding?.activeNetwork
+        val peers = task.peerHints.toList()
+        task.resolvingPeerHints = true
+        scope.launch(Dispatchers.IO) {
+            val endpoints = peers.mapNotNull { peer ->
+                try {
+                    val address = if (network != null) network.getByName(peer.host) else InetAddress.getByName(peer.host)
+                    address.hostAddress?.let { it to peer.port }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+            post {
+                task.resolvingPeerHints = false
+                val id = task.record.torrentId
+                if (tasks[id] !== task || task.record.isPrivate == true || task.deleteRequested || task.removalPosted ||
+                    !task.handle.isValid || blockReason(id) != null || binding?.activeNetwork != network
+                ) return@post
+                task.peerHints.removeAll(peers.toSet())
+                for ((address, port) in endpoints) {
+                    try {
+                        val endpoint = TcpEndpoint(address, port).swig()
+                        try {
+                            task.handle.swig().connect_peer(endpoint)
+                        } finally {
+                            endpoint.delete()
+                        }
+                    } catch (error: Exception) {
+                        DiagnosticLog.w("BtTorrent", "Could not add a magnet peer endpoint (${error.javaClass.simpleName})")
+                    }
+                }
+            }
+        }
     }
 
     private fun applyWindow(task: Task, force: Boolean) {
         val scheduler = task.scheduler ?: return
-        scheduler.apply(
-            blockReason(task.record.torrentId) == null && !task.deleteRequested, force, task.handle::havePiece,
-            resetPriorities = { focused, urgent ->
-                val priorities = Array(task.pieceCount) { Priority.IGNORE }
-                if (focused) {
-                    for (piece in urgent) priorities[piece] = Priority.TOP_PRIORITY
-                } else {
-                    for (fileIndex in task.baseline.orEmpty()) {
-                        val file = task.files[fileIndex]
-                        if (file.layout.sizeBytes == 0L) continue
-                        val priority = baselinePriority(file.layout)
-                        val last = pieceAt(task, file, file.layout.sizeBytes - 1)
-                        for (piece in pieceAt(task, file, 0)..last) {
-                            priorities[piece] = maxOf(priorities[piece], priority)
-                        }
-                    }
-                }
-                task.handle.prioritizePieces(priorities)
-                task.focused = focused
+        val plan = task.priorityPlan ?: return
+        val allowed = blockReason(task.record.torrentId) == null && !task.deleteRequested
+        fun schedule(verified: (Int) -> Boolean, lastMissing: Int = Int.MAX_VALUE) = scheduler.apply(
+            allowed, force, verified,
+            applyPriorities = { focused, urgent, replay ->
+                applyPiecePriorityChanges(task, plan.changes(focused, urgent, replay))
             },
-        ) { index, deadline ->
-            if (deadline != null) {
-                task.handle.piecePriority(index, Priority.TOP_PRIORITY)
-                task.handle.setPieceDeadline(index, deadline)
-            } else {
-                task.handle.resetPieceDeadline(index)
-                val start = index.toLong() * task.pieceLength
-                val end = start + pieceSize(task, index)
-                var priority = Priority.IGNORE
-                for (fileIndex in if (task.focused) emptySet() else task.baseline.orEmpty()) {
-                    val file = task.files[fileIndex]
-                    if (file.offset >= end || file.offset + file.layout.sizeBytes <= start) continue
-                    priority = maxOf(priority, baselinePriority(file.layout))
-                    if (priority == Priority.TOP_PRIORITY) break
+            update = { index, deadline ->
+                if (deadline == null) task.handle.resetPieceDeadline(index)
+                else task.handle.setPieceDeadline(index, deadline)
+            },
+            lastMissingPiece = lastMissing,
+        )
+        if (allowed && scheduler.hasPlaybackSession) {
+            withPieceSnapshot(task) { bits ->
+                val size = bits.size()
+                val allSet = size == task.pieceCount && bits.isAllSet
+                val lastMissing = when {
+                    allSet -> -1
+                    size == task.pieceCount -> bits.findLastClear()
+                    else -> Int.MAX_VALUE
                 }
-                task.handle.piecePriority(index, priority)
+                schedule({ piece -> piece < size && bits.getBit(piece) }, lastMissing)
             }
-        }
-        val sequential = !scheduler.focused && task.record.retention == RetentionIntent.PINNED
-        if (sequential != task.sequential) {
-            if (sequential) task.handle.setFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            else task.handle.unsetFlags(TorrentFlags.SEQUENTIAL_DOWNLOAD)
-            task.sequential = sequential
+        } else schedule(task.handle::havePiece)
+    }
+
+    private fun applyPiecePriorityChanges(task: Task, changes: Map<Int, Priority>) {
+        if (changes.isEmpty()) return
+        val patch = int_byte_pair_vector()
+        val entry = int_byte_pair()
+        try {
+            patch.reserve(changes.size)
+            for ((piece, priority) in changes) {
+                entry.first = piece
+                entry.second = priority.swig()
+                patch.add(entry)
+            }
+            task.handle.swig().prioritize_pieces_ex(patch)
+        } finally {
+            entry.delete()
+            patch.delete()
         }
     }
 
@@ -1253,24 +2027,33 @@ class TorrentCoordinator internal constructor(
         val prefs = settings
         val allowed = prefs != null && (serviceActive || appInForeground()) && !foregroundLimit.get() &&
             policy.isConnected && !(prefs.wifiOnlyDownload && policy.isCellular && !policy.hasWifi)
-        val next = NetworkBinding(allowed, rate(prefs?.uploadLimitKbps), rate(prefs?.downloadLimitKbps), policy.activeNetwork)
+        val next = NetworkBinding(
+            allowed, rate(prefs?.uploadLimitKbps ?: NativeTorrentSession.DEFAULT_UPLOAD_KBPS),
+            rate(prefs?.downloadLimitKbps), policy.activeNetwork,
+        )
+        val previous = binding
+        val networkChanged = previous?.activeNetwork != next.activeNetwork
+        val reopen = next.allowed && previous != null && networkChanged
         if (next != binding) {
-            val previous = binding
-            if (previous?.activeNetwork != next.activeNetwork) {
-                tasks.values.forEach { it.cacheJob?.cancel() }
+            if (networkChanged) {
+                tasks.values.forEach {
+                    if (it.cacheJob?.isActive == true) it.cacheAttempted = false
+                    it.cacheJob?.cancel()
+                }
             }
             if (previous?.allowed == true && !allowed) {
                 // Take the route-table snapshot before disabling DHT destroys its live state.
-                val dht = runCatching { native.dhtSnapshot() }.getOrNull()
-                if (dht != null) scope.launch { persistDht(dht) }
+                saveDht()
             }
+            if (networkChanged || previous?.allowed != next.allowed) listenPortRetries = 0
             binding = next
-            native.configure(next.allowed, next.upload, next.download)
+            native.configure(next.allowed, next.upload, next.download, listenPort, reopen)
         }
         for (task in tasks.values) {
             if (blockReason(task.record.torrentId) != null) task.cacheJob?.cancel()
             applyTask(task)
         }
+        if (reopen) reannounceActiveTasks()
         for (waiter in pending.toList()) {
             val task = tasks[waiter.ref.file.torrentId] ?: continue
             if (!waiter.result.isCompleted && blockReason(task.record.torrentId) != null &&
@@ -1278,6 +2061,14 @@ class TorrentCoordinator internal constructor(
             ) abortWaiter(waiter, "Network policy blocks missing Piece")
         }
         publishCards()
+    }
+
+    private fun reannounceActiveTasks() {
+        for (task in tasks.values) {
+            if (!task.running || task.deleteRequested || task.removalPosted || !task.handle.isValid) continue
+            task.handle.forceReannounce()
+            if (task.record.isPrivate != true) task.handle.forceDHTAnnounce()
+        }
     }
 
     private fun blockReason(id: String): RunBlockReason? = when {
@@ -1305,17 +2096,30 @@ class TorrentCoordinator internal constructor(
         val ordered = pending.filter { !it.result.isCompleted }.sortedBy { it.use == PieceUse.PREVIEW }
         for (waiter in ordered) {
             val task = tasks[waiter.key.torrentId] ?: continue
-            if (task.deleteRequested || task.removalPosted || !waiter.ref.lifetime.isActive) continue
+            if (task.generation != waiter.key.generation || task.deleteRequested || task.removalPosted ||
+                !task.handle.isValid || !waiter.ref.lifetime.isActive
+            ) continue
             if (waiter.use == PieceUse.PREVIEW && !pool.canAttachPreview(waiter.key)) continue
             val existing = pool.slots[waiter.key]
+            if (!task.handle.havePiece(waiter.key.index)) {
+                if (existing != null && existing.actualSize != null && existing.consumers.isEmpty()) {
+                    pool.release(waiter.key, existing)
+                }
+                continue
+            }
             if (existing != null) {
                 existing.consumers.add(waiter)
                 existing.actualSize?.let { deliver(waiter, existing, it) }
                 continue
             }
-            if (!task.handle.havePiece(waiter.key.index)) continue
             val nativeKey = NativeReadKey(task.nativeId, waiter.key.index)
-            val slot = pool.reserve(waiter.key, nativeKey, pieceSize(task, waiter.key.index), waiter.use) ?: continue
+            val slot = try {
+                pool.reserve(waiter.key, nativeKey, pieceSize(task, waiter.key.index), waiter.use)
+            } catch (error: PieceUnavailable) {
+                DiagnosticLog.w("BtTorrent", DiagnosticLog.errorSummary(error))
+                abortWaiter(waiter, requireNotNull(error.message))
+                continue
+            } ?: continue
             slot.consumers.add(waiter)
             try {
                 task.handle.readPiece(waiter.key.index)
@@ -1346,9 +2150,27 @@ class TorrentCoordinator internal constructor(
             .also { require(it > 0) }.toInt()
 
     private suspend fun receive(event: NativeEvent) {
+        if (event is NativeEvent.ListenPortBusy) {
+            val current = binding?.takeIf { it.allowed } ?: return
+            if (listenPort == 0 || event.port != listenPort) return
+            if (++listenPortRetries >= 8) {
+                listenPort = 0
+                DiagnosticLog.w("BtTorrent", "BT listener port occupied eight times; using a system-assigned port for this session")
+            } else {
+                val previous = listenPort
+                listenPort = chooseListenPort()
+                DiagnosticLog.i("BtTorrent", "BT port $previous occupied; retrying on $listenPort")
+            }
+            native.configure(true, current.upload, current.download, listenPort)
+            reannounceActiveTasks()
+            return
+        }
         if (event is NativeEvent.Removed) {
             val task = tasks.values.firstOrNull { it.generation == event.generation } ?: return
             task.removalConfirmed = true
+            for ((key, slot) in pool.slots.toMap()) {
+                if (key.generation == task.generation && slot.consumers.isEmpty()) pool.release(key, slot)
+            }
             advanceCleanup(task.record.torrentId)
             return
         }
@@ -1364,7 +2186,7 @@ class TorrentCoordinator internal constructor(
                 } else {
                     slot.consumers.forEach { deliver(it, slot, event.size) }
                 }
-                if (slot.consumers.isEmpty()) pool.release(key, slot)
+                pool.retainIdle(key, slot)
                 pumpReads()
             }
             is NativeEvent.Resume -> {
@@ -1372,23 +2194,25 @@ class TorrentCoordinator internal constructor(
                 try {
                     if (event.bytes != null && !task.deleteRequested && !task.removalPosted) {
                         resumeStore.write(task.identity, task.dirs.meta, event.bytes)
-                        if (task.snapshotPendingSelection == task.selected) {
-                            task.snapshotSavedSelectedBytes = task.snapshotPendingSelectedBytes
-                        }
-                        DiagnosticLog.i("BtTorrent", "Resume saved verifiedSelectedBytes=${task.snapshotPendingSelectedBytes}")
+                        task.snapshotSavedBytes = task.snapshotPendingBytes
+                        DiagnosticLog.i("BtTorrent", "Resume saved verifiedBytes=${task.snapshotPendingBytes}")
                     }
-                } catch (failure: IOException) {
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (failure: Exception) {
                     DiagnosticLog.w("BtTorrent", "Resume write failed · ${DiagnosticLog.errorSummary(failure)}")
                 } finally {
-                    if (task.resumeDirty) requestSnapshot(task)
+                    task.queuedSnapshot?.let { requestSnapshot(task, flush = it == SnapshotMode.FLUSH) }
                 }
             }
             is NativeEvent.Conflict -> resolveNativeConflict(task, event)
             is NativeEvent.Removed -> Unit
+            is NativeEvent.ListenPortBusy -> Unit
             is NativeEvent.Signal -> when (event.type) {
                 AlertType.TRACKER_REPLY -> task.trackerSuccesses++
                 AlertType.TRACKER_ERROR -> task.trackerFailures++
                 AlertType.PIECE_FINISHED -> {
+                    task.cachedRangesDirty = true
                     pumpReads()
                     if (SystemClock.elapsedRealtime() - task.lastProgressRefreshMs >= 250L ||
                         errors[task.record.torrentId]?.code == "NATIVE_TORRENT"
@@ -1400,14 +2224,20 @@ class TorrentCoordinator internal constructor(
                     if (clearNativeErrorIfRecovered(task, refreshStatus = true)) publishCards()
                 }
                 AlertType.TORRENT_FINISHED -> {
+                    task.cachedRangesDirty = true
                     if (task.deleteRequested || task.removalPosted || !task.handle.isValid) return
                     task.status = task.handle.status(NativeTorrentSession.STATUS_FLAGS)
-                    refreshFileProgress(task)
+                    refreshFileProgress(task, trackCompletions = false)
                     clearNativeErrorIfRecovered(task)
-                    requestSnapshot(task)
+                    requestSnapshot(task, flush = true)
                     publishImageCover(task)
                     applyTask(task)
                     publishCards()
+                }
+                AlertType.TORRENT_CHECKED, AlertType.HASH_FAILED -> {
+                    task.cachedRangesDirty = true
+                    task.prefixScan.clear()
+                    task.scheduler?.invalidatePlaybackGaps()
                 }
                 AlertType.FILE_PRIO -> if (!task.removalPosted && !task.deleteRequested) applyWindow(task, true)
                 AlertType.METADATA_RECEIVED -> obtainMetadata(task)
@@ -1484,32 +2314,45 @@ class TorrentCoordinator internal constructor(
         }
     }
 
-    private fun requestSnapshot(task: Task, coalesce: Boolean = true) {
+    private fun requestSnapshot(task: Task, coalesce: Boolean = true, flush: Boolean = false) {
         if (task.files.isEmpty() || task.deleteRequested || task.removalPosted || !task.handle.isValid) return
         if (task.fileProgress.none { it > 0L }) return
         if (task.resumePending) {
-            if (coalesce) task.resumeDirty = true
+            if (coalesce && (flush || task.queuedSnapshot == null)) {
+                task.queuedSnapshot = if (flush) SnapshotMode.FLUSH else SnapshotMode.REGULAR
+            }
         } else {
-            task.resumeDirty = false
-            task.handle.saveResumeData(TorrentHandle.FLUSH_DISK_CACHE)
+            task.queuedSnapshot = null
+            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush)
             task.resumePending = true
-            task.snapshotPendingSelection = task.selected
-            task.snapshotPendingSelectedBytes = task.verifiedSelectedBytes()
+            task.snapshotPendingBytes = task.fileProgress.sum()
             task.lastSnapshotRequestMs = SystemClock.elapsedRealtime()
         }
     }
 
-    private suspend fun saveDht() = persistDht(native.dhtSnapshot())
-
-    private suspend fun persistDht(bytes: ByteArray) =
-        resumeStore.writeDht(bytes) { NativeTorrentSession.decodeDht(it) != null }
+    private fun saveDht() {
+        try {
+            dhtSnapshots.trySend(native.dhtSnapshot())
+        } catch (error: Exception) {
+            DiagnosticLog.w("BtTorrent", "DHT snapshot read failed · ${DiagnosticLog.errorSummary(error)}")
+        }
+    }
 
     private suspend fun requestCleanup(id: String, forget: Boolean): CompletableDeferred<Unit> {
-        cleanup[id]?.let { it.forget = it.forget || forget; return it.finished }
+        cleanup[id]?.let {
+            if (forget && !it.forget) {
+                check(repo.markDeleting(it.identity, time(), forget = true))
+                it.forget = true
+            }
+            return it.finished
+        }
         val record = repo.find(id) ?: return CompletableDeferred(Unit)
-        if (record.lifecycle != TorrentLifecycle.DELETED) check(repo.markDeleting(record.storageIdentity(), time()))
+        val forgetTask = forget || record.forgetRequested
+        if (record.lifecycle != TorrentLifecycle.DELETED || forgetTask) {
+            check(repo.markDeleting(record.storageIdentity(), time(), forget = forgetTask))
+        }
         refreshRecord(id)
-        val request = Cleanup(record.storageIdentity(), record.lifecycle == TorrentLifecycle.DELETED, forget)
+        val request = Cleanup(record.storageIdentity(), record.lifecycle == TorrentLifecycle.DELETED, forgetTask)
         cleanup[id] = request
         tasks[id]?.let {
             it.deleteRequested = true
@@ -1526,6 +2369,7 @@ class TorrentCoordinator internal constructor(
             applyTask(it)
         }
         advanceCleanup(id)
+        refreshCachedRanges(id)
         publishCards()
         return request.finished
     }
@@ -1547,6 +2391,12 @@ class TorrentCoordinator internal constructor(
                 }
                 tasks.remove(id)
             }
+            if (request.forget || !request.alreadyDeleted) archiveHistoryBeforeCleanup(request.identity)
+            if (!request.forget) {
+                val preview = PreviewFrameCache.torrentDirectory(storage, storedAliases(id))
+                if (preview != null) deleteTree(preview)
+                deleteTree(requireNotNull(storage.previewDirectory(TorrentFileRef(id, 0)).parentFile))
+            }
             val identity = if (request.alreadyDeleted) request.identity else {
                 val cover = repo.find(id)?.coverPath
                 val removedCover = cover?.takeIf { storage.isPayloadPath(request.identity, File(it)) }
@@ -1555,21 +2405,13 @@ class TorrentCoordinator internal constructor(
             }
             repairMarker(identity)
             if (request.forget) {
-                val files = repo.files(id)
                 if (storage.readMarker(identity.volumeId, id) != null) {
                     val dirs = storage.prepareTorrent(identity)
                     deleteTree(dirs.root)
                 }
-                for (file in files.filterNot { it.isPadding }) {
-                    val ref = TorrentFileRef(id, file.fileIndex)
-                    val key = PlaybackMediaKey.Bt(id, file.fileIndex)
-                    deleteTree(storage.previewDirectory(ref))
-                    deleteTree(storage.coverDirectory(key))
-                }
                 check(repo.forget(identity))
                 errors.remove(id)
                 storageBlocks.remove(id)
-                recentAccess.remove(id)
                 stopped.remove(id)
             }
             refreshRecord(id)
@@ -1581,6 +2423,51 @@ class TorrentCoordinator internal constructor(
             errors[id] = EngineError("CLEANUP_FAILED", "清理未完成，可在存储卷可用后重试")
             request.finished.completeExceptionally(error)
         }
+    }
+
+    private suspend fun archiveHistoryBeforeCleanup(identity: TorrentStorageIdentity) {
+        val id = identity.torrentId
+        val history = repo.historyForTorrent(id)
+        if (history.isEmpty()) return
+        val magnet = storedAliases(id).takeIf { it.isNotEmpty() }?.let(HashNormalizer::shortMagnet)
+        val archived = mutableMapOf<String, String?>()
+        for (entry in history) {
+            val source = entry.coverPath?.let(::File) ?: continue
+            if (!storage.isPayloadPath(identity, source)) continue
+            val dir = storage.coverDirectory(PlaybackMediaKey.Bt(id, requireNotNull(entry.fileIndex)))
+            archived[entry.mediaKey] = withContext(Dispatchers.IO) {
+                if (!source.isFile) return@withContext null
+                Files.createDirectories(dir.toPath())
+                val suffix = source.extension.takeIf { it.matches(Regex("[A-Za-z0-9]{1,8}")) } ?: "img"
+                val destination = File(dir, "history-cover.$suffix").toPath()
+                val temp = Files.createTempFile(dir.toPath(), ".history-cover-", ".tmp")
+                try {
+                    Files.copy(source.toPath(), temp, REPLACE_EXISTING)
+                    Files.move(temp, destination, ATOMIC_MOVE, REPLACE_EXISTING)
+                    destination.toString()
+                } finally {
+                    Files.deleteIfExists(temp)
+                }
+            }
+        }
+        repo.archiveTorrentHistory(id, magnet, archived)
+    }
+
+    override suspend fun readdFromHistory(mediaKey: String): HistoryTorrentPlayback {
+        val entry = repo.findHistory(mediaKey) ?: throw IOException("找不到观看历史")
+        val id = requireNotNull(entry.torrentId)
+        val index = requireNotNull(entry.fileIndex)
+        // V7-34 A3 (low): a private torrent cannot be rebuilt from its info hash alone.
+        if (repo.find(id)?.isPrivate == true) throw IOException("私有种子需重新导入 .torrent")
+        val magnet = entry.torrentMagnet ?: storedAliases(id).takeIf { it.isNotEmpty() }
+            ?.let(HashNormalizer::shortMagnet) ?: throw IOException("观看历史没有可恢复的种子哈希")
+        val result = parse(TorrentInput.Magnet(Uri.parse(magnet))).first { it !is TorrentParseState.Resolving }
+        val ready = result as? TorrentParseState.Ready
+            ?: throw IOException((result as TorrentParseState.Failed).error.message ?: "无法恢复历史种子")
+        if (ready.files.none { it.fileIndex == index && !it.isPadding }) throw IOException("种子中找不到历史视频")
+        // V7-34 A3: re-key this torrent's history under the new id in one transaction. A second click finds nothing left to move.
+        repo.moveHistoryToTorrent(id, ready.torrentId)
+        return HistoryTorrentPlayback(TorrentFileRef(ready.torrentId, index), entry.positionMs)
     }
 
     private suspend fun deleteTree(root: File) = withContext(Dispatchers.IO) {
@@ -1608,8 +2495,16 @@ class TorrentCoordinator internal constructor(
         }
         cleanup.keys.toList().forEach { advanceCleanup(it) }
         pumpReads()
+        val nowNs = System.nanoTime()
+        for (task in tasks.values) {
+            if (task.scheduler?.focusGraceExpired(nowNs) == true) applyTask(task)
+        }
+        cachedRangeWatches.keys.map { it.torrentId }.distinct().forEach { id ->
+            if (tasks[id]?.cachedRangesDirty == true) refreshCachedRanges(id)
+        }
         if (now - lastMaintenance < 1_000) return
         lastMaintenance = now
+        pool.trimIdle()
         applyPolicy()
         for (task in tasks.values.toList()) {
             if (task.deleteRequested || task.removalPosted || !task.handle.isValid) continue
@@ -1625,40 +2520,100 @@ class TorrentCoordinator internal constructor(
             clearNativeErrorIfRecovered(task)
             if (task.running && !task.resumePending &&
                 SystemClock.elapsedRealtime() - task.lastSnapshotRequestMs >= SNAPSHOT_INTERVAL_MS &&
-                task.verifiedSelectedBytes() > task.snapshotSavedSelectedBytes
+                task.fileProgress.sum() > task.snapshotSavedBytes
             ) requestSnapshot(task)
             applyTask(task)
         }
         if (now - lastSnapshot >= 60_000) {
             lastSnapshot = now
-            tasks.values.filter { it.record.retention == RetentionIntent.EPHEMERAL }.forEach { requestSnapshot(it) }
             if (binding?.allowed == true) saveDht()
-            evictTemporary()
         }
+        publishDiagnostics()
         publishCards()
     }
 
-    private fun updateParse(task: Task) {
-        val diagnostics = diagnostics(task)
-        if (diagnostics.elapsedMs >= 45_000) {
-            val hint = when {
-                blockReason(task.record.torrentId) != null -> "网络策略当前阻止联网"
-                diagnostics.trackerSuccesses == 0 && diagnostics.trackerFailures > 0 -> "已观察到 Tracker 请求失败，未取得元数据"
-                diagnostics.discoveredPeers == 0 -> "暂未发现可用 Peer"
-                else -> "已发现 Peer，但等待元数据超时"
+    private fun publishDiagnostics() {
+        if (!started || mutableDiagnostics.subscriptionCount.value == 0) return
+        val waiting = pending.filterNot { it.result.isCompleted }.groupingBy { it.key.torrentId }.eachCount()
+        val live = tasks.values.filter { !it.deleteRequested && !it.removalPosted && it.handle.isValid }.map { task ->
+            val id = task.record.torrentId
+            val status = task.status
+            val networkBlock = blockReason(id)
+            val focus = task.scheduler?.let { scheduler ->
+                scheduler.focusUses.mapTo(mutableSetOf()) { use ->
+                    when (use) {
+                        PieceUse.PLAYBACK -> TorrentFocusReason.PLAYBACK
+                        PieceUse.PROBE -> TorrentFocusReason.PROBE
+                        PieceUse.PREVIEW -> TorrentFocusReason.PREVIEW
+                        PieceUse.VERIFIED_ONLY -> null
+                    }
+                }.filterNotNullTo(mutableSetOf()).apply {
+                    if (scheduler.focused && isEmpty()) add(TorrentFocusReason.SETTLING)
+                }
+            }.orEmpty()
+            val pauseReason = when {
+                networkBlock != null -> TorrentPauseReason.NETWORK_POLICY
+                status?.errorCode()?.isError == true -> TorrentPauseReason.NATIVE_ERROR
+                task.running -> null
+                task.record.userRunIntent == UserRunIntent.PAUSE -> TorrentPauseReason.USER_PAUSED
+                task.downloadFinished() -> TorrentPauseReason.COMPLETE
+                else -> TorrentPauseReason.NO_DEMAND
             }
-            failParse(task, "METADATA_TIMEOUT", hint)
+            TorrentRuntimeDiagnostics(
+                id,
+                RuntimeTransferStats(
+                    selectedBytes = task.takeIf { it.selected.isNotEmpty() }?.selectedBytes(),
+                    verifiedSelectedBytes = task.takeIf { it.selected.isNotEmpty() }?.verifiedSelectedBytes(),
+                    downloadBytesPerSecond = status?.downloadPayloadRate()?.toLong() ?: 0L,
+                    uploadBytesPerSecond = status?.uploadPayloadRate()?.toLong() ?: 0L,
+                    connectedPeers = status?.numPeers() ?: 0,
+                ),
+                connectedSeeds = status?.numSeeds() ?: 0,
+                swarmPeers = status?.numIncomplete()?.takeIf { it >= 0 },
+                swarmSeeds = status?.numComplete()?.takeIf { it >= 0 },
+                hasIncoming = status?.hasIncoming() == true,
+                trackerSuccesses = task.trackerSuccesses,
+                trackerFailures = task.trackerFailures,
+                focusReasons = focus,
+                pauseReason = pauseReason,
+                networkBlock = networkBlock,
+                pendingPieceReads = waiting[id] ?: 0,
+                webSeedCount = task.handle.urlSeeds().size,
+            )
+        }
+        mutableDiagnostics.value = TorrentEngineDiagnostics(
+            native.incomingConnections(), native.dhtNodes(), native.boundListenPort(),
+            systemAssignedListenPort = binding?.allowed == true && listenPort == 0,
+            torrents = live,
+        )
+    }
+
+    private fun updateParse(task: Task) {
+        val elapsed = (System.nanoTime() - task.parseStartedNs) / 1_000_000
+        if (elapsed >= 225_000) {
+            val (code, hint) = when {
+                blockReason(task.record.torrentId) != null ->
+                    "METADATA_TIMEOUT_NETWORK" to "网络策略当前阻止联网"
+                task.trackerSuccesses == 0 && task.trackerFailures > 0 ->
+                    "METADATA_TIMEOUT_TRACKERS" to "已观察到 Tracker 请求失败，未取得元数据"
+                (task.status?.listPeers() ?: 0) == 0 ->
+                    "METADATA_TIMEOUT_NO_PEERS" to "暂未发现可用 Peer"
+                else -> "METADATA_TIMEOUT" to "已发现 Peer，但等待元数据超时"
+            }
+            failParse(task, code, hint)
             return
         }
+        if (elapsed >= 45_000) task.backgroundSearch = true
+        val diagnostics = diagnostics(task, resolving = true)
         task.parse.state.value = TorrentParseState.Resolving(diagnostics)
         // Bare magnets opt in through settings. The cache client must still reject private metadata.
-        if (canUsePublicCache(task) && diagnostics.elapsedMs >= 7_000 && !task.cacheAttempted
+        if (canUsePublicCache(task) && diagnostics.elapsedMs >= 4_000 && !task.cacheAttempted
         ) {
             task.cacheAttempted = true
             val activeNetwork = binding?.activeNetwork
             val aliases = task.aliases
             task.cacheJob = scope.launch {
-                val bytes = cache.fetch(TorrentPrivacy.PUBLIC, aliases) ?: return@launch
+                val bytes = cache.fetch(TorrentPrivacy.PUBLIC, aliases, activeNetwork) ?: return@launch
                 post {
                     if (tasks[task.record.torrentId] !== task || task.deleteRequested || task.removalPosted ||
                         task.files.isNotEmpty() || task.parse.state.value !is TorrentParseState.Resolving ||
@@ -1675,46 +2630,31 @@ class TorrentCoordinator internal constructor(
 
     private fun canUsePublicCache(task: Task) =
         settings?.enablePublicTorrentCacheFallback == true && task.record.isPrivate != true &&
-            task.privateMagnetTrackers.isNullOrEmpty() && blockReason(task.record.torrentId) == null
+            (task.record.isPrivate == false || task.privateMagnetTrackers.isNullOrEmpty()) &&
+            blockReason(task.record.torrentId) == null
 
     private fun failParse(task: Task, code: String, hint: String) {
         if (task.parse.state.value !is TorrentParseState.Resolving) return
+        task.backgroundSearch = false
         task.deferredMetadata = null
         task.cacheJob?.cancel()
         task.parse.state.value = TorrentParseState.Failed(EngineError(code, hint), diagnostics(task).copy(hint = hint))
     }
 
-    private fun diagnostics(task: Task?) = ParseDiagnostics(
+    private fun diagnostics(task: Task?, resolving: Boolean = false) = ParseDiagnostics(
         task?.parseStartedNs?.let { (System.nanoTime() - it) / 1_000_000 } ?: 0,
         if (started) native.dhtNodes() else null, task?.trackerSuccesses ?: 0, task?.trackerFailures ?: 0,
         task?.status?.listPeers() ?: 0, task?.fromCache ?: false,
         connectedPeers = task?.status?.numPeers() ?: 0,
+        torrentId = task?.record?.torrentId,
+        stillSearching = resolving && task?.backgroundSearch == true,
+        canStop = resolving && task != null,
     )
 
-    private suspend fun evictTemporary() {
-        val cap = settings?.tempStreamMaxBytes ?: return
-        val usage = repo.observeTorrents().first().filter {
-            it.retention == RetentionIntent.EPHEMERAL && it.lifecycle == TorrentLifecycle.READY
-        }.mapNotNull { record ->
-            try {
-                record to storage.taskPayloadUsage(record.storageIdentity()).allocatedBytes
-            } catch (_: IOException) {
-                null
-            }
-        }
-        var total = usage.sumOf { it.second }
-        for ((record, bytes) in usage.sortedBy { recentAccess[it.first.torrentId] ?: it.first.lastAccessAt }) {
-            if (total <= cap) break
-            val id = record.torrentId
-            if (bytes == 0L || id in cleanup || tasks[id]?.watchers?.isNotEmpty() == true ||
-                refs.values.any { it.ref.file.torrentId == id }
-            ) continue
-            requestCleanup(id, forget = false)
-            total -= bytes
-        }
-    }
-
     private fun publishCards() {
+        // V7-34 A1: a task with a selected file joins the download list; ids of vanished records are dropped.
+        for (task in tasks.values) if (task.selected.isNotEmpty()) downloadListIds.add(task.record.torrentId)
+        downloadListIds.retainAll(records.mapTo(hashSetOf()) { it.torrentId })
         mutableCards.value = records.map { record ->
             val task = tasks[record.torrentId]
             val current = task?.record ?: record
@@ -1729,6 +2669,11 @@ class TorrentCoordinator internal constructor(
                 downloadBytesPerSecond = status?.downloadPayloadRate()?.toLong() ?: 0L,
                 runBlock = blockReason(current.torrentId),
                 error = errors[current.torrentId] ?: current.errorCode?.let { EngineError(it, current.errorMessage) },
+                downloadingForPlaybackWhilePaused = current.userRunIntent == UserRunIntent.PAUSE &&
+                    task?.scheduler?.hasPlaybackSession == true && task.scheduler?.hasMissingDemand == true &&
+                    blockReason(current.torrentId) == null,
+                inDownloadList = current.torrentId in downloadListIds ||
+                    (current.lifecycle == TorrentLifecycle.DELETED && !current.forgetRequested),
             )
         }
         val requested = tasks.values.filter {
@@ -1772,7 +2717,13 @@ class TorrentCoordinator internal constructor(
         return result.await()
     }
 
-    private data class ParseRequest(val aliases: List<TorrentHashAlias>, val explicitTrackers: List<String>, val bytes: ByteArray?)
+    private data class ParseRequest(
+        val aliases: List<TorrentHashAlias>,
+        val explicitTrackers: List<String>,
+        val bytes: ByteArray?,
+        val webSeeds: List<String> = emptyList(),
+        val peerHints: List<MagnetPeer> = emptyList(),
+    )
     private class ParseWatch {
         val state = MutableStateFlow<TorrentParseState>(
             TorrentParseState.Resolving(ParseDiagnostics(0, null, 0, 0, 0)),
@@ -1790,7 +2741,16 @@ class TorrentCoordinator internal constructor(
         val revoke: () -> Unit,
         val playback: Boolean,
         var seek: Long = 0,
+        var seekTrace: PlaybackSeekTrace? = null,
     )
+    private data class PlaybackSeekTrace(val generation: Long, val targetMs: Long, var remainingRanges: Int = 4)
+    /** V7-34 A1: records that belong to the download list. Grow-only until the record itself is gone. */
+    private val downloadListIds = mutableSetOf<String>()
+
+    private class CachedRangeWatch {
+        val collectors = mutableSetOf<Long>()
+        val state = MutableStateFlow<List<CachedRangeSegment>>(emptyList())
+    }
     private class Cleanup(val identity: TorrentStorageIdentity, val alreadyDeleted: Boolean, var forget: Boolean) {
         val finished = CompletableDeferred<Unit>()
     }
@@ -1802,6 +2762,16 @@ class TorrentCoordinator internal constructor(
         val nativeId = handle.swig().id()
         var files = emptyList<NativeFile>()
         var images = emptyList<TorrentFileLayout>()
+        var coverJob: Job? = null
+        var coverCacheChecked = false
+        var coverAttemptPrefix = 0L
+        var coverAttemptAtMs = 0L
+        var coverFailures = 0
+        var coverExceededPrefix = false
+        var coverTailTried = false
+        var coverExistsCheckedAtMs = 0L
+        /** fileIndex -> first piece not yet confirmed by [verifiedPrefix]; cleared on HASH_FAILED / TORRENT_CHECKED. */
+        val prefixScan = mutableMapOf<Int, Int>()
         var fileProgress = LongArray(0)
         var fileProgressExact = LongArray(0)
         var pieceLength = 0
@@ -1809,14 +2779,15 @@ class TorrentCoordinator internal constructor(
         var totalEngineBytes = 0L
         var selected = emptySet<Int>()
         var baseline: Set<Int>? = null
-        var focused = false
-        var sequential = false
+        var priorityPlayback = emptySet<Int>()
+        var priorityPlan: PiecePriorityPlan? = null
         var scheduler: PieceScheduler? = null
         var status: TorrentStatus? = null
         var running = false
         var parse = ParseWatch()
         val watchers = mutableSetOf<Long>()
         var resumeAfterMetadata = false
+        var backgroundSearch = false
         var parseStartedNs = System.nanoTime()
         var trackerSuccesses = 0
         var trackerFailures = 0
@@ -1824,21 +2795,25 @@ class TorrentCoordinator internal constructor(
         var cacheAttempted = false
         var cacheJob: Job? = null
         var privateMagnetTrackers: List<String>? = null
+        val magnetWebSeeds = linkedSetOf<String>()
+        val peerHints = linkedSetOf<MagnetPeer>()
+        var resolvingPeerHints = false
         var deferredMetadata: ByteArray? = null
         var replacement: MetadataReplacement? = null
         var conflictPeer: Task? = null
         var resumePending = false
-        var resumeDirty = false
-        var snapshotSavedSelectedBytes = 0L
-        var snapshotPendingSelection = emptySet<Int>()
-        var snapshotPendingSelectedBytes = 0L
+        var queuedSnapshot: SnapshotMode? = null
+        var snapshotSavedBytes = 0L
+        var snapshotPendingBytes = 0L
         var lastSnapshotRequestMs = 0L
         var lastProgressRefreshMs = 0L
+        var cachedRangesDirty = true
         var deleteRequested = false
         var removalPosted = false
         var removalConfirmed = false
 
-        fun wantsMetadata() = watchers.isNotEmpty() || (resumeAfterMetadata && record.userRunIntent == UserRunIntent.RUN)
+        fun wantsMetadata() = backgroundSearch || watchers.isNotEmpty() ||
+            (resumeAfterMetadata && record.userRunIntent == UserRunIntent.RUN)
 
         fun verifiedBytes(file: TorrentFileLayout) = (fileProgress.getOrNull(file.fileIndex) ?: 0L)
             .coerceIn(0L, file.sizeBytes)
@@ -1863,12 +2838,14 @@ class TorrentCoordinator internal constructor(
     }
 
     private class CachedMetadataUnavailable : IOException("已保存的种子元数据缺失或校验失败")
+    private enum class SnapshotMode { REGULAR, FLUSH }
 
     private companion object {
         val privacyFlags = TorrentFlags.DISABLE_DHT.or_(TorrentFlags.DISABLE_LSD).or_(TorrentFlags.DISABLE_PEX)
-        const val SNAPSHOT_INTERVAL_MS = 10_000L
+        const val SNAPSHOT_INTERVAL_MS = 30_000L
         val coverExtensions = setOf("jpg", "jpeg", "png", "webp")
         val companionExtensions = coverExtensions + setOf("gif", "bmp", "srt", "ass", "ssa", "vtt", "sub", "sup")
+        const val PARSE_ONLY_RETENTION_DAYS = 7L
         val videoExtensions = setOf(
             "mp4", "mkv", "avi", "mov", "wmv", "ts", "m2ts", "flv", "webm", "m4v",
             "mpg", "mpeg", "vob", "3gp", "ogv", "rm", "rmvb", "mxf", "asf",

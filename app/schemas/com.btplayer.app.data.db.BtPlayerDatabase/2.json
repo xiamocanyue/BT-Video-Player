@@ -1,0 +1,458 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 2,
+    "identityHash": "cfd03e314d12b0aee4604bd11fc7936b",
+    "entities": [
+      {
+        "tableName": "torrents",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`torrentId` TEXT NOT NULL, `lifecycle` TEXT NOT NULL, `retention` TEXT NOT NULL, `userRunIntent` TEXT NOT NULL, `storageVolumeId` TEXT NOT NULL, `storageGeneration` INTEGER NOT NULL, `metadataRef` TEXT, `title` TEXT NOT NULL, `code` TEXT, `coverPath` TEXT, `totalBytes` INTEGER, `pieceLength` INTEGER, `isPrivate` INTEGER, `errorCode` TEXT, `errorMessage` TEXT, `createdAt` INTEGER NOT NULL, `updatedAt` INTEGER NOT NULL, `lastAccessAt` INTEGER NOT NULL, `forgetRequested` INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(`torrentId`))",
+        "fields": [
+          {
+            "fieldPath": "torrentId",
+            "columnName": "torrentId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lifecycle",
+            "columnName": "lifecycle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "retention",
+            "columnName": "retention",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "userRunIntent",
+            "columnName": "userRunIntent",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "storageVolumeId",
+            "columnName": "storageVolumeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "storageGeneration",
+            "columnName": "storageGeneration",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "metadataRef",
+            "columnName": "metadataRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "code",
+            "columnName": "code",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "coverPath",
+            "columnName": "coverPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "totalBytes",
+            "columnName": "totalBytes",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pieceLength",
+            "columnName": "pieceLength",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "isPrivate",
+            "columnName": "isPrivate",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "errorCode",
+            "columnName": "errorCode",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "errorMessage",
+            "columnName": "errorMessage",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "createdAt",
+            "columnName": "createdAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastAccessAt",
+            "columnName": "lastAccessAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "forgetRequested",
+            "columnName": "forgetRequested",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "torrentId"
+          ]
+        }
+      },
+      {
+        "tableName": "torrent_hash_aliases",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`hashKind` TEXT NOT NULL, `hashBytes` BLOB NOT NULL, `torrentId` TEXT NOT NULL, PRIMARY KEY(`hashKind`, `hashBytes`), FOREIGN KEY(`torrentId`) REFERENCES `torrents`(`torrentId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "hashKind",
+            "columnName": "hashKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "hashBytes",
+            "columnName": "hashBytes",
+            "affinity": "BLOB",
+            "notNull": true
+          },
+          {
+            "fieldPath": "torrentId",
+            "columnName": "torrentId",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "hashKind",
+            "hashBytes"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_torrent_hash_aliases_torrentId_hashKind",
+            "unique": true,
+            "columnNames": [
+              "torrentId",
+              "hashKind"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_torrent_hash_aliases_torrentId_hashKind` ON `${TABLE_NAME}` (`torrentId`, `hashKind`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "torrents",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "torrentId"
+            ],
+            "referencedColumns": [
+              "torrentId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "torrent_files",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`torrentId` TEXT NOT NULL, `fileIndex` INTEGER NOT NULL, `relativePath` TEXT NOT NULL, `sizeBytes` INTEGER NOT NULL, `isPadding` INTEGER NOT NULL, `selectedForDownload` INTEGER NOT NULL, PRIMARY KEY(`torrentId`, `fileIndex`), FOREIGN KEY(`torrentId`) REFERENCES `torrents`(`torrentId`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "torrentId",
+            "columnName": "torrentId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "fileIndex",
+            "columnName": "fileIndex",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "relativePath",
+            "columnName": "relativePath",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sizeBytes",
+            "columnName": "sizeBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "isPadding",
+            "columnName": "isPadding",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "selectedForDownload",
+            "columnName": "selectedForDownload",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "torrentId",
+            "fileIndex"
+          ]
+        },
+        "foreignKeys": [
+          {
+            "table": "torrents",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "torrentId"
+            ],
+            "referencedColumns": [
+              "torrentId"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "playback_history",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`mediaKey` TEXT NOT NULL, `torrentId` TEXT, `fileIndex` INTEGER, `localUri` TEXT, `sourceId` TEXT, `stableMediaId` TEXT, `positionMs` INTEGER NOT NULL, `durationMs` INTEGER, `title` TEXT NOT NULL, `coverPath` TEXT, `updatedAt` INTEGER NOT NULL, `torrentMagnet` TEXT, PRIMARY KEY(`mediaKey`))",
+        "fields": [
+          {
+            "fieldPath": "mediaKey",
+            "columnName": "mediaKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "torrentId",
+            "columnName": "torrentId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "fileIndex",
+            "columnName": "fileIndex",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "localUri",
+            "columnName": "localUri",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "sourceId",
+            "columnName": "sourceId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "stableMediaId",
+            "columnName": "stableMediaId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "positionMs",
+            "columnName": "positionMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "durationMs",
+            "columnName": "durationMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "coverPath",
+            "columnName": "coverPath",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "torrentMagnet",
+            "columnName": "torrentMagnet",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "mediaKey"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_playback_history_torrentId_fileIndex",
+            "unique": false,
+            "columnNames": [
+              "torrentId",
+              "fileIndex"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_playback_history_torrentId_fileIndex` ON `${TABLE_NAME}` (`torrentId`, `fileIndex`)"
+          }
+        ]
+      },
+      {
+        "tableName": "followed_actors",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceId` TEXT NOT NULL, `actorKey` TEXT NOT NULL, `displayName` TEXT NOT NULL, `profileRef` TEXT NOT NULL, `avatarRef` TEXT, `lastSeenReleaseId` TEXT, `latestObservedReleaseId` TEXT, `lastCheckedAt` INTEGER, PRIMARY KEY(`sourceId`, `actorKey`))",
+        "fields": [
+          {
+            "fieldPath": "sourceId",
+            "columnName": "sourceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "actorKey",
+            "columnName": "actorKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "displayName",
+            "columnName": "displayName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "profileRef",
+            "columnName": "profileRef",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "avatarRef",
+            "columnName": "avatarRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastSeenReleaseId",
+            "columnName": "lastSeenReleaseId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "latestObservedReleaseId",
+            "columnName": "latestObservedReleaseId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastCheckedAt",
+            "columnName": "lastCheckedAt",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceId",
+            "actorKey"
+          ]
+        }
+      },
+      {
+        "tableName": "source_rules",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`sourceId` TEXT NOT NULL, `enabled` INTEGER NOT NULL, `originKind` TEXT NOT NULL, `subscriptionRef` TEXT, `activeRevision` TEXT NOT NULL, `activeRuleJson` TEXT NOT NULL, `previousRevision` TEXT, `previousRuleJson` TEXT, `updatedAt` INTEGER NOT NULL, PRIMARY KEY(`sourceId`))",
+        "fields": [
+          {
+            "fieldPath": "sourceId",
+            "columnName": "sourceId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "enabled",
+            "columnName": "enabled",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "originKind",
+            "columnName": "originKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "subscriptionRef",
+            "columnName": "subscriptionRef",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "activeRevision",
+            "columnName": "activeRevision",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "activeRuleJson",
+            "columnName": "activeRuleJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "previousRevision",
+            "columnName": "previousRevision",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "previousRuleJson",
+            "columnName": "previousRuleJson",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "updatedAt",
+            "columnName": "updatedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "sourceId"
+          ]
+        }
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, 'cfd03e314d12b0aee4604bd11fc7936b')"
+    ]
+  }
+}

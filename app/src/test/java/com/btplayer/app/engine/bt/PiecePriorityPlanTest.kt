@@ -1,0 +1,80 @@
+package com.btplayer.app.engine.bt
+
+import com.btplayer.app.engine.assertEquals
+import org.libtorrent4j.Priority
+
+class PiecePriorityPlanTest {
+    fun playbackFileOutranksOtherFilesAndRestoresAfterPlayback() {
+        val priorities = arrayOf(Priority.DEFAULT, Priority.DEFAULT, Priority.TOP_PRIORITY)
+        val plan = PiecePriorityPlan(priorities, emptySet(), setOf(0, 1))
+        assertEquals(mapOf(0 to Priority.SIX, 1 to Priority.SIX, 2 to Priority.FIVE),
+            plan.changes(false, emptySet(), force = true))
+        assertEquals(mapOf(0 to Priority.TOP_PRIORITY, 1 to Priority.TWO, 2 to Priority.LOW),
+            plan.changes(true, setOf(0)))
+        val restored = PiecePriorityPlan(priorities, emptySet(), previous = plan)
+        assertEquals(mapOf(0 to Priority.DEFAULT, 1 to Priority.DEFAULT, 2 to Priority.TOP_PRIORITY),
+            restored.changes(false, emptySet(), force = true))
+        val paused = PiecePriorityPlan(Array(3) { Priority.IGNORE }, emptySet(), fileBaseline = priorities)
+        assertEquals(mapOf(0 to Priority.TOP_PRIORITY, 1 to Priority.IGNORE, 2 to Priority.IGNORE),
+            paused.changes(true, setOf(0), force = true))
+    }
+
+    fun legacyMigrationSelectsOnlyFilesOverlappingVerifiedPieces() {
+        val files = mapOf(0 to 0..1, 1 to 1..2, 3 to 3..4)
+        assertEquals(setOf(0, 1), verifiedLegacySelection(files) { it == 1 })
+        assertEquals(emptySet<Int>(), verifiedLegacySelection(files) { false })
+    }
+    fun removingSelectionRetainsSharedBoundaryAndPausesLastFile() {
+        val remaining = requireNotNull(changeFileSelection(setOf(0, 1), 0, false))
+        assertEquals(setOf(1), remaining)
+        val priorities = Array(3) { Priority.IGNORE }
+        remaining.forEach { if (it == 1) priorities.raiseFilePieces(1..2, Priority.DEFAULT) }
+        assertEquals(listOf(Priority.IGNORE, Priority.DEFAULT, Priority.DEFAULT), priorities.toList())
+        assertEquals(null, changeFileSelection(remaining, 1, false))
+        assertEquals(setOf(0, 1), changeFileSelection(remaining, 0, true))
+    }
+    fun pinnedFocusUsesLowAndRestoresBookendsAndDefaultPriorities() {
+        val plan = PiecePriorityPlan(arrayOf(Priority.DEFAULT, Priority.DEFAULT, Priority.IGNORE, Priority.TOP_PRIORITY), setOf(0))
+        assertEquals(mapOf(0 to Priority.TOP_PRIORITY), plan.changes(false, emptySet(), force = true))
+        assertEquals(mapOf(0 to Priority.LOW, 1 to Priority.TOP_PRIORITY, 3 to Priority.LOW), plan.changes(true, setOf(1)))
+        assertEquals(emptyMap<Int, Priority>(), plan.changes(true, setOf(1)))
+        assertEquals(mapOf(1 to Priority.LOW, 2 to Priority.TOP_PRIORITY), plan.changes(true, setOf(2)))
+        assertEquals(mapOf(0 to Priority.TOP_PRIORITY, 1 to Priority.DEFAULT, 2 to Priority.IGNORE, 3 to Priority.TOP_PRIORITY),
+            plan.changes(false, emptySet()))
+    }
+
+    fun companionPiecesKeepPlaybackRankInsteadOfFive() {
+        val priorities = arrayOf(Priority.DEFAULT, Priority.TOP_PRIORITY, Priority.TOP_PRIORITY)
+        val plan = PiecePriorityPlan(priorities, emptySet(), setOf(0), companionPieces = setOf(1))
+        assertEquals(mapOf(0 to Priority.SIX, 1 to Priority.SIX, 2 to Priority.FIVE),
+            plan.changes(false, emptySet(), force = true))
+        assertEquals(mapOf(0 to Priority.TWO, 1 to Priority.TWO, 2 to Priority.LOW), plan.changes(true, emptySet()))
+        // Without a playback session companions keep their own baseline priority.
+        val idle = PiecePriorityPlan(priorities, emptySet(), emptySet(), companionPieces = setOf(1))
+        assertEquals(emptyMap<Int, Priority>(), idle.changes(false, emptySet(), force = true))
+    }
+
+    fun temporaryFocusOnlyChangesUrgentPieces() {
+        val plan = PiecePriorityPlan(Array(5) { Priority.IGNORE }, emptySet())
+        assertEquals(mapOf(4 to Priority.TOP_PRIORITY), plan.changes(true, setOf(4)))
+        assertEquals(mapOf(4 to Priority.IGNORE, 1 to Priority.TOP_PRIORITY), plan.changes(true, setOf(1)))
+        assertEquals(mapOf(1 to Priority.IGNORE), plan.changes(false, emptySet()))
+    }
+
+    fun focusLingersForTwoAndAHalfSecondsAfterPiecesAreVerified() {
+        val scheduler = PieceScheduler(1024 * 1024)
+        scheduler.registerPreview(1, null, 20_000_000_000L)
+        scheduler.planPreview(1, mapOf(0 to 1024))
+        fun update(nowNs: Long, verified: Boolean) {
+            scheduler.apply(true, false, { verified }, { _, _, _ -> }, { _, _ -> }, nowNs)
+        }
+        update(1_000_000_000L, false)
+        check(scheduler.hasMissingDemand && scheduler.focused)
+        update(2_000_000_000L, true)
+        check(!scheduler.hasMissingDemand && scheduler.focused)
+        update(4_499_999_999L, true)
+        check(scheduler.focused)
+        update(4_500_000_000L, true)
+        check(!scheduler.focused)
+    }
+}

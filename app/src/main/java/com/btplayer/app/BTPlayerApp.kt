@@ -11,7 +11,6 @@ import com.btplayer.app.core.storage.StorageManager
 import com.btplayer.app.data.db.BtPlayerDatabase
 import com.btplayer.app.data.db.SourceRuleRepository
 import com.btplayer.app.data.db.TorrentRepository
-import com.btplayer.app.data.prefs.UserPreferencesRepository
 import com.btplayer.app.data.settings.AppSettingsStore
 import com.btplayer.app.data.storage.AtomicSnapshot
 import com.btplayer.app.domain.TorrentCoordinatorApi
@@ -23,6 +22,7 @@ import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.engine.preview.FramePreviewEngine
 import com.btplayer.app.engine.stream.LocalRangeServer
 import java.io.File
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -63,10 +63,12 @@ class AppContainer(context: Context) {
     val sourceRules by lazy { SourceRuleRepository(database) }
     val followedActors by lazy { database.followedActors() }
     val settings = AppSettingsStore(app)
-    val preferences = UserPreferencesRepository(app)
     val snapshots = AtomicSnapshot()
     val storage = StorageManager(app, snapshots)
-    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default +
+        CoroutineExceptionHandler { _, error ->
+            DiagnosticLog.e("BtEngine", "Uncaught engine coroutine · ${DiagnosticLog.errorSummary(error)}")
+        })
     val networkMonitor by lazy { NetworkPolicyMonitor(app, engineScope) }
     val publicTrackerCatalog by lazy { PublicTrackerCatalog(app) }
     val resumeDataStore by lazy { ResumeDataStore(snapshots, File(app.noBackupFilesDir, "dht_state")) }
@@ -85,7 +87,7 @@ class AppContainer(context: Context) {
     }
     val playerController by playerInstance
     val previewEngine by lazy {
-        FramePreviewEngine(engineScope, rangeServer, torrentEngine, storage, preferences)
+        FramePreviewEngine(engineScope, rangeServer, torrentEngine, storage, settings)
     }
 
     internal fun startup() {

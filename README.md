@@ -2,7 +2,7 @@
 
 一款面向 Android 手机的**纯本地独立 BitTorrent 边下边播与视频播放器**（无自建服务端依赖），基于 **Kotlin + Jetpack Compose (Material 3) + libtorrent4j + libmpv JNI** 构建。
 
-> 当前进度：**Phase 1 v6 已完成**（磁力/种子解析、边下边播、10 帧预览、多文件图文种子管理、本地导出与真机稳定性修复全部落地；Phase 2 规则源与在线搜索即将接入）。详见 [PROGRESS.md](PROGRESS.md)。
+> 当前进度：**Phase 1 v6 已完成，Phase 1 v7（稳定性、下载提速、调度与预览优化）正在按批推进中**。详细排期与互审进度见 [PROGRESS.md](PROGRESS.md) §4 与 [CLAUDE.md](CLAUDE.md)。
 
 ---
 
@@ -67,7 +67,8 @@ app/src/main/
 相关设计文档：
 - [DESIGN.md](DESIGN.md) — 架构设计、不变量与模块职责
 - [PITFALLS_AND_FLOWS.md](PITFALLS_AND_FLOWS.md) — 核心状态流转与避坑清单
-- [PROGRESS.md](PROGRESS.md) — 开发里程碑与断点进度记录
+- [PROGRESS.md](PROGRESS.md) — 开发里程碑、v7 合并计划与互审进度
+- [CLAUDE.md](CLAUDE.md) — 代码审查报告与下载慢归因分析
 
 ---
 
@@ -95,6 +96,9 @@ $env:ANDROID_HOME = 'D:\AndroidSDK'
 
 ## 开发路线图
 
-- [x] **Phase 1**：独立 BT 引擎、磁力/种子解析、边下边播、10 帧预览、图文混存详情页、本地导出、存储清理与恢复、真机稳定性打磨（当前处于 v6 真机验收阶段）
+- [x] **Phase 1 (v1–v6)**：独立 BT 引擎、磁力/种子解析、边下边播、10 帧预览、图文混存详情页、本地导出、存储清理与恢复、真机稳定性打磨
+- [ ] **Phase 1 v7（进行中，分 5 批推进）**：
+  - 批次 1：崩溃防护、PiecePool LRU 与预览 1 MiB 块缓存、去掉周期 flush 与全局 `SEQUENTIAL_DOWNLOAD`、固定监听端口、默认上传限速提升至 `2 MB/s`、设置仓库合并、文档同步
+  - 批次 2–5：Tracker 同 tier 并行宣告、45s 后后台继续搜索 3 分钟、`x.pe` 直连与缓存并行、首尾字节下限优先与聚焦模式改 `LOW`、预览帧缓存与大分片自动放宽、已校验分片按偏移直读（带验证与回退）
 - [ ] **Phase 2**：规则化多源引擎（远程 JSON 规则订阅与回滚、域名测速、WebView 过盾与嗅探）、搜索/每日更新/热门榜单、在线 `.m3u8` 播放、多源在线字幕检索、关注演员刷新
-- [ ] **可选优化**：可选云端预览快通道（针对公开磁力）、MP4/MKV 关键帧索引精准定片
+- [ ] **v8 远期评估**：MP4/MKV 关键帧索引精准定片、libmpv 预览解码 PoC、Android 14+ 用户发起的数据传输作业

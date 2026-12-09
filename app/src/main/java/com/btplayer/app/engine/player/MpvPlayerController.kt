@@ -12,6 +12,7 @@ import android.provider.OpenableColumns
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.engine.bt.CompletedPayload
+import com.btplayer.app.engine.bt.PieceUnavailable
 import com.btplayer.app.engine.bt.TorrentCoordinator
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.SubtitleTrackInfo
@@ -19,6 +20,7 @@ import com.btplayer.app.core.storage.StorageManager
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.db.TorrentRepository
 import com.btplayer.app.domain.EngineError
+import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackSessionController
 import com.btplayer.app.domain.PlaybackState
@@ -40,6 +42,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class AspectMode { FIT, FILL, STRETCH, RATIO_16_9, RATIO_4_3 }
@@ -173,7 +176,7 @@ class MpvPlayerController(
                     } ?: throw PlaybackFailure("BT_FILE", "找不到 BT 视频文件")
                     val title = file.relativePath.substringAfterLast('/')
                     var completed: CompletedPayload? = null
-                    completed = coordinator.acquireCompletedPayload(target.file) {
+                    completed = coordinator.acquireCompletedPayload(target.file, playback = true) {
                         scope.launch {
                             operation {
                                 val current = completed
@@ -187,7 +190,7 @@ class MpvPlayerController(
                     if (local != null) {
                         DiagnosticLog.i("BtPlayer", "Playing verified BT payload from disk")
                         Media(target, MediaInput.LocalFile(local.file), title, record.coverPath, null, resumeAtMs,
-                            completedPayload = local)
+                            completedPayload = local, torrentSizeBytes = file.sizeBytes)
                     } else {
                         val duration = if (resumeAtMs > 0L) repository.findHistory(target.mediaKey.encoded)?.durationMs else null
                         val ticket = streams.issueSessionTicket(target.file.torrentId, target.file.fileIndex, UUID.randomUUID().toString())
@@ -211,6 +214,27 @@ class MpvPlayerController(
                 }
             }
             media = item
+            if (target is PlaybackTarget.Torrent) {
+                item.pieceBytes = try {
+                    repository.find(target.file.torrentId)?.pieceLength?.toLong()?.takeIf { it > 0 } ?: 0L
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    0L
+                }
+                item.cachedRangeJob = scope.launch {
+                    try {
+                        coordinator.observeFileCachedRanges(target.file).collect { ranges ->
+                            operation { if (media === item) item.cachedBytes = ranges }
+                        }
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        DiagnosticLog.i("BtSeek", "Cached ranges unavailable · ${DiagnosticLog.errorSummary(error)}")
+                    }
+                }
+            }
+            item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item), probing = true) }
             hintPlaybackSeek(item)
             lastWrite = 0L
             saveProgress(force = true)
@@ -278,20 +302,62 @@ class MpvPlayerController(
         val item = media ?: return@operation
         val position = positionMs.coerceIn(0, mutableState.value.durationMs ?: Long.MAX_VALUE)
         item.position = position
+        val generation = ++seeking
+        if (item.target is PlaybackTarget.Torrent) {
+            item.seekTrace = SeekTrace(generation, position, SystemClock.elapsedRealtime())
+            DiagnosticLog.i("BtSeek", "Seek generation=$generation targetMs=$position")
+        }
         item.ticket?.let {
-            streams.updatePlaybackDemand(it.playbackSessionId, ++seeking, probing = false)
-            hintPlaybackSeek(item)
+            streams.updatePlaybackDemand(it.playbackSessionId, generation, playbackBitrate(item), probing = false)
+            // Must be posted before backend.seek: the coordinator mailbox is FIFO, so the hint is processed before
+            // mpv's next GET can create a real read window that a same-generation hint would clear.
+            postPlaybackSeek(item, generation, position)
         }
         backend?.seek(position)
         mutableState.value = mutableState.value.copy(positionMs = position)
     }
 
+    private class SeekHint(val offset: Long, val indexed: Boolean)
+
+    /**
+     * Byte offset the next read is expected at: the container keyframe when indexed, otherwise the observed
+     * time/byte mapping. Null when neither the duration nor any sample is known (no hint is better than piece 0).
+     */
+    private fun seekHint(item: Media): SeekHint? {
+        val size = item.torrentSizeBytes ?: return null
+        val indexed = item.byteTime.keyframeAt(item.position)
+        val offset = when {
+            indexed != null -> indexed.offset
+            item.position <= 0L -> 0L
+            else -> item.byteTime.offsetAt(item.position, size, item.duration)
+        } ?: return null
+        if (item.seekTrace != null) {
+            DiagnosticLog.i("BtSeek", "Hint generation=$seeking offset=$offset indexed=${indexed != null}")
+        }
+        return SeekHint(offset, indexed != null)
+    }
+
     private suspend fun hintPlaybackSeek(item: Media) {
         val target = item.target as? PlaybackTarget.Torrent ?: return
-        val size = item.torrentSizeBytes ?: return
-        val duration = item.duration?.takeIf { it > 0 }
-        val offset = duration?.let { (item.position.coerceIn(0L, it).toDouble() / it * size).toLong() }
-        coordinator.hintPlaybackSeek(target.file, offset ?: 0L)
+        val hint = seekHint(item) ?: return
+        coordinator.hintPlaybackSeek(target.file, hint.offset, seeking, indexedKeyframe = hint.indexed)
+    }
+
+    /** Non-suspending trace + hint for a user seek; see [TorrentCoordinator.postPlaybackSeek]. */
+    private fun postPlaybackSeek(item: Media, generation: Long, targetMs: Long) {
+        val target = item.target as? PlaybackTarget.Torrent ?: return
+        val hint = seekHint(item)
+        try {
+            coordinator.postPlaybackSeek(target.file, generation, targetMs, hint?.offset, hint?.indexed ?: false)
+        } catch (error: Exception) {
+            DiagnosticLog.i("BtSeek", "Seek hint not posted · ${DiagnosticLog.errorSummary(error)}")
+        }
+    }
+
+    private fun playbackBitrate(item: Media): Long? {
+        val bytes = item.torrentSizeBytes ?: return null
+        val durationMs = item.duration?.takeIf { it > 0 } ?: return null
+        return (bytes * 8_000.0 / durationMs).toLong().takeIf { it > 0 }
     }
 
     suspend fun setSpeed(speed: Float) = operation {
@@ -476,8 +542,30 @@ class MpvPlayerController(
         val progress = current.poll()
         if (progress.loaded && !progress.failed) {
             item.position = progress.positionMs
+            val durationChanged = progress.durationMs != null && progress.durationMs != item.duration
             item.duration = progress.durationMs ?: item.duration
+            if (durationChanged && item.loaded) {
+                item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item)) }
+            }
             progress.title?.takeIf { item.target !is PlaybackTarget.Torrent }?.let { item.title = it.take(240) }
+            val raw = progress.streamPosition
+            val size = item.torrentSizeBytes
+            // Sample only while actually playing: a paused or ended stream position is not a (byte, time) pair.
+            if (!progress.buffering && !progress.ended && !userPaused && !focusPaused && item.seekTrace == null &&
+                raw != null && size != null && raw in 0 until size
+            ) {
+                item.byteTime.addSample(raw, item.position, item.duration)
+            }
+            if (progress.seekCompleted) item.seekTrace?.let {
+                DiagnosticLog.i("BtSeek", "Playback ready generation=${it.generation} targetMs=${it.targetMs} " +
+                    "positionMs=${item.position} latencyMs=${SystemClock.elapsedRealtime() - it.startedMs}")
+                item.seekTrace = null
+            }
+            if (item.seekTrace?.let { SystemClock.elapsedRealtime() - it.startedMs > 45_000 } == true) {
+                DiagnosticLog.i("BtSeek", "Seek completion not observed generation=${item.seekTrace?.generation}")
+                item.seekTrace = null
+            }
+            loadSeekIndex(item)
         }
         val openingExpired = !progress.loaded && SystemClock.elapsedRealtime() - openedAt > STARTUP_TIMEOUT_MS
         if (progress.failed || openingExpired) {
@@ -495,7 +583,7 @@ class MpvPlayerController(
         }
         if (progress.loaded && !item.loaded) {
             item.loaded = true
-            item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, probing = false) }
+            item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item)) }
             for (file in item.externalSubtitles.drop(item.loadedSubtitles)) {
                 if (current !is PlatformPlaybackBackend || file.extension.equals("srt", true)) current.subtitle(file)
             }
@@ -518,10 +606,83 @@ class MpvPlayerController(
             else -> PlaybackPhase.PLAYING
         }
         val prior = mutableState.value.phase
-        mutableState.value = PlaybackState(phase, item.target, item.position, item.duration)
+        val cachedTimeRanges = item.torrentSizeBytes?.let {
+            item.byteTime.ranges(item.cachedBytes, it, item.duration, item.pieceBytes)
+        }
+        mutableState.value = PlaybackState(phase, item.target, item.position, item.duration, cachedTimeRanges = cachedTimeRanges)
         if (phase != prior && phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.ENDED)) {
             saveProgress(force = true)
             if (phase == PlaybackPhase.ENDED) abandonFocus()
+        }
+    }
+
+    private fun loadSeekIndex(item: Media) {
+        val target = item.target as? PlaybackTarget.Torrent ?: return
+        // A fully downloaded file plays from disk (no ticket) and never needs a byte/time index.
+        if (item.ticket == null) return
+        val size = item.torrentSizeBytes ?: return
+        val extension = item.title.substringAfterLast('.', "").lowercase()
+        if (extension !in INDEXED_CONTAINERS || item.byteTime.keyframes.isNotEmpty()) return
+        if (item.indexUnsupported || item.indexAttempts >= MAX_INDEX_ATTEMPTS) return
+        val now = SystemClock.elapsedRealtime()
+        if (item.indexJob?.isActive == true || now < item.nextIndexAttempt) return
+        // Kept on purpose: the RETRY/UNSUPPORTED branches write their state inside the job, but an uncaught Error (e.g.
+        // OutOfMemoryError) ends the job without writing anything, and a 0 here would relaunch it on every refresh.
+        item.nextIndexAttempt = Long.MAX_VALUE
+        item.indexJob = scope.launch(Dispatchers.IO) {
+            var outcome = IndexOutcome.INSTALLED
+            var failure: Exception? = null
+            try {
+                val index = withTimeoutOrNull(8_000) {
+                    ContainerSeekIndex(size) { offset, count ->
+                        // Any failure while reading (closed coordinator, I/O error, ...) is transient, not a format problem.
+                        try {
+                            coordinator.verifiedPlaybackBytes(target.file, offset, count)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: PieceUnavailable) {
+                            throw error
+                        } catch (error: Exception) {
+                            throw PieceUnavailable("Index read failed · ${error.javaClass.simpleName}")
+                        }
+                    }.load(extension)
+                }
+                when {
+                    // Timed out while reading: the pieces may simply not be verified yet.
+                    index == null -> outcome = IndexOutcome.RETRY
+                    // Parsed successfully but the container has no usable index: retrying cannot change that.
+                    index.isEmpty() -> outcome = IndexOutcome.UNSUPPORTED
+                    else -> operation { if (media === item) item.byteTime.installIndex(index) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: PieceUnavailable) {
+                // The bytes were not verified yet: retry later with backoff.
+                outcome = IndexOutcome.RETRY
+                failure = error
+            } catch (error: Exception) {
+                // Only the parser's own failures reach here (read failures are mapped to PieceUnavailable above):
+                // malformed or out-of-bounds metadata, the bytes were read, the format is not supported.
+                outcome = IndexOutcome.UNSUPPORTED
+                failure = error
+            }
+            if (outcome == IndexOutcome.INSTALLED) return@launch
+            operation {
+                if (media !== item) return@operation
+                val at = SystemClock.elapsedRealtime()
+                if (outcome == IndexOutcome.UNSUPPORTED) {
+                    item.indexUnsupported = true
+                } else {
+                    item.indexAttempts++
+                    item.nextIndexAttempt = at + INDEX_RETRY_DELAYS_MS[minOf(item.indexAttempts, INDEX_RETRY_DELAYS_MS.size) - 1]
+                }
+                if (at - item.lastIndexLogMs >= INDEX_LOG_INTERVAL_MS) {
+                    item.lastIndexLogMs = at
+                    val state = if (outcome == IndexOutcome.UNSUPPORTED) "unsupported" else "pending"
+                    val reason = failure?.let { DiagnosticLog.errorSummary(it) } ?: "no index entries"
+                    DiagnosticLog.i("BtSeek", "Container index $state attempt=${item.indexAttempts} · $reason")
+                }
+            }
         }
     }
 
@@ -572,6 +733,8 @@ class MpvPlayerController(
             if (save) checkpoint()
         } finally {
             media = null
+            item?.indexJob?.cancel()
+            item?.cachedRangeJob?.cancel()
             try {
                 closeBackend()
             } finally {
@@ -643,10 +806,29 @@ class MpvPlayerController(
         var loadedSubtitles: Int = 0,
         val completedPayload: CompletedPayload? = null,
         val torrentSizeBytes: Long? = null,
-    )
+    ) {
+        val byteTime = PlaybackByteTime()
+        var cachedBytes = emptyList<CachedRangeSegment>()
+        var cachedRangeJob: Job? = null
+        var indexJob: Job? = null
+        var nextIndexAttempt = 0L
+        var indexUnsupported = false
+        var indexAttempts = 0
+        var lastIndexLogMs = 0L
+        var pieceBytes = 0L
+        var seekTrace: SeekTrace? = null
+    }
 
+    private data class SeekTrace(val generation: Long, val targetMs: Long, val startedMs: Long)
+    private enum class IndexOutcome { INSTALLED, RETRY, UNSUPPORTED }
     private data class SubtitleChoice(val id: Long?)
     private class PlaybackFailure(val code: String, override val message: String) : IOException(message)
 
-    private companion object { const val STARTUP_TIMEOUT_MS = 30_000L }
+    private companion object {
+        const val STARTUP_TIMEOUT_MS = 30_000L
+        const val MAX_INDEX_ATTEMPTS = 5
+        const val INDEX_LOG_INTERVAL_MS = 30_000L
+        val INDEX_RETRY_DELAYS_MS = longArrayOf(15_000L, 30_000L, 60_000L)
+        val INDEXED_CONTAINERS = setOf("mp4", "m4v", "mov", "mkv", "webm")
+    }
 }

@@ -77,6 +77,9 @@ data class ParseDiagnostics(
     val fromPublicCache: Boolean = false,
     val hint: String? = null,
     val connectedPeers: Int = 0,
+    val torrentId: String? = null,
+    val stillSearching: Boolean = false,
+    val canStop: Boolean = false,
 )
 
 /** Current engine measurements. Rebuilt in memory after a process restart. */
@@ -87,6 +90,34 @@ data class RuntimeTransferStats(
     val uploadBytesPerSecond: Long = 0,
     val connectedPeers: Int = 0,
 )
+
+data class TorrentEngineDiagnostics(
+    val incomingConnections: Long = 0,
+    val dhtNodes: Int? = null,
+    val listenPort: Int? = null,
+    val systemAssignedListenPort: Boolean = false,
+    val torrents: List<TorrentRuntimeDiagnostics> = emptyList(),
+)
+
+data class TorrentRuntimeDiagnostics(
+    val torrentId: String,
+    val transfer: RuntimeTransferStats,
+    val connectedSeeds: Int,
+    val swarmPeers: Int?,
+    val swarmSeeds: Int?,
+    val hasIncoming: Boolean,
+    val trackerSuccesses: Int,
+    val trackerFailures: Int,
+    val focusReasons: Set<TorrentFocusReason>,
+    val pauseReason: TorrentPauseReason?,
+    val networkBlock: RunBlockReason?,
+    val pendingPieceReads: Int,
+    val webSeedCount: Int,
+)
+
+enum class TorrentFocusReason { PLAYBACK, PROBE, PREVIEW, SETTLING }
+
+enum class TorrentPauseReason { NETWORK_POLICY, USER_PAUSED, COMPLETE, NATIVE_ERROR, NO_DEMAND }
 
 private val managedSegment = Regex("[A-Za-z0-9_-]{1,128}")
 

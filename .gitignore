@@ -3,6 +3,7 @@
 .kotlin/
 .cxx/
 **/build/
+build/m2-isolated-*/
 local.properties
 *.iml
 *.apk
