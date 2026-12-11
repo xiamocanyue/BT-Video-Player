@@ -7,10 +7,11 @@
 > | 本文件 `DESIGN.md` | 长期有效的内容：产品与架构设计（第一部分）、工程流程与踩坑规避（第二部分）、改进计划、用户约定与三方协作规则（第三部分） |
 > | [PHASE1_PLAN.md](PHASE1_PLAN.md) | Phase 1（v7 收口）：当前断点、条目与状态、门禁与验收标准 |
 > | [PHASE1_WORK.md](PHASE1_WORK.md) | Phase 1 的实现留言、三方审查、测速记录与日志分析 |
-> | [PHASE2_PLAN.md](PHASE2_PLAN.md) | Phase 2：用户决定、范围、总体设计、规则格式、批次条目与执行计划 |
-> | [PHASE2_WORK.md](PHASE2_WORK.md) | Phase 2 的实现留言与三方审查 |
+> | [PHASE2_PLAN.md](PHASE2_PLAN.md) | Phase 2：用户决定、范围、总体设计、规则格式、批次条目与验收清单 |
+> | [PHASE2_WORK.md](PHASE2_WORK.md) | Phase 2 未结项实现摘要、待验证要点与阻塞项 |
+> | [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md) | 下载慢 / 预览出不来 / 播放无画面的专项排查结论与修复计划 |
 >
-> **压缩上下文（`/compact`）或新开会话后**：先读本文件，再读当前阶段的 PLAN 和 WORK（现在是 Phase 1 收口、Phase 2 准备中，两个阶段都要读）。
+> **压缩上下文（`/compact`）或新开会话后**：先读本文件，再读当前阶段的 PLAN / WORK 及 `PHASE2_DOWNLOAD_PREVIEW_FIX.md`。
 >
 > **整理说明**：原 `PITFALLS_AND_FLOWS.md` 并入本文件第二部分（Day 1–3 门禁与端到端验收闭环移到 PHASE1_PLAN.md §2、§3）；原 `PROGRESS.md` 拆到本文件第三部分与 PHASE1_PLAN.md；原 `REVIEW_PLAN.md` 拆到 PHASE1_PLAN.md 与 PHASE1_WORK.md，互审规则移到本文件第三部分 §3。整理前的版本见 git。
 
@@ -23,16 +24,16 @@
 * **项目路径**：`D:\Antifravity_download\BTPlayer`
 * **建议包名**：`com.btplayer.app`
 * **目标平台**：Android 手机（`minSdk = 29` / Android 10+，当前研发与侧载基线 `targetSdk = 35`；若后续上架 Google Play，发布路线单列 `targetSdk >= 36` 验收），竖屏为主、播放页支持横竖屏切换；暂不适配电视，平板留待后续。
-* **部署形态**：**零自建后端服务器、已下载内容完全离线可用**（BT 传输、规则订阅、搜源、在线播放与在线字幕仍需联网）。
-* **核心定位**：“书架式本地下载库 + 规则化番号搜索/榜单 + 在线直播/BT 边下边播 + 磁力抽帧预览”一体化安卓端。
+* **部署形态**：**零自建后端服务器、已下载内容完全离线可用**（BT 传输、规则订阅、番号 / 演员搜索、作品资料与在线字幕仍需联网）。
+* **核心定位**：“番号磁力搜索 + 书架式 BT 下载库 + 播放器（含 BT 边下边播）+ 磁力抽帧预览”一体化安卓端（用户 12-11 定位；不做网站在线播放、每日更新 / 榜单与关注演员，见 PHASE2_PLAN.md §0.1）。
 * **核心技术栈**：
   * UI：Kotlin + Jetpack Compose (Material 3) + Navigation Compose + Coil（封面/缩略图异步加载与磁盘缓存）
   * BT 核心：`org.libtorrent4j:libtorrent4j:2.1.0-39` + `arm64`/`x86_64` 原生包（单进程 `TorrentCoordinator` 统一所有权，运行于 `ForegroundService`）
   * 本地流桥接：**Ktor CIO**（`127.0.0.1` 随机端口 + 会话票据鉴权 + HTTP Range 206 流服务）
-  * 播放器：内嵌 `libmpv`（优先验证 `io.github.midasvo:libmpv:1.2.0`，支持全格式软/硬解、BT 边下边播、HTTP/`.m3u8` 在线正片直播、内封/外挂字幕热加载）
+  * 播放器：内嵌 `libmpv`（优先验证 `io.github.midasvo:libmpv:1.2.0`，支持全格式软/硬解、BT 边下边播、本地文件播放、内封/外挂/在线字幕热加载；不播网站在线流）
   * 抽帧引擎：**当前 Phase 1 实际实现为 `PlatformPreviewBackend`（系统 `MediaMetadataRetriever` 经本地 Ktor HTTP Range 206 流抽帧）**；与 `libmpv` 共享 FFmpeg 动态库（`libavformat/libavcodec/libswscale/libavutil`）+ 薄 JNI 自定义 `AVIOContext` 留待后续 PoC/v8 评估（用于覆盖系统解码器不支持的 AVI/FLV/RMVB/部分 10-bit HEVC）
-  * 搜源与抓取：OkHttp + Jsoup + 内置 WebView（浏览器会话过盾/DOM 提取）+ DoH / 自定义代理
-  * 本地存储：Room（6 张核心表）+ DataStore（设置）+ App 专属真实文件系统目录（SAF 仅用于导入 `.torrent`/字幕与完成后导出）
+  * 搜源与抓取（磁力站 / 资料站 / 字幕源）：OkHttp + Jsoup + 内置 WebView（浏览器会话过盾/DOM 提取）+ DoH / 自定义代理
+  * 本地存储：Room（5 张核心表，当前 schema 4 / `btplayer-v4.db`）+ DataStore（设置）+ App 专属真实文件系统目录（SAF 仅用于导入 `.torrent`/字幕与完成后导出）
 
 ---
 
@@ -41,34 +42,33 @@
 | 模块 | 核心功能与决策 |
 | --- | --- |
 | **书架式下载首页** | 应用默认首页；已下载及**下载一半**的任务以「书架/海报墙」（2–3 列封面 + 番号 + 进度条/状态角标）展示；顶部提供「+ 解析磁力/种子」入口；无封面磁力自动按文件名正则提番号补抓封面，兜底使用第 1 帧视频截图 |
-| **种子 / 磁力解析** | 粘贴磁力、导入 `.torrent`、系统关联唤起；统一经 `TorrentCoordinator` 以 `default_dont_download` 拉取 metadata（禁用临时 `fetchMagnet()` 旁路），展示文件树、智能勾选主视频、过滤小广告文件；内置活跃 Tracker 补全、DHT 持久化预热、可选公共 Torrent 缓存兜底与实时诊断面板 |
-| **直接播放（在线流 + 边下边播）** | 两条正片直播路径：① 规则源提供在线 `.m3u8`/HTTP 正片流时，`libmpv` 直接播放（复杂授权/代理源走本地受控 HLS 网关）；② BT 磁力任务经 `PieceReader`（首版以引擎 `read_piece` 验证数据为基准）+ Ktor CIO HTTP Range 206 流喂给 `libmpv`，按容器真实读需求 + 滑动窗口动态调度，支持「临时流播（`EPHEMERAL`）」无缝转「永久下载（`PINNED`）」且不搬文件、不停流 |
+| **种子 / 磁力解析** | 粘贴磁力（支持无前缀裸哈希自动补全、名称+磁力混排文本提取、多条磁力批量解析，见 PHASE2_PLAN.md U16）、导入 `.torrent`、系统关联唤起；统一经 `TorrentCoordinator` 以 `default_dont_download` 拉取 metadata（禁用临时 `fetchMagnet()` 旁路），无论单视频还是多文件均展示文件树（U17）、智能勾选主视频、过滤小广告文件；内置活跃 Tracker 补全、DHT 持久化预热、可选公共 Torrent 缓存兜底与实时诊断面板 |
+| **直接播放（BT 边下边播 + 本地播放）** | 不做网站 `.m3u8`/HTTP 在线流与受控 HLS 网关（用户 12-11）；BT 磁力任务经 `PieceReader`（首版以引擎 `read_piece` 验证数据为基准）+ Ktor CIO HTTP Range 206 流喂给 `libmpv`，按容器真实读需求 + 滑动窗口动态调度，支持「临时流播（`EPHEMERAL`）」无缝转「永久下载（`PINNED`）」且不搬文件、不停流；已校验完成的文件直读本地文件 |
 | **磁力中间抽 10 帧预览** | 当前经 `PlatformPreviewBackend`（`MediaMetadataRetriever`）+ 本地 HTTP Range 206 复用 `PieceReader`；临时未下载任务按**唯一缺失整 Piece** 预扣预算（默认 32 MiB，大 Piece `>= 8 MiB` 最多 1 块在途），已加入下载书架的任务或用户放宽预算时不卡死 32 MiB 上限；总安全时限 5 分钟（`PREVIEW_TIMEOUT_MS = 300_000`）+ **25 秒无进展停滞检测**；先出已就绪帧并渐进补齐（上限 10 帧，支持部分成功如 `2/10` + 直接引导「立即边下边播」并复用已取数据）；预览页带「分享 / 直接播放 / 下载」按钮，分享返回仍停留在当前页 |
-| **搜索与榜单页** | 独立同级 Tab；顶部番号/关键词搜索栏，下方仅保留**「每日更新」**与**「热门榜单」**（不设推荐模块）；榜单和搜索结果均支持**直接播放、下载、分享** |
-| **规则化多源与自动域名管理** | 零手动维护为主：① 内置默认规则包 + 支持订阅远程 JSON 规则仓库（版本化、来源/签名校验、失败可回滚、防 SSRF）；② 多候选镜像域名自动故障转移与内容签名测速（防把最快的盾页当成可用镜像）+ 可选发布页提取；③ 按源区分 HTML/封面/媒体允许的访问路径（OkHttp / WebView 浏览器会话 / 外部打开），保留手动覆盖域名、DoH 与代理 |
-| **关注演员与观看历史** | **关注演员**（本地订阅列表，双发布 ID 区分「已读」与「最新发现」避免后台刷新误消 `NEW` 红点，低并发限流刷新，点击进入演员详情页；不设收藏夹）；**观看历史**（文件级 / 作品级断点续播，覆盖 BT、本地与在线源） |
-| **字幕加载与在线搜索** | 内封字幕切换 + 本地 `.srt/.ass/.vtt` 外挂加载 + **在线字幕搜索**（自动带入番号/文件名，多源抓取一键下载、自动转 UTF-8、配置中文字体防 `.ass` 豆腐块，并由 `libmpv` 热加载） |
-| **轻量分享与接收** | 纯单机零服务器：支持榜单条目与磁力预览页一键分享，二维码采用**短磁力（仅 `xt`）/ 版本化紧凑口令**防压缩失效且绝不泄露私有 Tracker passkey，保留静区与可复制文本；图片经 `FileProvider` 只读分享，接收端校验后再由用户确认联网，分享返回停留在原页 |
+| **番号搜磁力与演员搜索** | 独立同级 Tab；顶部搜索栏。输入番号直接进**番号结果页**：顶部作品资料头（按番号从 JavBus 等资料站取封面、标题、演员、日期），下方多站磁力汇总（按 infohash 去重、标来源），每条支持 **10 帧预览、直接播放（BT 边下边播）、下载、分享、复制磁力**；输入演员名 → 演员候选 → 作品列表 → 点作品按番号搜磁力。**不设每日更新、日/周/月榜单与推荐模块**（用户 12-11） |
+| **规则化多源与自动域名管理** | 零手动维护为主：① 内置默认规则包 + 支持订阅远程 JSON 规则仓库（版本化、来源/签名校验、失败可回滚、防 SSRF）；② 多候选镜像域名自动故障转移与内容签名测速（防把最快的盾页当成可用镜像）+ 可选发布页提取；③ 按源区分 HTML/封面允许的访问路径（OkHttp / WebView 浏览器会话 / 外部打开），保留手动覆盖域名、DoH 与代理；源按「资料站 / 磁力站 / 字幕源」分类 |
+| **观看历史** | 文件级 / 作品级断点续播，覆盖 BT 与本地文件（`BT:` / `LOCAL:`）；不设收藏夹；关注演员按用户 12-11 决定整体取消 |
+| **字幕加载与在线搜索** | 内封字幕切换 + 本地 `.srt/.ass/.vtt` 外挂加载 + **在线字幕搜索**（给本地与 BT 播放用；OpenSubtitles 官方 API + 规则型字幕源，只支持 `.zip`、不做 `.rar`；自动带入番号/文件名，一键下载、自动转 UTF-8、配置中文字体防 `.ass` 豆腐块，并由 `libmpv` 热加载） |
+| **轻量分享与接收** | 纯单机零服务器：支持番号结果页的磁力条目与磁力预览页一键分享，二维码采用**短磁力（仅 `xt`）/ 版本化紧凑口令**防压缩失效且绝不泄露私有 Tracker passkey，保留静区与可复制文本；图片经 `FileProvider` 只读分享，接收端校验后再由用户确认联网，分享返回停留在原页 |
 | **下载、缓存清理与隐私隔离** | 独立存储管理页：清晰区分**「清理视频数据」**（保留任务身份与观看历史，递增 `storageGeneration`）与**「忘记任务」**（物理删行并级联清历史）；按实际磁盘分配量统计临时数据并做 2 GB LRU 淘汰；使用 App 专属真实目录 + `.nomedia` 隔离系统相册；核对 Android Auto Backup 规则防止隐私泄露；Phase 3 可选 `FLAG_SECURE` 与生物识别/手势锁 |
 
 ---
 
-### 3. 应用信息架构（底部 5 个同级 Tab，参考 `jm-tauri-darkmode` 风格）
+### 3. 应用信息架构（底部 4 个同级 Tab，参考 `jm-tauri-darkmode` 风格；用户 12-11 由 5 Tab 改为 4 Tab）
 
 1. **首页（下载书架）**：海报墙展示所有「下载中 / 已下载」视频（封面 + 番号 + 进度条 + 状态筛选 + 顶部“+ 解析磁力/种子”入口）。
-2. **搜索（搜索 & 榜单）**：顶部番号/关键词搜索栏；未搜索时下方展示「每日更新」「热门榜单」（可切换日/周/月榜与卡片/列表视图），无推荐模块；条目均支持直接播放、下载、分享。
-3. **关注**：关注的演员列表（展示最新作品动态与 `NEW` 提醒，点进演员详情页）。
-4. **历史**：观看历史列表（文件级上次观看进度，点击断点续播）。
-5. **设置**：顶部快捷入口（存储与缓存清理、接收分享）+ 源规则订阅与域名测速、字幕源管理、DoH 与代理设置、仅 Wi-Fi 下载/上传限速/下完停种与外观/隐私设置。
+2. **搜索（番号搜磁力 + 演员搜索）**：顶部搜索栏；输入番号直接进番号结果页，输入演员名进演员候选与作品列表；不设每日更新、日/周/月榜单与推荐模块。
+3. **历史**：观看历史列表（文件级上次观看进度，点击断点续播）。
+4. **设置**：顶部快捷入口（存储与缓存清理、接收分享）+ 源规则订阅与域名测速（按资料站 / 磁力站 / 字幕源分类）、字幕源管理、DoH 与代理设置、仅 Wi-Fi 下载/上传限速/下完停种与外观/隐私设置。
 
-独立二级页面：**作品详情页**（直接播放 / 下载 / 分享 / 10 帧预览 / 演员跳转）、**预览 10 帧页**、**全屏播放器页**（`libmpv` + 手势控制 + 在线/本地字幕面板）、**演员详情页**、**卡片接收弹窗**。
+独立二级页面：**番号结果页**（顶部作品资料头 + 多站磁力列表；每条磁力可 10 帧预览 / 直接播放（BT 边下边播）/ 下载 / 分享 / 复制磁力；演员可跳转）、**演员作品页**（点作品进番号结果页）、**预览 10 帧页**、**全屏播放器页**（`libmpv` + 手势控制 + 本地/在线字幕面板）、**卡片接收弹窗**。
 
 ---
 
 ### 4. 核心架构原则摘要（详细流程与避坑清单见第二部分）
 
 1. **单一所有权与三维状态**：`TorrentCoordinator` 串行拥有每个种子的唯一原生 handle；路径永远固定为 `bt/<torrentId>/payload/`，临时流转永久下载只改 Room 的 `retention = PINNED` 并重算优先级，**绝不搬迁文件、绝不中断播放**；区分「记录生命周期」「持久化意图」「运行时引用计数」，清理与淘汰必须经协调器待删除状态走完引用归零与原生关闭。
-2. **数据模型精确到文件级**：Room 拆分为 `torrents`、`torrent_hash_aliases`（v1/v2 二进制哈希归并）、`torrent_files`（`(torrentId, fileIndex)`）、`playback_history`（按 `BT/LOCAL/ONLINE` 命名空间隔离）、`followed_actors`、`source_rules` 6 张表；严禁把 Alert 或瞬时连接塞进数据库。
+2. **数据模型精确到文件级**：Room 拆分为 `torrents`、`torrent_hash_aliases`（v1/v2 二进制哈希归并）、`torrent_files`（`(torrentId, fileIndex)`）、`playback_history`（按 `BT/LOCAL` 命名空间隔离）、`source_rules` 5 张表（当前 schema 4 / `btplayer-v4.db`）；严禁把 Alert 或瞬时连接塞进数据库。
 3. **可验证读流与有界内存池**：不以稀疏文件长度或 `piece_finished_alert` 盲读本地文件；首版由 `PieceReader` 经引擎 `read_piece` + `ReadPieceAlert`（回调内立即拷贝为自有缓冲，裸指针不出回调）供流，进程级读回槽限制为 **最多 2 槽 / 32 MiB 应用缓冲池**（播放优先，预览最多占 1 槽）。
 4. **需求驱动调度与预算控制**：废除固定首尾 `2%+1%` 抢片（避免 20 GiB 视频直接拉 600+ MiB），改由容器真实读需求 + 小额探测预算驱动；本地 HTTP 流使用**会话级随机票据**（支持多次 Range 请求与 Seek，非一次性 Token），并由 `seekGeneration` 撤销过期需求。
 5. **原生库统一拓扑与 16KB 实测门禁**：Windows 优先以 `libtorrent4j:2.1.0-39` + `libmpv:1.2.0` 验证，所有最终 `.so` 均需通过 `llvm-readelf -lW`、`zipalign -v -c -P 16 4` 与 Android 15 16KB 模拟器实测；只有当许可证、配套 libav 头文件或实测不满足时，才在 WSL2/Linux CI 按需自编译。
@@ -78,19 +78,20 @@
 
 ### 5. 分阶段实施路线（严格控节奏，避免范围失控）
 
-> 各阶段的条目、状态与执行计划见 [PHASE1_PLAN.md](PHASE1_PLAN.md)、[PHASE2_PLAN.md](PHASE2_PLAN.md)；用户 12-10 决定把关注演员与演员详情页放到 Phase 3（PHASE2_PLAN.md §5.4）。
+> 各阶段的条目、状态与执行计划见 [PHASE1_PLAN.md](PHASE1_PLAN.md)、[PHASE2_PLAN.md](PHASE2_PLAN.md)；用户 12-11 调整方向：不做网站在线播放、每日更新 / 榜单与关注演员（PHASE2_PLAN.md §0.1 U10–U15）。
 
 * **Phase 1（核心垂直闭环与原生门禁 — 优先跑通最贵的状态、存储与原生边界）**
   * **Day 1–3 原生与环境门禁**：锁定 `libtorrent4j 2.1.0-39` + `libmpv 1.2.0` 制品 -> 验证 16KB ELF/APK 对齐与 Android 15 16KB AVD 运行 -> 验证 16 MiB Piece 跨文件读流与同套 libav 薄 JNI 自定义 AVIO 解码。
-  * **核心 BT 与下载 MVP**：建工程 + 5 Tab 骨架 + Room 6 表 + `TorrentCoordinator` 前台服务（IPv6、Tracker 补全、DHT 持久化、周期 `.fastresume` 原子快照、Android 15 6h 超时停服、**仅 Wi-Fi / 上传限速 / 下完停种**）+ 磁力/种子解析与实时诊断。
+  * **核心 BT 与下载 MVP**：建工程 + 底部 Tab 骨架 + Room 核心表 + `TorrentCoordinator` 前台服务（IPv6、Tracker 补全、DHT 持久化、周期 `.fastresume` 原子快照、Android 15 6h 超时停服、**仅 Wi-Fi / 上传限速 / 下完停种**）+ 磁力/种子解析与实时诊断。
   * **边下边播与 10 帧预览**：Ktor CIO HTTP Range 206 流（会话票据 + 需求驱动窗口 + `seekGeneration` + 32 MiB 2 槽读回池）+ `libmpv` 播放（硬软解降级、手机手势、音频焦点、内封/本地 UTF-8 字幕）+ `PlatformPreviewBackend` 渐进抽帧（临时试看默认 32 MiB 预算、已固定下载不限预算、5 分钟安全总时限 + 25 秒无进展停滞检测、部分成功与复用切播）。
   * **首页与清理闭环**：首页下载书架 + `.nomedia` 隔离 + 存储清理（区分「清理数据」与「忘记任务」）+ 端到端强杀恢复验收路径（导入跨 Piece 多文件种子 -> 预览 -> 播放 -> 播放中转永久下载 -> 快速拖动后暂停 -> 杀进程重启恢复 -> 删除确认无残留）。
-* **Phase 2（规则化多源、搜索榜单与在线字幕）**
+* **Phase 2（规则引擎、番号搜磁力、演员搜索与在线字幕）**
+  * P2-00 方向清理：删除已有的网站在线播放、每日更新 / 榜单与关注演员代码，底部改 4 Tab，Room 升 version 3
   * 规则化多源引擎（远程 JSON 规则订阅与回滚、多候选域名内容签名测速、SSRF 防护、DoH、代理、WebView 过盾与访问模式降级、Coil 共用网络栈与 Referer）
-  * 搜索页（番号/关键词搜索 + 每日更新 + 热门榜单）+ 条目直接播放（在线 `.m3u8`/受控 HLS 网关 或 BT 边下边播）、下载、分享
-  * 在线字幕搜索与一键热加载（编码自动转 UTF-8 + `libass` 中文字体）
-* **Phase 3（关注追更、历史、分享生态与发布打磨）**
-  * 观看历史（全源统一续播）、关注演员追更（双发布 ID、`NEW` 提醒、低并发限流刷新、演员详情页）
+  * 番号搜磁力：番号结果页（资料头 + 多站磁力汇总、按 infohash 去重、标来源），条目可预览、BT 边下边播、下载、分享；演员搜索 → 作品列表 → 按番号搜磁力
+  * 在线字幕搜索与一键热加载（给本地与 BT 播放用；编码自动转 UTF-8 + `libass` 中文字体）
+* **Phase 3（历史、分享生态与发布打磨）**
+  * 观看历史（BT / 本地）续播打磨
   * 紧凑短磁力/口令二维码海报分享与多入口接收（`FileProvider` 只读分享、聊天压缩复扫验证、分享返回停留在原页）
   * 细节打磨（通知栏控制、可选 `FLAG_SECURE` 防截屏与生物识别/手势锁、Auto Backup 隐私核查、如需上架 Google Play 则完成 `targetSdk = 36` 验收）
 
@@ -106,9 +107,9 @@
 
 ```mermaid
 flowchart TD
-    UI["Compose UI (5 Tab / 预览 / 播放 / 详情)"] -->|"命令 & 订阅 StateFlow"| Coord["TorrentCoordinator (单进程串行调度器)"]
+    UI["Compose UI (4 Tab / 预览 / 播放 / 番号结果页)"] -->|"命令 & 订阅 StateFlow"| Coord["TorrentCoordinator (单进程串行调度器)"]
     Service["TorrentForegroundService (Android 生命周期 / 6h 超时 / 通知)"] <--> Coord
-    Coord <--> DB["Room (6 张持久化表)"]
+    Coord <--> DB["Room (5 张持久化表)"]
     Coord <--> LT["libtorrent4j SessionManager (唯一原生 handle 所有者)"]
     LT -->|"Alert 线程仅提取标量/立即拷贝缓冲"| Coord
     HTTP["Ktor CIO HTTP Range 206 流服务"] -->|"按需读取 (PieceReader)"| Coord
@@ -174,15 +175,16 @@ flowchart TD
 
 ---
 
-### 二、Room 6 张核心表最小闭环 Schema
+### 二、Room 5 张核心表最小闭环 Schema
+
+> 当前使用 schema 4（`btplayer-v4.db`），`followed_actors` 表与 `ONLINE` 命名空间已移除；`source_rules` 保留内置、订阅当前、订阅回滚三个槽位。
 
 | 表名 | 主键 / 唯一约束 / 外键 | 关键字段与实现约束 |
 | --- | --- | --- |
 | `torrents` | `torrentId TEXT PK` | `lifecycle`、`retention` (`EPHEMERAL`/`PINNED`)、`userRunIntent` (`RUN`/`PAUSE`)、`storageVolumeId`、`storageGeneration` (INT)、`metadataRef`、`title`、`code`、`coverPath`、`createdAt`、`updatedAt`、`lastAccessAt`。实际保存路径由 `(storageVolumeId, torrentId)` 推导，`metadataRef` 指向受管目录内已验证元数据 |
 | `torrent_hash_aliases` | `PK(hashKind, hashBytes)`<br>`UNIQUE(torrentId, hashKind)`<br>`FK(torrentId) → torrents` | `hashKind` (`V1`/`V2`)、`hashBytes BLOB`（v1 固定 20 字节、v2 固定 32 字节）。仅经验证的 hybrid metadata 允许将 v1 与 v2 绑定到同一 `torrentId` |
 | `torrent_files` | `PK(torrentId, fileIndex)`<br>`FK(torrentId) → torrents` | `relativePath`、`sizeBytes`、`isPadding`、`selectedForDownload`。Piece 映射永远以引擎文件布局为准，已验证进度由引擎恢复 |
-| `playback_history` | `mediaKey TEXT PK`<br>BT 项附加 `(torrentId, fileIndex)` 组合外键并建索引 | `mediaKey` 按 `BT:` / `LOCAL:` / `ONLINE:` 加命名空间；本地记录稳定导入 ID 与持久化授权 URI；在线记录 `(sourceId, stableMediaId)`（含分集标识）；公共字段 `positionMs`、`durationMs?`、`title`、`coverPath?`、`updatedAt`。在线续播必须重新解析签名 URL |
-| `followed_actors` | `PK(sourceId, actorKey)` | `actorKey` 优先取站点稳定 ID（无 ID 时用规范化作者页标识）、`displayName`、`profileRef`、`avatarRef?`、`lastSeenReleaseId?`（用户已读）、`latestObservedReleaseId?`（最近刷到）、`lastCheckedAt?`。**双发布 ID 分离**，避免后台刷新自动清掉 `NEW` |
+| `playback_history` | `mediaKey TEXT PK`<br>BT 项附加 `(torrentId, fileIndex)` 组合外键并建索引 | `mediaKey` 按 `BT:` / `LOCAL:` 加命名空间；本地记录稳定导入 ID 与持久化授权 URI；公共字段 `positionMs`、`durationMs?`、`title`、`coverPath?`、`updatedAt` |
 | `source_rules` | `sourceId TEXT PK`（含发布方命名空间） | `enabled`、`originKind`、`subscriptionRef?`、`activeRevision`、`activeRuleJson`、`previousRevision?`、`previousRuleJson?`、`updatedAt`。校验通过后同事务切换版本并保留上一可用版本回滚；镜像域名变更沿用原 `sourceId` |
 
 **DAO 事务铁律**：
@@ -230,17 +232,16 @@ flowchart TD
 | **连续拖动几下线程耗尽，或退出页面后台还在疯狂下** | 阻塞式服务器为每个连接开线程，协程取消未关底层 socket | 首选 **Ktor CIO** 挂起输出通道，叠加应用层连接数/活动响应/等待者/缓冲上限；等待 Piece 时释放调度锁与工作线程；响应取消或写超时立即注销等待者并关闭 socket |
 | **尾部探测压死首帧，或连续拖动把旧 Piece 全下完** | 固定 `2%+1%` 抢片过大；任意偏移跳跃都被当成 seek；已发出的 peer 请求撤不回 | 拖动 UI 防抖 150–250 ms，松手推进 `seekGeneration`；只撤销过期需求，头尾探测单独小额度；联调 mpv `demuxer-max-bytes` 与 readahead 避免两层叠加缓存 |
 | **有声无画、横竖屏切换黑屏，或 4K 软解卡死手机** | Surface 重建时机与播放器脱节；横竖屏重建 Activity 导致 `SurfaceView`/播放器断流；硬解在首帧前后失败；高码率 10-bit/4K 盲目软解撑爆 CPU/内存 | 播放页 Activity 配置 `android:configChanges="orientation\|screenSize\|screenLayout\|smallestScreenSize"` 避免旋屏重建销毁播放器；按 Surface 代次 attach/detach；已知位置至多做一次有界软解降级重开并保留音轨/字幕选择；4K/10-bit/HDR 建立能力边界，撑不住直接报错；Android 15 遵守前台/FGS 音频焦点规则，预览绝不抢音频焦点；左亮度/右音量/横滑快进手势须在屏幕左右边缘留出安全边距（如 `>= 24dp`），防止与全面屏侧滑返回冲突 |
-| **外挂/在线字幕乱码、`.ass` 变方块，或解压字幕包引发安全隐患** | 社区中文字幕多为 GBK/GB18030/Big5/UTF-16；`libass` 缺中文字体；字幕站常返回 `.zip`/`.rar` 压缩包 | 抽象 `SubtitleProvider`（番号优先 SubtitleCat，常规影视 OpenSubtitles/字幕库）；下载压缩包时校验解压大小与规范化路径（严格防 Zip Slip 路径穿越）；自动探测编码统一转 UTF-8 并提供手动切编码兜底；为 `libass` 配置中文字体防豆腐块；字幕文件按 `(torrentId, fileIndex)` 或 `mediaKey` 绑定存储，随「忘记任务」一并清理，支持 ±0.5s 延迟与字号微调 |
+| **外挂/在线字幕乱码、`.ass` 变方块，或解压字幕包引发安全隐患** | 社区中文字幕多为 GBK/GB18030/Big5/UTF-16；`libass` 缺中文字体；字幕站常返回 `.zip`/`.rar` 压缩包 | 抽象 `SubtitleProvider`（OpenSubtitles 官方 API + 规则型字幕源）；只支持 `.zip`（不做 `.rar`），下载压缩包时校验解压大小与规范化路径（严格防 Zip Slip 路径穿越）；自动探测编码统一转 UTF-8 并提供手动切编码兜底；为 `libass` 配置中文字体防豆腐块；字幕文件按 `(torrentId, fileIndex)` 或 `mediaKey` 绑定存储，随「忘记任务」一并清理，支持 ±0.5s 延迟与字号微调 |
 
-#### 3. 在线 HLS、多源规则、WebView 过盾与代理
+#### 3. 多源规则、WebView 过盾与代理（磁力站 / 资料站 / 字幕源）
 
 | 踩坑现象 | 根因 | 强制规避方案 |
 | --- | --- | --- |
-| **主 `.m3u8` 200 OK，真正播放时分片或密钥 403** | 变体、分片、音轨、`EXT-X-KEY`、`EXT-X-MAP` 常跨域或需特殊代理/Header，且 `libmpv` 网络栈不走 OkHttp | 简单授权源按播放会话配置 UA/Referer/域限定 Cookie，保持 TLS 校验证书开启；需严格复用 OkHttp 代理/DoH/授权时，为受支持 HLS 源建立受控本地网关（逐层改写为不透明本地 ID、校验重定向目标与凭据域，拒收任意上游 URL）；不支持的 DRM/挑战直接降级浏览器打开或报不支持 |
-| **WebView 过完 Cloudflare 盾，OkHttp 拿 Cookie+UA 仍 403** | Cloudflare 绑定访客/设备与 JA3/JA4 TLS 指纹，`CookieManager` 也非完整可移植 CookieJar | 用 `cf-mitigated: challenge` 区分盾与普通 403；在源规则中分别声明 HTML / 封面 / 媒体允许的访问模式（OkHttp / WebView 浏览器会话 / 外部浏览器），允许各环节独立降级，不假定同步 `cf_clearance` 必通 |
+| **WebView 过完 Cloudflare 盾，OkHttp 拿 Cookie+UA 仍 403** | Cloudflare 绑定访客/设备与 JA3/JA4 TLS 指纹，`CookieManager` 也非完整可移植 CookieJar | 用 `cf-mitigated: challenge` 区分盾与普通 403；在源规则中分别声明 HTML / 封面允许的访问模式（OkHttp / WebView 浏览器会话 / 外部浏览器），允许各环节独立降级，不假定同步 `cf_clearance` 必通 |
 | **切换一个源的代理，导致本地 `127.0.0.1` 流播也断掉** | `androidx.webkit.ProxyController` 进程全局生效且异步应用；Chromium SOCKS5 不支持用户名密码认证 | 检查 `PROXY_OVERRIDE` 并等待回调后加载；显式保留 loopback 绕过（实测 `127.0.0.1` 与 `::1`）；首版支持直连 / HTTP CONNECT / 无认证 SOCKS5，遇认证 SOCKS5+WebView 时提示或走受控本地 CONNECT 转接；本地播放流强制直连，远端强代理不静默回退直连 |
 | **自动测速选出“最快的镜像”，点进去全是盾页或劫持页** | 只测 TCP/HTTP 响应耗时未校验页面内容；恶意规则可诱导 SSRF 或把凭据带到跳转域 | 测速必须同时校验页面内容签名/选择器；规则订阅校验来源并版本化保留上一份回滚；拒绝规则生成的 `file://`、loopback、链路本地与私网目标（SSRF 防护）；跨域重定向重建凭据；WebView 禁用多余文件访问与 JS bridge；日志脱敏 Cookie/签名 URL/代理口令 |
-| **榜单/书架封面大面积裂图，或刷新关注演员瞬间被封 IP / 429** | 封面图校验 `Referer`/Cookie 或走代理但 Coil 用了默认客户端；关注几十个演员并发全发触发站点频率限制 | Coil 必须共用带代理/DoH/Cookie 的自定义 `OkHttpClient` 并按源站规则自动注入动态 `Referer`；关注演员批量刷新严格限低并发（`<= 2`）+ 随机短间隔退避 + 冷却周期（如 6 小时内不重复打同一页） |
+| **资料头 / 书架封面大面积裂图，或一次番号搜索被站点封 IP / 429** | 封面图校验 `Referer`/Cookie 或走代理但 Coil 用了默认客户端；一次番号搜索同时打多个磁力站与资料站，反复搜同一番号触发频率限制 | Coil 必须共用带代理/DoH/Cookie 的自定义 `OkHttpClient` 并按源站规则自动注入动态 `Referer`；多站并发设上限，单站失败或 429 只影响该站（按站退避），其余站结果照常显示；按番号缓存磁力与资料结果，短时间内不重复打同一页 |
 
 #### 4. 10 帧预览
 
@@ -262,10 +263,10 @@ flowchart TD
 
 ## 第三部分 改进计划、长期约定与三方协作
 
-### 1. 当前进度（12-10）
-- **Phase 1（v1–v7）**：v7 收口中。用户 12-10 真机测试基本通过，只剩「大跨度跳转偶尔卡很久」，由 V7-39（主修）和 V7-40（可选实验）解决；批次 3 的 diff 仍待 Claude 审查。断点、条目与状态见 [PHASE1_PLAN.md](PHASE1_PLAN.md)。
-- **Phase 2**：计划已同意（用户 12-10 答复 PHASE2_PLAN.md §0：分 3 批、关注演员移到 Phase 3、字幕只接 OpenSubtitles 官方 API、不做 `.rar`、内置规则复用 GitHub 开源规则），只差开源规则仓库地址（U1）。开工门禁见 [PHASE2_PLAN.md](PHASE2_PLAN.md) §2。
-- **Phase 3**：关注追更、历史、分享生态与发布打磨（第一部分 §5）；从 Phase 2 移入的条目见 PHASE2_PLAN.md §5.4。
+### 1. 当前进度（12-11）
+- **Phase 1（v1–v7）**：**已完成真机验收**（批次 1–3 均已结项并清理）；仅保留 `V7-27` / `V7-22` / `V7-18` / `V7-40` 等低优先/可选暂缓项，见 [PHASE1_PLAN.md](PHASE1_PLAN.md)。
+- **Phase 2**：**批次 1 已实现部分全部真机验收通过**（`EngineJvmChecks` 120 项全绿）；遗留 `P2-29`（搜索可能搜不到，待排查改进）、`P2-13`（WebView 过盾阻塞待裁决）、`P2-27` 缺失资料站与部分磁力站规则，以及 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md)（下载慢/预览/播放无画面专项修复）。批次 2（在线字幕）与批次 3（收尾）未开始，见 [PHASE2_PLAN.md](PHASE2_PLAN.md)。
+- **Phase 3**：历史、分享生态与发布打磨（第一部分 §5）；关注演员已取消。
 
 ### 2. 必须长期记住的用户偏好与硬性约定
 1. **分工方式**：**Codex (`gpt-6.2-sol`, `reasoningEffort=high`)** 负责后端引擎、原生 C/C++ 与底层存储/网络逻辑；**Antigravity** 负责前端 UI/ViewModel/Activity、进度调控、文档同步、资源处理与 APK 构建交付校验。**注意：当前用户 Codex 额度偏紧，每次下发 Codex 任务需精炼集中；若任一方额度耗尽，立刻暂停，把精确断点写在当前阶段 WORK 文件对应条目下，并更新当前阶段 PLAN 的「当前断点」（见本部分 §3 第 8 条）。**
@@ -278,7 +279,8 @@ flowchart TD
    - 真机环境：vivo `PD2551`，Android 16 (API 36)，MediaTek MT6899 / Mali GPU，严格 Bionic `fdsan`。
    - Windows PowerShell 调用 Codex CLI 续跑多行 prompt 时，务必用管道 stdin：`\$prompt | codex exec resume <session_id> -m gpt-6.2-sol -c 'model_reasoning_effort="high"' --skip-git-repo-check -`。
 4. **已定版产品决策（不再反复确认）**：
-   - 底部 5 Tab（参考 `jm-tauri-darkmode` 风格，无收藏、无推荐）：**首页（下载书架） / 搜索（搜索 + 每日更新 + 热门榜单） / 关注（关注演员） / 历史 / 设置**；
+   - 底部 4 Tab（参考 `jm-tauri-darkmode` 风格，无收藏、无推荐、无榜单、无关注；用户 12-11 由 5 Tab 改为 4 Tab）：**首页（下载书架） / 搜索（番号搜磁力 + 演员搜索） / 历史 / 设置**；
+   - **不做网站在线播放（用户 12-11）**：只做 BT 边下边播与本地播放；番号搜索直接进番号结果页（顶部资料头 + 多站磁力，按 infohash 去重并标来源）；在线字幕保留，给本地与 BT 播放用；关注演员整体取消；
    - **首页采用方案 A**：留「全部 / 下载中 / 已完成」3 栏；已清理本地文件的下载任务在「全部」下保留卡片并标 `已清理`，提供一键「恢复 / 恢复重新下载」；
    - **清理与历史解耦**：首页长按与「存储与缓存清理」只做单一动作「清理下载文件（释放磁盘，保留观看历史与恢复下载入口）」；观看历史在「历史」Tab 中支持**长按单条删除**与右上角**清空**；
    - **详情页文件展示**：默认只展示用户勾选的 `selectedForDownload` 文件，未勾选文件折叠在底部「未选择下载的文件 (N)」中（支持一键补选），且「导出到手机」严格只导出已选已完成文件；
@@ -287,6 +289,7 @@ flowchart TD
    - **设置页**：「外观与播放显示」（合并外观模式、强调色与**沉浸式播放开关，默认关闭以保持系统导航键可见**）、「BT 下载与流量保护」、「网络、代理与 DoH」、「隐私与安全」全部默认折叠展示摘要；
    - **桌面图标**：已使用用户上传的动漫图生成 5 套 `mipmap-*` + Adaptive Icon 并写入 `AndroidManifest.xml`。
    - **卡顿标准（用户 12-10）**：跳转「卡一下」可以接受，不追求一点不卡；重点是不能「卡半天」。
+   - **磁力输入容错与单视频打开方式（用户 12-11，U16 / U17）**：磁力输入框支持无前缀裸哈希自动补全、名称+磁力混排提取、多条磁力批量解析；单视频任务同样统一以文件树/详情页打开，不再跳过文件树直接进播放器。
 
 ### 3. 三方协作与审查规则（各阶段通用）
 1. **文件分工**：每个阶段两份文件。`PHASEn_PLAN.md` 是条目的唯一事实来源（内容、负责人、依赖、状态、当前断点、验收标准）；`PHASEn_WORK.md` 放该阶段的全部三方往来（实现留言、审查意见、回复、断点、测速记录与日志分析），按条目分节，**三方审查只在各阶段的 WORK 文件里进行**。本文件只放跨阶段长期有效的设计、约定与路线。
@@ -305,10 +308,11 @@ flowchart TD
 - 架构与避坑两轮评审：`01a253d3-fdd5-7ae1-852f-b0fbf8ce9cc7`（已完成）
 - Batch 1 工程与数据层：`01a25400-992f-72a1-8e3e-b8110f10a5eb`（已完成）
 - **主力修复会话（v3 / v4 / v5 / v6 底层与原生）**：`01a254bc-f0a3-7ae2-b6e8-dc11cf886278`（空闲、干净，已完成 v6 全部 4 项底层引擎修改并通过编译与调度/Range/预算 JVM 验证；下次恢复额度后可直接 `resume`。V7-39/40 用这个会话做）
-- Phase 2 引擎会话：**未开**。开出后把 session id 记在这里（开法见 PHASE2_PLAN.md §6.2）。
+- Phase 2 批次 1 契约 / 1b / 步骤 2 会话：`01a25f82-707a-7281-92ff-0a4d1a363a3f`（已完成 1b 骨架、8 项返工及 P2-01/02/24）
+- **Phase 2 方向清理与引擎会话（12-11 新开）**：`01a26331-17f2-7b03-802c-410839b2735f`（已完成 P2-00 方向清理、补丁 C/D 及批次 1 其余引擎与 UI 条目，除 P2-13 外）。
 
 ### 5. 跨阶段路线（v7 之后）与 v8 搁置
 1. v7 全部真机通过后：打最终 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk` 并推送 GitHub。
 2. 可选远期增强：如果大视频 VBR 本地抽帧仍然猜偏、多拉分片，补 **MP4 `moov/stss` + MKV `Cues` 精确关键帧字节偏移映射**（已列入 v8 搁置项）。
-3. **Phase 2**：制作计划、开工门禁、分工、Codex 与 Antigravity 的执行计划都在 [PHASE2_PLAN.md](PHASE2_PLAN.md)。共 3 批：批次 1 规则引擎 + 搜索 / 榜单 / 详情（内置规则复用 GitHub 开源规则，仓库地址待用户给）；批次 2 在线播放（直连 + 受控 HLS 网关，须在 V7-39 通过后做）+ 在线字幕（OpenSubtitles 官方 API + 规则型字幕源，只支持 zip）；批次 3 收尾。关注演员与演员详情页按用户 12-10 决定放到 Phase 3（PHASE2_PLAN.md §5.4）。
+3. **Phase 2**：制作计划、分工与验收清单见 [PHASE2_PLAN.md](PHASE2_PLAN.md)。共 3 批：批次 1 已实现部分均已真机验收通过（遗留 P2-29 搜索可能搜不到排查、P2-13 WebView 过盾阻塞、P2-27 缺失资料站）；批次 2 = 在线字幕（OpenSubtitles 官方 API + 规则型字幕源，只支持 zip，给本地与 BT 播放用）；批次 3 = 收尾（书架补封面可选等）。
 4. **搁置到 v8**（收益低或需单独评估）：B7 本地服务端口恢复、B11 mpv closed 标志、B13 R8 keep 规则、M6 Tracker 列表更新器、M8 备用 DHT 引导节点、MP4/MKV 关键帧索引、libmpv 预览解码 PoC、Android 14+ 用户发起的数据传输作业。
