@@ -33,16 +33,12 @@ object DiagnosticLog {
         } catch (_: IOException) {
             // A fresh installation has no persisted log yet.
         }
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
-            try {
-                val frames = failure.stackTrace.take(8).joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
-                e("BtCrash", "Uncaught ${errorSummary(failure)} · $frames")
-            } finally {
-                previous?.uncaughtException(thread, failure)
-            }
-        }
         i("BtApp", "Process started sdk=${Build.VERSION.SDK_INT}")
+    }
+
+    internal fun recordCrash(failure: Throwable) {
+        val frames = failure.stackTrace.take(8).joinToString(" <- ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+        e("BtCrash", "Uncaught ${failure.javaClass.name} · $frames")
     }
 
     fun i(tag: String, message: String) = record(Log.INFO, tag, message)

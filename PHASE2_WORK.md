@@ -32,6 +32,34 @@
 
 ## 批次 1：规则引擎 + 搜索 / 榜单 / 详情
 
+### P2-00 方向清理（12-11）
+
+> [实现·Codex 12-11] **P2-00 补丁 C：规则源加载容错与诊断。断点：补丁 C 待 Claude 审查。**
+>
+> - 加载与契约 · `BuiltinRulesLoader.kt` 对内置文件逐条读取、解码和校验。`SourceCatalog.kt` 及 `SourceRuleRepository.kt` 把有效规则同步入库。部分文件被拒时保留旧包已同步的内置规则，避免把无法读取的规则当成已移除。初始化失败后可自动重试，也可用 `SourceApi.kt` 的 `retryBuiltinRules()` 主动刷新。`builtinRuleLoadStatus` 提供文件级结果。Logcat 的 `BtSource` 记录文件名、被拒原因、成功条数及初始化异常的堆栈。
+> - 界面与兜底 · `SourceManagementScreen.kt` 显示加载提示、重试和「复制诊断信息」。`BtPlayerRoot.kt`、`SearchRankScreen.kt` 在无可用源时引导打开源管理。`SourceCatalog.kt`、`DiscoverPager.kt`、`SourceManagementScreen.kt`、`SourceRouteState.kt` 兜底处理 `Throwable`，传播协程取消。
+> - 崩溃记录 · `BTPlayerApp.kt`、`CrashLog.kt`、`DiagnosticLog.kt` 先写应用私有 `files/crash.log`，再转交系统原有 handler。文件最多 64 KiB，记录异常类型、堆栈帧和因果链，省略可能含凭据的原始异常消息。复制内容包含应用版本、规则结果和最近 200 行崩溃记录。
+> - 测试 · `BuiltinRulesTest.kt`、`SourceReviewTest.kt`、`RuleSubscriptionTest.kt` 和 `EngineJvmChecks.kt`。验证坏规则隔离并实际同步有效规则、初始化失败后重试、加载与目录操作传播取消、`NoClassDefFoundError` 转为更新失败、搜索保留部分结果、崩溃文本脱敏与限长，以及 APK 规则资产的清单与字节对比。
+>
+> **逐文件 JVM 自检** · 与运行时共用 `BuiltinRulesLoader.load` 和 `RuleCodec.decode`。包内没有被拒的规则：
+>
+> | 文件 | 结果 |
+> | --- | --- |
+> | `jackett-sukebeinyaasi.json` | 通过 |
+> | `jackett-thepiratebay.json` | 通过 |
+> | `jackett-torrentkitty.json` | 通过 |
+> | `jackett-u3c3.json` | 通过 |
+>
+> 混合包测试确实拒绝了 `bad.json`（规则 JSON 字段无效或缺失）及 `missing-runtime.json`（规则处理失败，`NoClassDefFoundError`）。TorrentKitty 随 P2-27 提交 `a64bce3` 加入，当时有两镜像的实页记录、保存的夹具和精确番号抽取测试。P2-00 原报告的三条早于该提交，P2-27 的真机验收仍待完成。
+>
+> **验证**
+>
+> - JDK 17、Android SDK Build Tools 35.0.0。设置 `GRADLE_OPTS=-Dorg.gradle.workers.max=1`，执行 `.\gradlew.bat :app:compileDebugKotlin :app:compileReleaseKotlin :app:mergeDebugNativeLibs :app:compileDebugUnitTestKotlin --no-daemon`，通过。
+> - `D:\JDK17\bin\java.exe -Dfile.encoding=UTF-8 -cp $classpath com.btplayer.app.engine.EngineJvmChecks` 实跑 **116 项全绿**。Classpath 使用 Debug / DebugUnitTest 编译产物、测试资源、Android stub 及现有缓存依赖（包括 DataStore 与 Bouncy Castle）。
+> - `.\gradlew.bat :app:assembleDebug --no-daemon` 成功。以同一 classpath 运行 `EngineJvmChecks --apk app/build/outputs/apk/debug/app-debug.apk`，`assets/rules/` 的所有文件与源码清单及字节一致。`zipalign -c -P 16 4`、`apksigner verify --verbose` 通过，14 个共享库均为 `arm64-v8a`。APK SHA-256 为 `75EC966B16FAEA9452DB146AFECAAFD1E3221454B5B6ED852CAA65945E6140DC`。
+>
+> **【待验证】** · ADB 无设备。真机首次安装打开源管理，核对四条规则可见、点「检查更新」不退出、番号搜索和无源跳转。用故障构建验证被拒提示、其余源可用和重试恢复。核对 `BtSource` 日志、崩溃后系统原有处理与重启后的「复制诊断信息」。
+
 ### 共享契约（PHASE2_PLAN.md §3.4）
 > [分工调整·用户 12-10] Antigravity 额度不足，批次 1 的 P2-06 / P2-11 / P2-12 UI 骨架改由 Codex 做；1a 与 V7-39 同一次在主力会话里执行。
 >

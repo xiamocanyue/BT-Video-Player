@@ -54,13 +54,15 @@ internal fun SearchRankScreen(
     onDirectShare: ((DiscoverFeedItem) -> Unit)? = null,
     recentSearches: List<String> = emptyList(),
     onClearRecent: () -> Unit = {},
+    loadingSources: Boolean = false,
 ) {
     val focus = LocalFocusManager.current
     var query by rememberSaveable(submittedQuery) { mutableStateOf(submittedQuery.orEmpty()) }
     var isGrid by rememberSaveable { mutableStateOf(true) }
     val submit = {
         focus.clearFocus()
-        onSearchSubmit(query.trim())
+        val text = query.trim()
+        if (activeSourceCount > 0 || text.startsWith("magnet:?", ignoreCase = true)) onSearchSubmit(text)
     }
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     Column(
@@ -85,6 +87,17 @@ internal fun SearchRankScreen(
             keyboardActions = KeyboardActions(onSearch = { submit() }),
             modifier = Modifier.fillMaxWidth(),
         )
+        if (activeSourceCount == 0) {
+            if (loadingSources) {
+                Text("正在加载搜索源…", style = MaterialTheme.typography.bodySmall)
+            } else {
+                BtSectionCard {
+                    Text("还没有可用的搜索源，去源管理查看")
+                    CompactPillButton("前往源管理", primary = true, onClick = onOpenSources)
+                }
+            }
+            return@Column
+        }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             ListGridViewToggle(isGrid = isGrid, onToggle = { isGrid = it })
         }
@@ -93,16 +106,8 @@ internal fun SearchRankScreen(
             key(submittedQuery) {
                 DiscoverResults(page, isGrid, navBottom + 124.dp, sourceName, onOpenItem, onLoadMore,
                     onRefresh, onSourceError,
-                    emptyText = if (activeSourceCount > 0 && submittedQuery != null && page.interpretedCode == null) "暂无作品，试试其他关键词" else null,
+                    emptyText = if (submittedQuery != null && page.interpretedCode == null) "暂无作品，试试其他关键词" else null,
                     onDirectParse = onDirectParse, onDirectShare = onDirectShare) {
-                    if (activeSourceCount == 0 && !page.loading) {
-                        EmptyStatePanel(
-                            icon = Icons.Outlined.Search,
-                            title = "暂无启用的作品源",
-                            subtitle = "在源管理中启用作品源或添加订阅",
-                            action = { CompactPillButton("前往源管理", primary = true, onClick = onOpenSources) },
-                        )
-                    }
                     page.interpretedCode?.let {
                         Text("识别番号 $it", style = MaterialTheme.typography.labelLarge)
                     }

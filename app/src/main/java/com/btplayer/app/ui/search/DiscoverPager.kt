@@ -77,7 +77,7 @@ internal class DiscoverPager(
                 }.collect {}
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 mutableState.value = mutableState.value.copy(loading = false, interrupted = true)
             }
             if (mutableState.value.loading) {

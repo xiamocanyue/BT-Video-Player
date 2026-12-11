@@ -89,6 +89,19 @@ class SourceReviewTest {
         check(flowFailure.state.value.interrupted && factoryFailure.state.value.interrupted)
     }
 
+    fun pagerKeepsPartialResultsAfterLinkageError() = runBlocking {
+        val pager = DiscoverPager(this) {
+            flow {
+                emit(FeedPage(listOf(work), complete = false))
+                throw NoClassDefFoundError("fixture")
+            }
+        }
+        pager.refresh()
+        yield()
+        val state = pager.state.value
+        check(!state.loading && state.interrupted && state.items == listOf(work))
+    }
+
     fun pagerStopsAutomaticPagingOnEmptyOrDuplicatePage() = runBlocking {
         val calls = mutableListOf<Int>()
         val pager = DiscoverPager(this) { page ->

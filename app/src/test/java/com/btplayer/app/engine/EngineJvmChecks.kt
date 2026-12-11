@@ -5,12 +5,14 @@ import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWind
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 
 import com.btplayer.app.core.model.ShortMagnetTest
+import com.btplayer.app.engine.source.BuiltinRulesTest
 import com.btplayer.app.engine.source.RuleSubscriptionTest
 import com.btplayer.app.engine.source.SourceMirrorsTest
 import com.btplayer.app.engine.source.DiscoverAggregationTest
 import com.btplayer.app.engine.source.CodeMagnetTest
 import com.btplayer.app.engine.source.WorkProfileTest
 import com.btplayer.app.engine.source.SourceCoverTest
+import com.btplayer.app.engine.source.apkRuleAssetsMatch
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.ui.MagnetTextTest
 import com.btplayer.app.core.network.SourceNetworkTest
@@ -34,11 +36,17 @@ import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
+import java.io.File
 
 /** Standalone JVM suite so engine tests can run without changing the app's Gradle dependencies. */
 object EngineJvmChecks {
     @JvmStatic
     fun main(args: Array<String>) {
+        if (args.size == 2 && args[0] == "--apk") {
+            apkRuleAssetsMatch(File(args[1])).sorted().forEach { println("PASS APK $it") }
+            return
+        }
+        require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
             PlaybackPieceWindowTest()::bookendsCoverFourMiBEvenWhenFileIsUnaligned,
             PlaybackPieceWindowTest()::previewExpandsOnlyForMissingBookends,
@@ -90,6 +98,7 @@ object EngineJvmChecks {
             SourceReviewTest()::debugProviderUsesOnlyExistingFlagFile,
             SourceReviewTest()::pagerMarksIncompleteFlowInterrupted,
             SourceReviewTest()::pagerMarksUpstreamAndFactoryExceptionsInterrupted,
+            SourceReviewTest()::pagerKeepsPartialResultsAfterLinkageError,
             SourceReviewTest()::pagerStopsAutomaticPagingOnEmptyOrDuplicatePage,
             SourceReviewTest()::pagerRefreshCancelsOldRequest,
             SourceReviewTest()::routeHandoffsAreBoundedAndConsumedOnce,
@@ -138,6 +147,13 @@ object EngineJvmChecks {
             WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
             RuleImportTest()::torrentKittyExtractsExactWorkFromCapturedSearch,
+            BuiltinRulesTest()::everyBuiltinFilePassesRuntimeValidation,
+            BuiltinRulesTest()::badBuiltinDoesNotPreventOtherRulesFromReachingCatalog,
+            BuiltinRulesTest()::builtinLoadPropagatesCancellation,
+            BuiltinRulesTest()::catalogRetriesFailedInitializationAndCanReload,
+            BuiltinRulesTest()::captureConvertsLinkageErrorAndPropagatesCancellation,
+            BuiltinRulesTest()::crashLogKeepsBoundedStackTailWithoutRequestData,
+            BuiltinRulesTest()::apkRuleComparisonRejectsMissingExtraAndChangedAssets,
             RuleSubscriptionTest()::verifiesSignedCanonicalManifestAndRejectsTampering,
             RuleSubscriptionTest()::switchesOriginsAndRollsBackWithoutReplacingTheBuiltin,
             RuleSubscriptionTest()::catalogPinsSignedUpdatesAndPreservesPreviousOnFailure,

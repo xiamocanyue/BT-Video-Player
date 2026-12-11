@@ -200,12 +200,16 @@ fun BtPlayerRoot(
                 val query by viewModel.discoverQuery.collectAsState()
                 val recent by viewModel.recentSourceSearches.collectAsState(initial = emptyList())
                 val page by viewModel.discoverPager.state.collectAsState()
+                val builtinStatus by viewModel.sourceCatalog.builtinRuleLoadStatus.collectAsState()
                 val activeSources = sources.filter { it.rule.enabled }
                 val sourceVersions = activeSources.map { it.rule.sourceId to it.rule.activeRevision }
                 LaunchedEffect(sourceVersions) { viewModel.ensureSearch(sourceVersions) }
                 SearchRankScreen(
                     page = page,
-                    activeSourceCount = activeSources.count { it.capabilities.search || it.capabilities.magnetSearch },
+                    activeSourceCount = activeSources.count {
+                        it.capabilities.search || it.capabilities.magnetSearch || it.capabilities.actorSearch
+                    },
+                    loadingSources = builtinStatus.loading,
                     submittedQuery = query,
                     sourceName = sourceName,
                     onSearchSubmit = { viewModel.submitDiscoverSearch(it)?.let(openCode) },

@@ -7,11 +7,15 @@ import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.model.SourceRuleSummary
 import java.io.File
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 
 interface SourceCatalogApi {
     val sources: StateFlow<List<SourceSummary>>
+    val builtinRuleLoadStatus: StateFlow<BuiltinRuleLoadStatus> get() = emptyBuiltinRuleLoadStatus
+    suspend fun retryBuiltinRules(): SourceResult<Unit> =
+        SourceResult.Failure(SourceError.Blocked("内置规则加载不可用"))
     suspend fun previewSubscription(url: String): SourceResult<SubscriptionPreview>
     suspend fun confirmSubscription(preview: SubscriptionPreview): SourceResult<Unit>
     suspend fun checkUpdates(): List<UpdateResult>
@@ -22,6 +26,17 @@ interface SourceCatalogApi {
     suspend fun probeMirrors(sourceId: String): SourceResult<List<MirrorProbe>>
     suspend fun overrideOrigin(sourceId: String, origin: String?): SourceResult<Unit>
 }
+
+data class BuiltinRuleRejection(val fileName: String, val reason: String)
+
+data class BuiltinRuleLoadStatus(
+    val loading: Boolean = false,
+    val loadedFiles: List<String> = emptyList(),
+    val rejectedFiles: List<BuiltinRuleRejection> = emptyList(),
+    val initializationError: String? = null,
+)
+
+private val emptyBuiltinRuleLoadStatus: StateFlow<BuiltinRuleLoadStatus> = MutableStateFlow(BuiltinRuleLoadStatus())
 
 interface DiscoverApi {
     /** Each emission is a cumulative snapshot of the requested page. The last is marked complete. */

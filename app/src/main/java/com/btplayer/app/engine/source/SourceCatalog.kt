@@ -1,6 +1,8 @@
 package com.btplayer.app.engine.source
 
 import android.database.sqlite.SQLiteException
+import android.util.Log
+import com.btplayer.app.core.diagnostics.diagnosticStackTrace
 import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.model.SourceRuleSummary
 import com.btplayer.app.core.network.NetworkStack
@@ -12,17 +14,22 @@ import com.btplayer.app.domain.*
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -38,26 +45,30 @@ internal class SourceCatalog(
     private val builtinPack: () -> BuiltinRulePack,
 ) : SourceCatalogApi {
     private val lock = Mutex()
+    private val initializationLock = Mutex()
+    private var initialized = false
     private val previews = linkedMapOf<String, PendingSubscription>()
     private val errors = MutableStateFlow<Map<String, SourceError>>(emptyMap())
-    private val initialized = scope.async(Dispatchers.IO) {
-        val pack = builtinPack()
-        // A broken shipped asset must not remove still-valid entries from an earlier startup.
-        checkRule(pack.rejectedFiles.isEmpty(), "内置规则包含无效规则")
-        repository.syncBuiltins(pack.rules.associate { it.sourceId to (it.revision to RuleCodec.encode(it)) }, now())
+    private val loadStatus = MutableStateFlow(BuiltinRuleLoadStatus(loading = true))
+    override val builtinRuleLoadStatus = loadStatus.asStateFlow()
+
+    init {
+        scope.launch { capture { ensureInitialized() } }
     }
 
-    internal val activeRules = repository.observeRules().map { rows ->
-        rows.filter { it.enabled }.mapNotNull { row ->
-            runCatching { RuleCodec.decode(row.activeRuleJson.encodeToByteArray()) }.getOrNull()
-        }
+    private val observedRules = flow {
+        loadStatus.first { !it.loading && it.initializationError == null }
+        emitAll(repository.observeRules())
+    }
+
+    internal val activeRules = observedRules.map { rows ->
+        rows.filter { it.enabled }.mapNotNull { decodeStoredRule(it.activeRuleJson) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val mirrorStates = mirrors?.states ?: kotlinx.coroutines.flow.flowOf(emptyMap())
-    override val sources = combine(repository.observeRules(), pins.values, errors, mirrorStates) { rows, trusted, failures, states ->
+    override val sources = combine(observedRules, pins.values, errors, mirrorStates) { rows, trusted, failures, states ->
         rows.mapNotNull { row ->
-            val rule = runCatching { RuleCodec.decode(row.activeRuleJson.encodeToByteArray()) }.getOrNull()
-                ?: return@mapNotNull null
+            val rule = decodeStoredRule(row.activeRuleJson) ?: return@mapNotNull null
             val failure = failures[row.sourceId]
             val origin = row.originKind
             SourceSummary(
@@ -85,6 +96,43 @@ internal class SourceCatalog(
             )
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    override suspend fun retryBuiltinRules(): SourceResult<Unit> = capture { ensureInitialized(reload = true) }
+
+    private suspend fun ensureInitialized(reload: Boolean = false) = initializationLock.withLock {
+        if (initialized && !reload) return@withLock
+        val previous = loadStatus.value
+        loadStatus.value = previous.copy(loading = true)
+        initialized = false
+        var rejected = previous.rejectedFiles
+        try {
+            val loaded = withContext(Dispatchers.IO) {
+                val pack = builtinPack()
+                rejected = pack.rejectedFiles
+                for (file in rejected) {
+                    runCatching { Log.w(TAG, "内置规则未能加载 · ${file.fileName} · ${file.reason}") }
+                }
+                repository.syncBuiltins(
+                    pack.rules.values.associate { it.sourceId to (it.revision to RuleCodec.encode(it)) },
+                    now(),
+                    // An incomplete pack cannot establish which previous entries were removed.
+                    removeMissing = rejected.isEmpty(),
+                )
+                pack.rules.keys.toList()
+            }
+            initialized = true
+            loadStatus.value = BuiltinRuleLoadStatus(loadedFiles = loaded, rejectedFiles = rejected)
+            runCatching { Log.i(TAG, "内置规则加载成功 ${loaded.size} 条") }
+        } catch (cancelled: CancellationException) {
+            loadStatus.value = previous
+            throw cancelled
+        } catch (failure: Throwable) {
+            val reason = "内置规则初始化失败（${failure.javaClass.simpleName}）"
+            loadStatus.value = previous.copy(loading = false, rejectedFiles = rejected, initializationError = reason)
+            logFailure(reason, failure)
+            throw InitializationFailure(reason)
+        }
+    }
 
     override suspend fun previewSubscription(url: String): SourceResult<SubscriptionPreview> = locked {
         val index = SourceNetworkPolicy().url(url.trim())
@@ -184,8 +232,16 @@ internal class SourceCatalog(
     }
 
     internal suspend fun availableRules(): List<RuleV1> {
-        initialized.await()
-        return repository.all().filter { it.enabled }.map { RuleCodec.decode(it.activeRuleJson.encodeToByteArray()) }
+        ensureInitialized()
+        return repository.all().filter { it.enabled }.mapNotNull { decodeStoredRule(it.activeRuleJson) }
+    }
+
+    private fun decodeStoredRule(json: String): RuleV1? = try {
+        RuleCodec.decode(json.encodeToByteArray())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Throwable) {
+        null
     }
 
     override suspend fun probeMirrors(sourceId: String): SourceResult<List<MirrorProbe>> = locked {
@@ -262,13 +318,20 @@ internal class SourceCatalog(
     }
 
     private suspend fun <T> locked(block: suspend () -> T): SourceResult<T> = lock.withLock {
-        capture { initialized.await(); block() }
+        capture {
+            ensureInitialized()
+            block()
+        }
     }
 
     private suspend fun <T> capture(block: suspend () -> T): SourceResult<T> = try {
         SourceResult.Success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
     } catch (error: SubscriptionFailure) {
         SourceResult.Failure(error.error)
+    } catch (error: InitializationFailure) {
+        SourceResult.Failure(SourceError.Blocked(error.reason))
     } catch (error: RuleInvalid) {
         SourceResult.Failure(SourceError.RuleBroken(error.message ?: "订阅规则无效"))
     } catch (_: SerializationException) {
@@ -277,8 +340,19 @@ internal class SourceCatalog(
         SourceResult.Failure(SourceError.Blocked("无法保存规则或读取规则库"))
     } catch (_: IOException) {
         SourceResult.Failure(SourceError.Blocked("订阅地址、编码或存储操作无效"))
+    } catch (failure: Throwable) {
+        logFailure("规则源操作失败", failure)
+        SourceResult.Failure(SourceError.Blocked("规则源操作失败（${failure.javaClass.simpleName}）"))
     }
 
+    private fun logFailure(message: String, failure: Throwable) {
+        runCatching {
+            Log.e(TAG, message)
+            diagnosticStackTrace(failure).lineSequence().filter { it.isNotEmpty() }.forEach { Log.e(TAG, it) }
+        }
+    }
+
+    private class InitializationFailure(val reason: String) : Exception(reason)
     private class SubscriptionFailure(val error: SourceError) : Exception()
     private class SubscriptionIndex(val publisher: String, val fingerprint: String?, val rules: List<IndexRule>)
     private class IndexRule(val sourceId: String, val remote: SubscriptionEntry? = null, val inline: RuleV1? = null)
@@ -291,6 +365,7 @@ internal class SourceCatalog(
     )
 
     private companion object {
+        const val TAG = "BtSource"
         const val UNSIGNED = "unsigned"
         fun pinKey(ref: String) = sha256Hex(ref.encodeToByteArray())
         fun trust(fingerprint: String?, publisher: String): SubscriptionTrust =

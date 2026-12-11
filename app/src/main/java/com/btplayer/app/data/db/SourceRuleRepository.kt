@@ -15,11 +15,11 @@ class SourceRuleRepository internal constructor(
     suspend fun find(sourceId: String) = rules.find(sourceId)
     suspend fun all() = rules.all()
 
-    suspend fun syncBuiltins(pack: Map<String, Pair<String, String>>, now: Long) {
+    suspend fun syncBuiltins(pack: Map<String, Pair<String, String>>, now: Long, removeMissing: Boolean = true) {
         transaction {
             val existing = rules.all().associateBy { it.sourceId }
             for ((id, current) in existing) {
-                if (id in pack || current.builtinRevision == null) continue
+                if (!removeMissing || id in pack || current.builtinRevision == null) continue
                 if (current.subscriptionRevision == null) rules.delete(id) else {
                     rules.upsert(current.copy(builtinRevision = null, builtinRuleJson = null,
                         preferredOrigin = SourceOriginKind.SUBSCRIPTION, updatedAt = now))

@@ -1,7 +1,7 @@
 # BT Player — Phase 2 制作计划与执行计划
 
 > **状态**：已同意（用户 12-10 答复 §0）。U1 已核对，12-10 用户追加 U6–U9（§0），批次 1 已开工。
-> **当前断点**：1b 返工已完成待 Claude 复审；步骤 2 已完成待 Claude 中途审 SSRF / 重定向 / 正则守卫；下一步是步骤 3 的 P2-03
+> **当前断点（12-11）**：补丁 C 待 Claude 审查
 > **步骤 1b 返工状态**：待审查
 > **范围依据**：[DESIGN.md](DESIGN.md) 第一部分 §2、§5 的 Phase 2；避坑条款以 DESIGN.md 第二部分 §四 的「3. 在线 HLS、多源规则、WebView 过盾与代理」表，以及「2. 本地 HTTP Range 206 流与 `libmpv` 播放」表里的字幕一行为准。
 > **文件关系**：本文件放条目、负责人、依赖、状态和执行计划；实现留言、三方审查、共享契约变更和断点写在 [PHASE2_WORK.md](PHASE2_WORK.md) 对应条目下（格式与状态流转见 DESIGN.md 第三部分 §3）。条目真机通过后从两份文件删除，历史查 git。
@@ -22,6 +22,13 @@
 | U8 | 内置哪些站 | **越多越好**（12-10） | 第一批：JavBus（资料、演员、磁力）；sukebei.nyaa.si、OneJAV、TorrentKitty（磁力）；AIRAV（在线 m3u8）；NJAV（在线、磁力【待验证】）；JavDB（反爬，可能要浏览器会话【待验证】）；1337x、TPB、XXXClub、U3C3（通用磁力）；KazumiRules（在线）。要账号的私有站（ClearJAV、Empornium、PornoLab）不收 |
 | U9 | 有在线流时的磁力 | **在线播放界面下方加「复制磁力链接」**（12-10） | 批次 1 放在详情页在线区的下方和每条磁力上（P2-12）；批次 2 播放器在线模式里也加（P2-17）。复制内容同分享规则：只留 `xt`（可带 `dn`），不带 Tracker 和 passkey |
 | D1（待用户） | 多磁力作品的搜索和榜单卡片 | DESIGN 第一部分 §2「榜单和搜索结果均支持**直接播放、下载、分享**」，§3「条目均支持直接播放、下载、分享」。1b 目前将多磁力作品卡片导向详情页，唯一磁力项提供卡片直接操作。 | 待 Claude 与用户确认：① 卡片操作先打开「选磁力」弹层；② 作品卡片保持进入详情后选磁力。 |
+| U16（补丁 C） | 规则源逐条隔离加载 | 一条坏规则不得影响其他源；失败必须可见；入口必须兜住 `Throwable` 并传播协程取消 | P2-00 补丁 C，见 §3.4 和 §6.5 |
+
+### 0.3 参考项目
+
+| 项目 | 许可证与技术栈 | 在 BT Player 中的借鉴 |
+| --- | --- | --- |
+| [Hentai-Park](https://github.com/twobirdsfly/Hentai-Park) | AGPL-3.0，Flutter + Rust | 仅借鉴「站点隔离」与「能力以实际显示为准」两项设计思路。其许可证与技术栈不适用于本项目的代码复用。 |
 
 ---
 
@@ -110,6 +117,8 @@ flowchart TD
 ```kotlin
 // domain/SourceApi.kt（草案，Codex 落地时可改名，改了在 PHASE2_WORK.md 条目下留言）
 interface SourceCatalogApi {
+    val builtinRuleLoadStatus: StateFlow<BuiltinRuleLoadStatus>
+    suspend fun retryBuiltinRules(): SourceResult<Unit>
     val sources: StateFlow<List<SourceSummary>>            // 名称、启用、来源（内置/订阅）、版本、上一版本、当前镜像、健康状态、最近错误、许可证与出处
     suspend fun previewSubscription(url: String): SubscriptionPreview   // 发布者、公钥指纹、包含的源和版本
     suspend fun confirmSubscription(preview: SubscriptionPreview): Result<Unit>
@@ -131,6 +140,8 @@ data class MediaDetail(sourceId, stableMediaId, title, code?, coverRef?, release
                        magnets: List<MagnetCandidate /* uri, sizeBytes?, date?, tags */>, streams: List<StreamCandidate /* label, ref */>)
 interface SubtitleSearchApi { suspend fun search(q: SubtitleQuery): List<SubtitleCandidate>; suspend fun fetch(c: SubtitleCandidate, mediaKey: String): File }
 ```
+
+P2-00 补丁 C · `BuiltinRuleLoadStatus` 提供加载中状态、已同步的文件名、被拒文件名及原因和初始化错误。首次失败后，下一次目录或搜索请求可以重新初始化；`retryBuiltinRules()` 主动重新扫描并同步。部分文件被拒时，有效规则照常同步，已保存的内置规则仍可使用。
 
 ---
 
@@ -289,6 +300,11 @@ interface SubtitleSearchApi { suspend fun search(q: SubtitleQuery): List<Subtitl
 - 批次 1：SSRF 判定是否覆盖 IPv6 / IPv4 映射 / DNS 重绑定（以连接时的实际地址为准）；重定向是否逐跳检查并剥凭据；签名校验与 TOFU 指纹；正则守卫；日志脱敏；开源规则的许可证与署名；WebView 安全配置逐项核对；ProxyController 的回环绕过；一个源失败不拖垮整页；分享内容无 Tracker / passkey。
 - 批次 2：网关是否可能被当成开放代理；凭据只发给同一个可信域；签名 URL 和 API Key 不落地；和 V7-39 的改动不冲突；Zip Slip 与解压炸弹；字幕文件随任务删除。
 - 批次 3：文档与代码一致；Auto Backup 排除项。
+
+### 6.5 P2-00 补丁 C 验收清单
+
+- [ ] 首次安装后，打开源管理能看到内置源。
+- [ ] 人为损坏一条内置规则后，其余源仍可用，源管理顶部显示被拒文件与原因，可点「重试加载」。
 
 ---
 

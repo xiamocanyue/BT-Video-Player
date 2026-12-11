@@ -91,13 +91,13 @@ internal class MediaRouteViewModel(
                 api.detail(ref.sourceId, ref.stableMediaId)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 DetailResult.Failed(SourceError.Network)
             }
             mutableState.value = SourceDetailState(detail)
             if (detail !is DetailResult.Success) return@launch
             val media = detail.media
-            collectMagnets(api.magnetsFor(media), media.sourceId, media.magnets)
+            collectMagnets(media.sourceId, media.magnets) { api.magnetsFor(media) }
         }
     }
 
@@ -113,16 +113,16 @@ internal class MediaRouteViewModel(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 mutableState.value = mutableState.value.copy(detail = DetailResult.NoResources("未找到资料"))
             }
         }
-        collectMagnets(api.magnetsForCode(code), "", emptyList())
+        collectMagnets("", emptyList()) { api.magnetsForCode(code) }
     }
 
-    private suspend fun collectMagnets(flow: Flow<MagnetPage>, sourceId: String, initial: List<MagnetCandidate>) {
+    private suspend fun collectMagnets(sourceId: String, initial: List<MagnetCandidate>, flow: () -> Flow<MagnetPage>) {
         try {
-            flow.collect { page ->
+            flow().collect { page ->
                 val old = mutableState.value
                 val now = SystemClock.elapsedRealtime()
                 val deadlines = page.errors.mapValues { (id, error) ->
@@ -132,7 +132,7 @@ internal class MediaRouteViewModel(
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             val old = mutableState.value
             val page = old.magnets ?: MagnetPage(initial)
             mutableState.value = old.copy(magnets = page.copy(
@@ -156,7 +156,7 @@ internal class MediaRouteViewModel(
                 retry.retryMagnets(media, source)
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (_: Throwable) {
                 SourceResult.Failure(SourceError.Network)
             }
             val current = mutableState.value

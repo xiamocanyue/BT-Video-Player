@@ -1,5 +1,9 @@
 package com.btplayer.app.ui.source
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -13,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.btplayer.app.core.diagnostics.CrashLog
 import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.domain.*
 import com.btplayer.app.ui.components.*
@@ -43,6 +48,9 @@ internal fun SourceManagementScreen(
     onConfirmSubscription: suspend (SubscriptionPreview) -> SourceResult<Unit> = catalog::confirmSubscription,
 ) {
     val sources by catalog.sources.collectAsState()
+    val builtinStatus by catalog.builtinRuleLoadStatus.collectAsState()
+    val builtinWarnings = builtinStatus.warnings()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var dialog by remember { mutableStateOf<CatalogDialog?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -66,8 +74,8 @@ internal fun SourceManagementScreen(
                 action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                operationError = SourceError.Network
+            } catch (_: Throwable) {
+                operationError = SourceError.Blocked("规则源操作失败，请重试")
             } finally {
                 busy = false
             }
@@ -97,17 +105,37 @@ internal fun SourceManagementScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            if (builtinWarnings.isNotEmpty()) item {
+                BtSectionCard {
+                    Text(
+                        builtinWarnings.joinToString("\n"),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    OutlinedButton(
+                        onClick = { run { handle(catalog.retryBuiltinRules()) { onMessage("已重新加载内置规则") } } },
+                        enabled = !busy && !builtinStatus.loading,
+                    ) { Text("重试加载") }
+                }
+            }
             item {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { operationError = null; dialog = CatalogDialog.Subscription }, enabled = !busy) {
                         Text("添加订阅")
                     }
                     OutlinedButton(onClick = ::checkUpdates, enabled = !busy) { Text("检查更新") }
+                    TextButton(enabled = !busy, onClick = { run {
+                        val report = withContext(Dispatchers.IO) {
+                            sourceDiagnostics(context, catalog.builtinRuleLoadStatus.value)
+                        }
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("规则源诊断信息", report))
+                        if (Build.VERSION.SDK_INT < 33) onMessage("已复制诊断信息")
+                    } }) { Text("复制诊断信息") }
                     TextButton(onClick = onOpenLicenses) { Text("开源许可") }
                 }
-                if (busy && dialog == null) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (builtinStatus.loading || (busy && dialog == null)) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-            if (sources.isEmpty()) item {
+            if (sources.isEmpty() && !builtinStatus.loading && builtinWarnings.isEmpty()) item {
                 Text("暂无规则源，可添加订阅或检查更新", style = MaterialTheme.typography.bodyMedium)
             }
             operationError?.takeIf { dialog == null }?.let { error ->
@@ -227,6 +255,32 @@ internal fun SourceManagementScreen(
             confirmButton = { TextButton(onClick = dismiss) { Text("关闭") } },
         )
     }
+}
+
+private fun BuiltinRuleLoadStatus.warnings(): List<String> = buildList {
+    if (rejectedFiles.isNotEmpty()) {
+        add("${rejectedFiles.size} 条内置规则未能加载：")
+        rejectedFiles.forEach { add("${it.fileName} · ${it.reason}") }
+    }
+    initializationError?.let(::add)
+}
+
+@Suppress("DEPRECATION")
+private fun sourceDiagnostics(context: Context, status: BuiltinRuleLoadStatus): String = buildString {
+    val version = context.packageManager.getPackageInfo(context.packageName, 0)
+    appendLine("BT Player ${version.versionName}（${version.longVersionCode}）")
+    if (status.loading) appendLine("正在加载内置规则")
+    appendLine("成功加载 ${status.loadedFiles.size} 条内置规则")
+    status.loadedFiles.forEach { appendLine(it) }
+    status.warnings().forEach { appendLine(it) }
+    appendLine()
+    appendLine("crash.log 最近 200 行")
+    val crash = try {
+        CrashLog.recentLines(context.filesDir).ifBlank { "暂无崩溃记录" }
+    } catch (_: java.io.IOException) {
+        "无法读取崩溃记录"
+    }
+    append(crash)
 }
 
 @OptIn(ExperimentalLayoutApi::class)

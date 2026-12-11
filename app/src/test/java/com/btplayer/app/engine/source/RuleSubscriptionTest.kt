@@ -164,7 +164,7 @@ class RuleSubscriptionTest {
         }
         try {
             val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
-            val catalog = SourceCatalog(repository, network, pins, scope) { BuiltinRulePack(emptyList(), emptyList()) }
+            val catalog = SourceCatalog(repository, network, pins, scope) { BuiltinRulePack(emptyMap(), emptyList()) }
             run(catalog, repository, server)
         } finally {
             scope.cancel()

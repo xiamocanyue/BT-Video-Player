@@ -4,7 +4,9 @@ import android.app.Application
 import android.app.Activity
 import android.content.Context
 import android.os.Bundle
+import android.os.Process
 import coil.Coil
+import com.btplayer.app.core.diagnostics.CrashLog
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.network.NetworkPolicyMonitor
 import com.btplayer.app.core.network.NetworkStack
@@ -40,6 +42,7 @@ import com.btplayer.app.engine.source.sourceCoverLoader
 import com.btplayer.app.engine.source.SourceServices
 import com.btplayer.app.engine.source.SourceServicesProvider
 import java.io.File
+import kotlin.system.exitProcess
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -53,6 +56,20 @@ class BtPlayerApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, failure ->
+            try {
+                runCatching { CrashLog.append(filesDir, failure) }
+                runCatching { DiagnosticLog.recordCrash(failure) }
+            } finally {
+                if (previous != null) {
+                    previous.uncaughtException(thread, failure)
+                } else {
+                    Process.killProcess(Process.myPid())
+                    exitProcess(10)
+                }
+            }
+        }
         DiagnosticLog.install(this)
         Coil.setImageLoader(container.coverImageLoader)
         container.startup()
