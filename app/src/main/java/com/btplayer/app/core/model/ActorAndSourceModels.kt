@@ -1,19 +1,5 @@
 package com.btplayer.app.core.model
 
-data class FollowedActorItem(
-    val sourceId: String,
-    val actorKey: String,
-    val displayName: String,
-    val profileRef: String,
-    val avatarRef: String?,
-    val lastSeenReleaseId: String?,
-    val latestObservedReleaseId: String?,
-    val lastCheckedAt: Long?,
-) {
-    val hasNewRelease: Boolean
-        get() = latestObservedReleaseId != null && latestObservedReleaseId != lastSeenReleaseId
-}
-
 enum class SourceOriginKind { BUILTIN, SUBSCRIPTION }
 
 data class SourceRuleSummary(
@@ -34,14 +20,14 @@ data class DiscoverFeedItem(
     val detailRef: String? = null,
     val cover: CoverRef? = null,
     val exactCodeMatch: Boolean = false,
-    val alternateSources: List<SharePayload.SourceMedia> = emptyList(),
+    val alternateSources: List<MediaRef> = emptyList(),
     val availability: ResourceAvailability = ResourceAvailability(),
     val uniqueMagnet: String? = null,
 ) {
     override fun toString(): String = "DiscoverFeedItem(exactCodeMatch=$exactCodeMatch)"
 }
 
-data class ResourceAvailability(val magnetCount: Int? = null, val online: Boolean? = null)
+data class ResourceAvailability(val magnetCount: Int? = null)
 
 data class ActorRef(val sourceId: String, val actorKey: String) {
     override fun toString(): String = "ActorRef(<redacted>)"
@@ -61,25 +47,11 @@ data class CoverRef(val sourceId: String, val url: String) {
     override fun toString(): String = "CoverRef(<redacted>)"
 }
 
-/** An internal rule-produced identifier. Never use a resolved URL as a stream reference. */
-data class StreamRef(val opaqueId: String) {
-    init {
-        require(opaqueId.matches(OPAQUE_ID)) { "Invalid stream reference" }
-    }
-
-    override fun toString(): String = "StreamRef(<redacted>)"
-
-    private companion object {
-        val OPAQUE_ID = Regex("[A-Za-z0-9_.-]{1,256}")
-    }
+data class MediaRef(val sourceId: String, val stableMediaId: String) {
+    override fun toString(): String = "MediaRef(<redacted>)"
 }
 
 /** A compact handoff reference. Encode/decode and user confirmation are handled by the share flow. */
 sealed interface SharePayload {
     data class Magnet(val aliases: Set<TorrentHashAlias>) : SharePayload
-    data class SourceMedia(
-        val sourceId: String,
-        val stableMediaId: String,
-        val version: Int = 1,
-    ) : SharePayload
 }

@@ -8,7 +8,6 @@ import com.btplayer.app.domain.MagnetPage
 import com.btplayer.app.engine.source.FakeSourceServices
 import com.btplayer.app.ui.detail.MediaDetailScreen
 import com.btplayer.app.ui.search.ActorWorksScreen
-import com.btplayer.app.ui.search.DiscoverFeedTab
 import com.btplayer.app.ui.search.DiscoverPageState
 import com.btplayer.app.ui.search.SearchRankScreen
 import com.btplayer.app.ui.source.SourceLicensesScreen
@@ -23,8 +22,8 @@ private fun SearchRankPreview() {
     BtPlayerTheme {
         SearchRankScreen(
             page = DiscoverPageState(items = feed.items, actors = feed.actors),
-            activeSourceCount = 3, selectedTab = DiscoverFeedTab.DAILY, submittedQuery = "林晓",
-            sourceName = fake::nameForPreview, onSelectTab = {}, onSearchSubmit = {}, onRefresh = {},
+            activeSourceCount = 3, submittedQuery = "林晓",
+            sourceName = fake::nameForPreview, onSearchSubmit = {}, onRefresh = {},
             onLoadMore = {}, onOpenItem = {}, onOpenActor = {}, onOpenSources = {}, onSourceError = {},
         )
     }
@@ -39,7 +38,7 @@ private fun MediaDetailPreview() {
         MediaDetailScreen(
             result = DetailResult.Success(media),
             magnetPage = MagnetPage(media.magnets, complete = false, completedSources = 1, totalSources = 3),
-            sourceName = fake::nameForPreview, onBack = {}, onOpenActor = {}, onPlayOnline = {},
+            sourceName = fake::nameForPreview, onBack = {}, onOpenActor = {},
             onCopy = {}, onShare = {}, onParseMagnet = { _, _ -> }, onSourceError = {},
         )
     }

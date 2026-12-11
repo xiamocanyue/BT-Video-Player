@@ -45,15 +45,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 enum class AspectMode { FIT, FILL, STRETCH, RATIO_16_9, RATIO_4_3 }
 enum class PlaybackEngine { LIBMPV_HARDWARE, LIBMPV_SOFTWARE, ANDROID_MEDIA_PLAYER }
-
-class ResolvedOnlineMedia(val url: String, val headers: Map<String, String> = emptyMap())
-fun interface OnlinePlaybackResolver {
-    suspend fun resolve(target: PlaybackTarget.Online): ResolvedOnlineMedia?
-}
 
 class MpvPlayerController(
     context: Context,
@@ -76,9 +70,6 @@ class MpvPlayerController(
     val subtitleText = mutableSubtitleText.asStateFlow()
     private val mutableAspect = MutableStateFlow(AspectMode.FIT)
     val aspectMode = mutableAspect.asStateFlow()
-
-    @Volatile
-    var onlineResolver: OnlinePlaybackResolver? = null
 
     private var media: Media? = null
     private var activeHost: Any? = null
@@ -137,19 +128,14 @@ class MpvPlayerController(
 
     private fun focusRequest(): AudioFocusRequest = focus
 
-    override suspend fun open(target: PlaybackTarget, resumeAtMs: Long) = openInternal(target, resumeAtMs, null)
+    override suspend fun open(target: PlaybackTarget, resumeAtMs: Long) = openInternal(target, resumeAtMs)
 
     internal suspend fun openForHost(host: Any, target: PlaybackTarget, resumeAtMs: Long, paused: Boolean) =
-        openInternal(target, resumeAtMs, null, host, paused)
-
-    /** Source integrations provide a freshly resolved URL and headers for this playback attempt. */
-    suspend fun openOnlineResolved(target: PlaybackTarget.Online, media: ResolvedOnlineMedia, resumeAtMs: Long = 0) =
-        openInternal(target, resumeAtMs, media)
+        openInternal(target, resumeAtMs, host, paused)
 
     private suspend fun openInternal(
         target: PlaybackTarget,
         resumeAtMs: Long,
-        resolved: ResolvedOnlineMedia?,
         host: Any? = null,
         paused: Boolean = false,
     ) = operation {
@@ -203,16 +189,6 @@ class MpvPlayerController(
                 is PlaybackTarget.Local -> {
                     require(target.uri.scheme == "content" || target.uri.scheme == "file")
                     Media(target, MediaInput.Local(target.uri), displayName(target.uri) ?: "本地视频", null, null, resumeAtMs)
-                }
-                is PlaybackTarget.Online -> {
-                    val source = resolved ?: onlineResolver?.resolve(target)
-                        ?: throw PlaybackFailure("ONLINE_RESOLUTION", "当前规则源没有返回可播放地址")
-                    val url = source.url.toHttpUrlOrNull() ?: throw PlaybackFailure("ONLINE_ADDRESS", "在线地址无效")
-                    require(url.username.isEmpty() && url.password.isEmpty())
-                    require(source.headers.keys.all { name -> name.isNotBlank() && name.none { it <= ' ' || it == ':' } })
-                    require(source.headers.values.all { value -> value.none { it == '\r' || it == '\n' || it == '\u0000' } })
-                    Media(target, MediaInput.Http(url.toString(), source.headers.toMap()),
-                        target.stableMediaId, null, null, resumeAtMs)
                 }
             }
             media = item
@@ -746,9 +722,6 @@ class MpvPlayerController(
                 updatedAt = System.currentTimeMillis())
             is PlaybackTarget.Local -> PlaybackHistoryEntity(commonKey, localUri = target.uri.toString(), positionMs = item.position,
                 durationMs = item.duration, title = item.title, coverPath = item.cover, updatedAt = System.currentTimeMillis())
-            is PlaybackTarget.Online -> PlaybackHistoryEntity(commonKey, sourceId = target.sourceId,
-                stableMediaId = target.stableMediaId, positionMs = item.position, durationMs = item.duration,
-                title = item.title, coverPath = item.cover, updatedAt = System.currentTimeMillis())
         }
         try {
             // Preserve the last usable position while the new attempt is still opening.

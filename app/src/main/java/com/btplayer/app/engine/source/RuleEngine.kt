@@ -4,15 +4,12 @@ import com.btplayer.app.core.model.*
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.domain.*
 import java.io.IOException
-import java.util.UUID
 import kotlinx.serialization.SerializationException
 import okhttp3.Headers
 import okhttp3.HttpUrl
 
 internal class RuleListExtraction(val feed: FeedPage, val magnets: List<MagnetCandidate> = emptyList())
 
-/** Stream URLs are kept out of the shared UI references and their string representations. */
-internal class RuleDetailExtraction(val media: MediaDetail, val streamTargets: Map<StreamRef, HttpUrl>)
 internal class RuleResponseDocument(val body: String, val url: HttpUrl)
 internal class RuleAuxiliaryRequest(val name: String, val url: HttpUrl, val format: RuleFormat)
 
@@ -59,7 +56,7 @@ internal class RuleEngine(
     fun extractDetail(
         input: String, rule: RuleV1, url: HttpUrl, mediaId: String,
         extraResponses: Map<String, RuleResponseDocument> = emptyMap(),
-    ): SourceResult<RuleDetailExtraction> = extract {
+    ): SourceResult<MediaDetail> = extract {
         val detail = rule.detail ?: throw RuleInvalid("源没有详情抽取规则")
         val documents = buildMap {
             put(null, primaryDocument(input, rule, url))
@@ -83,16 +80,9 @@ internal class RuleEngine(
         val magnets = detail.magnets?.let { list ->
             documents[list.from]?.root?.select(list.item)?.mapNotNull { magnet(rule, list, it) }
         }.orEmpty()
-        val targets = mutableMapOf<StreamRef, HttpUrl>()
-        val streams = detail.streams?.let { spec ->
-            documents[spec.from]?.let { streamLines(rule, spec, it, mediaId, targets) }
-        }.orEmpty()
-        RuleDetailExtraction(
-            MediaDetail(rule.sourceId, mediaId, title, detailValue(detail.code), cover, detailValue(detail.date),
-                actorNames = (detailValues(detail.actorNames) + actors.map { it.name }).distinct(),
-                magnets = magnets, streams = streams, actors = actors),
-            targets,
-        )
+        MediaDetail(rule.sourceId, mediaId, title, detailValue(detail.code), cover, detailValue(detail.date),
+            actorNames = (detailValues(detail.actorNames) + actors.map { it.name }).distinct(),
+            magnets = magnets, actors = actors)
     }
 
     fun additionalRequests(
@@ -112,7 +102,7 @@ internal class RuleEngine(
 
     suspend fun fetchDetail(
         rule: RuleV1, plannedUrl: HttpUrl, mediaId: String, code: String? = null,
-    ): SourceResult<RuleDetailExtraction> {
+    ): SourceResult<MediaDetail> {
         val stack = network ?: return SourceResult.Failure(SourceError.Blocked("规则网络未初始化"))
         if (RuleAccessMode.OKHTTP !in rule.access.html) {
             return SourceResult.Failure(SourceError.Blocked("该规则未启用 HTTP 详情访问"))
@@ -152,10 +142,9 @@ internal class RuleEngine(
         } else rawId
         val title = reader.field(node, list.fields["title"]) ?: return null
         val count = reader.field(node, list.fields["magnetHint"])?.toIntOrNull()?.takeIf { it >= 0 }
-        val online = reader.field(node, list.fields["onlineHint"]).asBoolean()
         return DiscoverFeedItem(rule.sourceId, id, title, code = reader.field(node, list.fields["code"]),
             cover = reader.field(node, list.fields["cover"])?.let { cover(rule, url, it) },
-            availability = ResourceAvailability(count, online),
+            availability = ResourceAvailability(count),
             uniqueMagnet = reader.field(node, list.fields["magnetUri"])?.takeIf { shortMagnet(it) != null },
         )
     }
@@ -183,37 +172,6 @@ internal class RuleEngine(
             hash, setOf(rule.sourceId), field("seeders")?.replace(",", "")?.toIntOrNull()?.takeIf { it >= 0 },
             title, magnetEpochDay(date), code,
         )
-    }
-
-    private fun streamLines(
-        rule: RuleV1, config: RuleStreams, doc: RuleDocument, mediaId: String, targets: MutableMap<StreamRef, HttpUrl>,
-    ): List<StreamLine> {
-        fun episode(raw: String, label: String, id: String, number: Int? = null, title: String? = null): StreamEpisode? {
-            val url = resourceUrl(rule, doc.url, raw) ?: return null
-            val ref = StreamRef("stream.${UUID.randomUUID()}")
-            targets[ref] = url
-            return StreamEpisode(id, StreamCandidate(label, ref, config.sniff), number, title)
-        }
-        config.regex?.let {
-            val entries = regex.find(it, doc.raw, true).distinct().mapIndexedNotNull { index, raw ->
-                episode(raw, "第 ${index + 1} 集", "$mediaId-${index + 1}", index + 1)
-            }
-            return if (entries.isEmpty()) emptyList() else listOf(StreamLine("默认线路", entries))
-        }
-        val lines = config.lines ?: return emptyList()
-        return doc.root.select(lines.item).mapIndexedNotNull { lineIndex, line ->
-            val name = reader.field(line, lines.name) ?: "线路 ${lineIndex + 1}"
-            val episodes = line.select(lines.episodes.item).mapIndexedNotNull { index, row ->
-                val fields = lines.episodes.fields
-                val raw = reader.field(row, fields["url"]) ?: return@mapIndexedNotNull null
-                val title = reader.field(row, fields["title"])
-                val label = reader.field(row, fields["label"]) ?: title ?: "第 ${index + 1} 集"
-                val number = reader.field(row, fields["number"])?.toIntOrNull()
-                val id = reader.field(row, fields["mediaId"]) ?: "$mediaId-${lineIndex + 1}-${index + 1}"
-                episode(raw, label, id, number, title)
-            }
-            if (episodes.isEmpty()) null else StreamLine(name, episodes)
-        }
     }
 
     private fun cover(rule: RuleV1, url: HttpUrl, raw: String): CoverRef? =

@@ -1,6 +1,5 @@
 package com.btplayer.app.engine.source
 
-import com.btplayer.app.domain.FeedKind
 import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.assertEquals
@@ -45,15 +44,12 @@ class RuleEngineTest {
         assertEquals("First", list.items.first().title)
         assertEquals("https://media.example/first.jpg", list.items.first().cover?.url)
         assertEquals(3, list.items.first().availability.magnetCount)
-        assertEquals(true, list.items.first().availability.online)
         assertEquals(null, list.items[1].availability.magnetCount)
         check(list.hasMore)
-        check(!rule.capabilities().supportsFeed(FeedKind.DAILY) && rule.capabilities().ranks.isEmpty())
     }
 
-    fun extractsDetailActorsMagnetsAndTwoLevelStreams() {
-        val result = value(RuleEngine().extractDetail(detailHtml, parseRule(defaultRule), site, "1"))
-        val media = result.media
+    fun extractsDetailActorsAndMagnets() {
+        val media = value(RuleEngine().extractDetail(detailHtml, parseRule(defaultRule), site, "1"))
         assertEquals("First", media.title)
         assertEquals("ABC-123", media.code)
         assertEquals(listOf("Lin"), media.actorNames)
@@ -64,10 +60,6 @@ class RuleEngineTest {
         assertEquals(magnetEpochDay("2026-1-5"), candidate.epochDay)
         assertEquals(listOf("HD"), candidate.tags)
         assertEquals(12, candidate.seeders)
-        assertEquals(listOf("Line A", "Line B"), media.streams.map { it.name })
-        val episode = media.streams.first().episodes.single()
-        assertEquals("https://media.example/live/1.m3u8", result.streamTargets[episode.stream.ref]?.toString())
-        check(!episode.stream.ref.opaqueId.contains("https"))
     }
 
     fun extractsJsonMagnetRowsAndActorsByEndpoint() {
@@ -99,7 +91,7 @@ class RuleEngineTest {
             is SourceResult.Failure)
         val detail = value(engine.extractDetail(detailHtml, rule, site, "1",
             mapOf("ajax" to RuleResponseDocument(detailHtml, request.url))))
-        assertEquals(1, detail.media.magnets.size)
+        assertEquals(1, detail.magnets.size)
         val bad = spec.replace("/more?v=", "//other.example/?v=")
         assertThrows<RuleInvalid> { parseRule(defaultRule.replace("DETAIL_REQUESTS", bad)) }
         val tooMany = """"requests":[{"name":"a","path":"/a"},{"name":"b","path":"/b"},{"name":"c","path":"/c"}],"""
@@ -125,20 +117,18 @@ private val defaultRule = """
  "schema":1,"sourceId":"media.example/sample","name":"Sample","revision":"1","kinds":["media"],
  "origin":{"repo":"https://example.com/rules","commit":"${"a".repeat(40)}","license":"MIT"},
  "domains":{"candidates":["https://media.example"]},
- "access":{"html":["OKHTTP"],"media":["DIRECT"]},
+ "access":{"html":["OKHTTP"]},
  "endpoints":{"search":{"path":"/search?q={query}","list":"works"},"detail":{"path":"/view/{mediaId}"}},
  "lists":{"works":{"item":"article.entry","fields":{
    "mediaId":{"xpath":".//a","attr":"data-id","regex":"ID_CAPTURE"},
    "title":{"xpath":".//a","text":true},"cover":{"sel":"img","attr":"src"},
-   "magnetHint":{"sel":"small"},"onlineHint":{"sel":"i"}},"hasMore":{"sel":"a.next"}}},
+   "magnetHint":{"sel":"small"}},"hasMore":{"sel":"a.next"}}},
  "detail":{
    DETAIL_REQUESTS
    "title":{"sel":"h1"},"code":{"sel":"b"},
    "actors":{"item":"a.actor","fields":{"name":{"xpath":"."},"actorKey":{"xpath":".","attr":"data-id"}}},
    "magnets":{MAGNET_FROM"item":"tr.magnet","fields":{"uri":{"sel":"a","attr":"href"},"size":{"sel":".size"},
-       "date":{"sel":".date"},"seeders":{"sel":".seeds"},"tags":{"sel":".tag","all":true}}},
-   "streams":{"lines":{"item":{"xpath":"//section[@class='line']"},"name":{"xpath":".//h2"},
-       "episodes":{"item":{"xpath":".//a"},"fields":{"url":{"xpath":".","attr":"href"},"title":{"xpath":"."}}}}}
+       "date":{"sel":".date"},"seeders":{"sel":".seeds"},"tags":{"sel":".tag","all":true}}}
  }
 }
 """.trimIndent()
@@ -160,7 +150,7 @@ private val magnetRule = """
 """.trimIndent()
 
 private const val listHtml = """
-<article class="entry"><a data-id="id:1">First</a><img src="/first.jpg"><small>3</small><i>yes</i></article>
+<article class="entry"><a data-id="id:1">First</a><img src="/first.jpg"><small>3</small></article>
 <article class="entry"><a data-id="id:2">Second</a></article><a class="next" href="/next">Next</a>
 """
 
@@ -168,6 +158,4 @@ private val detailHtml = """
 <h1>First</h1><b>ABC-123</b><a class="actor" data-id="lin">Lin</a>
 <table><tr class="magnet"><td><a href="magnet:?xt=urn:btih:${"a".repeat(40)}">Magnet</a></td>
 <td class="size">1.5 GiB</td><td class="date">2026/1/5</td><td class="seeds">12</td><td class="tag">HD</td></tr></table>
-<section class="line"><h2>Line A</h2><a href="/live/1.m3u8">Episode One</a></section>
-<section class="line"><h2>Line B</h2><a href="https://cdn.example/episode.m3u8">Mirror</a></section>
 """.trimIndent()

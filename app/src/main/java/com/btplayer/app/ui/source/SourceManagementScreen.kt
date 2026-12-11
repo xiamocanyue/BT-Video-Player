@@ -275,13 +275,8 @@ private fun SourceCard(
 
 private fun SourceCapabilities.labels() = buildList {
     if (search) add("搜索")
-    if (daily) add("每日更新")
-    if (FeedKind.RANK_DAY in ranks) add("日榜")
-    if (FeedKind.RANK_WEEK in ranks) add("周榜")
-    if (FeedKind.RANK_MONTH in ranks) add("月榜")
     if (detail) add("详情")
     if (magnets) add("本源磁力")
-    if (onlineStreams) add("在线流")
     if (actorSearch) add("演员搜索")
     if (actorWorks) add("演员作品")
     if (magnetSearch) add("磁力搜索")

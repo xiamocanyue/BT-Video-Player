@@ -4,7 +4,7 @@ import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.btplayer.app.core.model.ActorCandidate
-import com.btplayer.app.core.model.SharePayload
+import com.btplayer.app.core.model.MediaRef
 import com.btplayer.app.core.model.shortMagnet
 import com.btplayer.app.domain.*
 import com.btplayer.app.ui.search.DiscoverPager
@@ -62,7 +62,7 @@ internal data class SourceDetailState(
 )
 
 internal class MediaRouteViewModel(
-    private val ref: SharePayload.SourceMedia?,
+    private val ref: MediaRef?,
     private val api: DiscoverApi,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(SourceDetailState())

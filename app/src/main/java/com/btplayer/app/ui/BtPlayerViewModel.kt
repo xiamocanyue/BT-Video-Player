@@ -7,21 +7,20 @@ import androidx.lifecycle.viewModelScope
 import com.btplayer.app.BtPlayerApp
 import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.DiscoverFeedItem
-import com.btplayer.app.core.model.FollowedActorItem
 import com.btplayer.app.core.model.PlaybackHistoryItem
 import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.RetentionIntent
-import com.btplayer.app.core.model.SharePayload
+import com.btplayer.app.core.model.MediaRef
 import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.model.TorrentHashAlias
 import com.btplayer.app.core.model.TorrentLifecycle
 import com.btplayer.app.core.model.UserRunIntent
 import com.btplayer.app.core.storage.HashNormalizer
-import com.btplayer.app.data.db.FollowedActorEntity
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.settings.AppSettings
+import com.btplayer.app.domain.FeedPage
 import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.SubscriptionPreview
 import com.btplayer.app.ui.detail.MediaRouteViewModel
@@ -36,11 +35,11 @@ import com.btplayer.app.domain.TorrentInput
 import com.btplayer.app.domain.TorrentParseState
 import com.btplayer.app.ui.detail.MediaExportHelper
 import com.btplayer.app.ui.detail.isDetailVideo
-import com.btplayer.app.ui.search.DiscoverFeedTab
 import com.btplayer.app.ui.search.DiscoverPager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -73,10 +72,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         .map { entities -> entities.mapNotNull(::toHistoryItem) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val followedActors: StateFlow<List<FollowedActorItem>> = container.followedActors.observeAll()
-        .map { entities -> entities.map(::toActorItem) }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
     internal val sourceCatalog = container.sourceCatalog
 
     val previewState: StateFlow<PreviewState> = container.previewEngine.state
@@ -98,17 +93,13 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val _initialMagnetText = MutableStateFlow("")
     val initialMagnetText: StateFlow<String> = _initialMagnetText.asStateFlow()
 
-    private val _selectedDiscoverTab = MutableStateFlow(DiscoverFeedTab.DAILY)
-    val selectedDiscoverTab: StateFlow<DiscoverFeedTab> = _selectedDiscoverTab.asStateFlow()
-
     private val _discoverQuery = MutableStateFlow<String?>(null)
     val discoverQuery = _discoverQuery.asStateFlow()
     internal val discoverPager = DiscoverPager(viewModelScope) { page ->
         val query = _discoverQuery.value
-        if (query == null) container.discover.feed(_selectedDiscoverTab.value.kind, page)
-        else container.discover.search(query, page)
+        if (query == null) flowOf(FeedPage(emptyList())) else container.discover.search(query, page)
     }
-    private val mediaRoutes = RouteHandoffs<SharePayload.SourceMedia>()
+    private val mediaRoutes = RouteHandoffs<MediaRef>()
     private val actorRoutes = RouteHandoffs<ActorCandidate>()
     private var lastSourceVersions: List<Pair<String, String>>? = null
 
@@ -464,13 +455,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         return if (header.isNotBlank()) "$header\n$shortMagnet" else shortMagnet
     }
 
-    fun selectDiscoverTab(tab: DiscoverFeedTab) {
-        if (_selectedDiscoverTab.value == tab && _discoverQuery.value == null) return
-        _selectedDiscoverTab.value = tab
-        _discoverQuery.value = null
-        refreshDiscover()
-    }
-
     fun submitDiscoverSearch(query: String) {
         val trimmed = query.trim()
         if (trimmed.startsWith("magnet:?", ignoreCase = true)) {
@@ -478,22 +462,22 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             return
         }
         _discoverQuery.value = trimmed.takeIf { it.isNotEmpty() }
-        refreshDiscover()
+        refreshSearch()
     }
 
-    fun refreshDiscover() {
+    fun refreshSearch() {
         discoverPager.refresh()
     }
 
-    internal fun ensureDiscover(sourceVersions: List<Pair<String, String>>) {
+    internal fun ensureSearch(sourceVersions: List<Pair<String, String>>) {
         if (lastSourceVersions == sourceVersions) return
         lastSourceVersions = sourceVersions
-        refreshDiscover()
+        refreshSearch()
     }
 
     // Keep source-specific references in memory and pass only an opaque key to Navigation.
     internal fun mediaRouteKey(item: DiscoverFeedItem): String {
-        val ref = SharePayload.SourceMedia(item.sourceId, item.stableMediaId)
+        val ref = MediaRef(item.sourceId, item.stableMediaId)
         return UUID.randomUUID().toString().also { mediaRoutes.put(it, ref) }
     }
 
@@ -504,18 +488,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     internal fun actorRoute(key: String?) = ActorRouteViewModel(actorRoutes.take(key), container.discover)
     internal suspend fun confirmSourceSubscription(preview: SubscriptionPreview) =
         viewModelScope.async { sourceCatalog.confirmSubscription(preview) }.await()
-
-    fun refreshFollowedActors() {
-        emitMessage("关注演员刷新将在 Phase 3 接入")
-    }
-
-    fun unfollowActor(actor: FollowedActorItem) {
-        viewModelScope.launch {
-            runAction("已取消关注 ${actor.displayName}") {
-                container.followedActors.unfollow(actor.sourceId, actor.actorKey)
-            }
-        }
-    }
 
     fun updateSettings(transform: (AppSettings) -> AppSettings) {
         viewModelScope.launch {
@@ -626,8 +598,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
                 val key = PlaybackMediaKey.parse(entity.mediaKey) as? PlaybackMediaKey.Local ?: return null
                 PlaybackTarget.Local(key.importId, Uri.parse(entity.localUri))
             }
-            entity.sourceId != null && entity.stableMediaId != null ->
-                PlaybackTarget.Online(entity.sourceId, entity.stableMediaId)
             else -> return null
         }
         return PlaybackHistoryItem(
@@ -640,14 +610,4 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         )
     }
 
-    private fun toActorItem(entity: FollowedActorEntity): FollowedActorItem = FollowedActorItem(
-        sourceId = entity.sourceId,
-        actorKey = entity.actorKey,
-        displayName = entity.displayName,
-        profileRef = entity.profileRef,
-        avatarRef = entity.avatarRef,
-        lastSeenReleaseId = entity.lastSeenReleaseId,
-        latestObservedReleaseId = entity.latestObservedReleaseId,
-        lastCheckedAt = entity.lastCheckedAt,
-    )
 }

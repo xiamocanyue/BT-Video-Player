@@ -1,6 +1,11 @@
 package com.btplayer.app.engine.source
 
-import kotlinx.serialization.json.*
+import java.security.MessageDigest
+import java.util.HexFormat
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.snakeyaml.engine.v2.api.Load
 import org.snakeyaml.engine.v2.api.LoadSettings
@@ -17,77 +22,6 @@ private val keyword = Regex("""\{\{\s*\.Keywords\s*}}""")
 private val conditional = Regex("""\{\{\s*if\s+\.Keywords\s*}}([\s\S]*?)\{\{\s*else\s*}}([\s\S]*?)\{\{\s*end\s*}}""")
 private val configValue = Regex("""\{\{\s*\.Config\.([A-Za-z0-9_-]+)\s*}}""")
 internal const val IMPORT_CODE_CAPTURE = """(?i)\b([a-z]{2,12}(?:-[a-z]{2,10})?-[0-9]{2,9})\b"""
-
-private fun relativeXpath(value: String): String = when {
-    value.startsWith('/') -> ".$value"
-    else -> value
-}
-
-private fun xpath(value: String, attr: String? = null, root: Boolean = false): RuleSelector {
-    val exact = value.removeSuffix("/text()").removeSuffix("/@href")
-    return RuleSelector(xpath = if (root) exact else relativeXpath(exact),
-        attr = attr ?: if (value.endsWith("/@href")) "href" else null)
-}
-
-internal fun importKazumi(file: String, bytes: ByteArray, origin: RuleOrigin): ImportResult {
-    if (bytes.size > MAX_RULE_BYTES) return ImportResult(file, skipped = "规则文件超限")
-    val input = runCatching { Json.parseToJsonElement(bytes.toString(Charsets.UTF_8)).jsonObject }.getOrNull()
-        ?: return ImportResult(file, skipped = "JSON 格式无效")
-    fun field(name: String) = (input[name] as? JsonPrimitive)?.contentOrNull.orEmpty()
-    if (field("deprecated") == "true") return ImportResult(file, skipped = "deprecated: true")
-    val supported = setOf("api", "type", "name", "version", "baseURL", "searchURL", "searchList", "searchName",
-        "searchResult", "chapterRoads", "chapterResult", "useWebview", "muliSources", "userAgent",
-        "referer", "searchMode", "chapterMode", "deprecated")
-    val manual = (input.keys - supported).sorted()
-    val modes = listOf(field("searchMode"), field("chapterMode"))
-    if (modes.any { it.isNotEmpty() && it != "xpath" } || field("usePost") == "true" ||
-        field("useLegacyParser") == "true" || field("useWebview") != "true") {
-        return ImportResult(file, manual = manual + listOf("searchMode/chapterMode/usePost/useWebview"),
-            skipped = "需要 API、POST、旧解析器或非嗅探播放器适配")
-    }
-    if (((input["antiCrawlerConfig"] as? JsonObject)?.get("enabled") as? JsonPrimitive)?.booleanOrNull == true) {
-        return ImportResult(file, manual = manual, skipped = "需要单独评审反爬配置")
-    }
-    val fields = listOf("name", "version", "baseURL", "searchURL", "searchList", "searchName", "searchResult",
-        "chapterRoads", "chapterResult")
-    val missing = fields.filter { field(it).isBlank() }
-    if (missing.isNotEmpty()) return ImportResult(file, manual = missing, skipped = "必需 XPath 字段缺失")
-    val base = field("baseURL").toHttpUrlOrNull()
-    val search = field("searchURL").toHttpUrlOrNull()
-    if (base == null || search == null || !base.isHttps || base.host != search.host || base.port != search.port ||
-        "@keyword" !in field("searchURL")) return ImportResult(file, skipped = "搜索地址需要人工确认")
-    val referer = field("referer").takeIf(String::isNotBlank)?.toHttpUrlOrNull()
-    if (referer != null && (base.host != referer.host || base.port != referer.port || !referer.isHttps)) {
-        return ImportResult(file, manual = manual + "referer", skipped = "Referer 地址跨源")
-    }
-    val path = search.encodedPath + (search.encodedQuery?.let { "?$it" } ?: "")
-    val root = base.newBuilder().encodedPath("/").query(null).fragment(null).build().toString()
-    val rule = RuleV1(
-        1, "kazumi/${file.removeSuffix(".json").lowercase()}", field("version"), field("name"),
-        setOf(RuleKind.MEDIA), origin, RuleDomains(listOf(root)),
-        RuleAccess(setOf(RuleAccessMode.OKHTTP, RuleAccessMode.WEBVIEW_SESSION),
-            media = setOf(RuleAccessMode.GATEWAY)),
-        RuleHeaders(field("userAgent").ifBlank { "default" }, referer?.encodedPath?.let { "{origin}$it" }),
-        endpoints = mapOf("search" to RuleEndpoint(path.replace("@keyword", "{query}").replace("%40keyword", "{query}"), "works"),
-            "detail" to RuleEndpoint("/", fromMediaLink = true)),
-        lists = mapOf("works" to RuleList(xpath(field("searchList"), root = true), mapOf(
-            "mediaId" to xpath(field("searchResult"), "href"),
-            "title" to xpath(field("searchName")),
-        ))),
-        detail = RuleDetail(
-            title = RuleSelector(xpath = "//title"),
-            streams = RuleStreams(sniff = true, lines = RuleStreamLines(
-                item = xpath(field("chapterRoads"), root = true),
-                episodes = RuleList(xpath(field("chapterResult")), mapOf(
-                    "url" to RuleSelector(xpath = ".", attr = "href"),
-                    "title" to RuleSelector(xpath = "."),
-                )),
-            )),
-        ),
-    )
-    return verified(file, rule, listOf("搜索路径与 XPath", "同源作品链接", "线路 → 集，标记浏览器嗅探"),
-        manual + "详情标题取 HTML title，分组未提供名称时按顺序编号")
-}
 
 private val yamlSettings = LoadSettings.builder().setAllowDuplicateKeys(false).setMaxAliasesForCollections(0)
     .setCodePointLimit(MAX_RULE_BYTES).build()
@@ -122,9 +56,9 @@ internal fun importCardigann(file: String, bytes: ByteArray, origin: RuleOrigin)
     }.toMap()
     val inputs = search["inputs"].asMap() + raw["inputs"].asMap()
     val hasConditional = (listOf(path) + inputs.values.map { it.toString() }).any(conditional::containsMatchIn)
-    val searchPath = cardigannPath(path, inputs, true, values)
-    val dailyPath = if (hasConditional) cardigannPath(path, inputs, false, values) else null
-    if (searchPath == null || (hasConditional && dailyPath == null)) {
+    val searchPath = cardigannPath(path, inputs, values)
+    if (hasConditional) manual += "search.paths/inputs 的 else 分支（未转换）"
+    if (searchPath == null) {
         return ImportResult(file, manual = manual + "search.paths/inputs 模板表达式", skipped = "需要人工转写查询分支")
     }
     if ("{{" in rowSelector) return ImportResult(file, manual = manual + "rows.selector", skipped = "列表选择器包含动态模板")
@@ -163,23 +97,20 @@ internal fun importCardigann(file: String, bytes: ByteArray, origin: RuleOrigin)
     val publisher = if (origin.repo.endsWith("/Indexers")) "prowlarr" else "jackett"
     val rule = RuleV1(1, "$publisher/$id", origin.commit.take(12), input["name"]?.toString() ?: id, setOf(RuleKind.MAGNET),
         origin, RuleDomains(originHosts), RuleAccess(setOf(RuleAccessMode.OKHTTP)),
-        endpoints = buildMap {
-            put("search", RuleEndpoint(searchPath, "magnets", format))
-            dailyPath?.let { put("daily", RuleEndpoint(it, "magnets", format)) }
-        }, lists = mapOf("magnets" to RuleList(rowsSelect, mapped)))
+        endpoints = mapOf("search" to RuleEndpoint(searchPath, "magnets", format)), lists = mapOf("magnets" to RuleList(rowsSelect, mapped)))
     return verified(file, rule, rule.endpoints.keys.toList() + mapped.keys, manual)
 }
 
 internal fun cardigannPath(
-    rawPath: String, inputs: Map<String, Any?>, hasKeywords: Boolean, defaults: Map<String, String> = emptyMap(),
+    rawPath: String, inputs: Map<String, Any?>, defaults: Map<String, String> = emptyMap(),
 ): String? {
     fun expand(value: String): String? {
         var missing = false
-        val branches = conditional.replace(value) { it.groupValues[if (hasKeywords) 1 else 2] }
+        val branches = conditional.replace(value) { it.groupValues[1] }
         val configured = configValue.replace(branches) { token ->
             defaults[token.groupValues[1]] ?: run { missing = true; "" }
         }
-        val normalized = keyword.replace(configured, if (hasKeywords) "{query}" else "")
+        val normalized = keyword.replace(configured, "{query}")
         return normalized.takeUnless { missing || "{{" in it || "}}" in it }
     }
     val path = expand(rawPath)?.takeUnless { "://" in it || it.startsWith("//") } ?: return null
@@ -193,8 +124,16 @@ private fun Any?.asMap(): Map<String, Any?> = (this as? Map<*, *>).orEmpty().ent
 
 internal fun verified(file: String, rule: RuleV1, mapped: List<String>, manual: List<String>): ImportResult =
     try {
-        RuleCodec.decode(RuleCodec.encode(rule).toByteArray(Charsets.UTF_8))
-        ImportResult(file, rule, mapped, manual.distinct())
+        val fields = Json.parseToJsonElement(RuleCodec.encode(rule)).jsonObject
+        val content = JsonObject(fields - "revision").toString().encodeToByteArray()
+        val digest = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content))
+        val commit = rule.origin.commit.take(12)
+        // Preserve the already published byte-for-byte rule while its content stays identical.
+        val revision = if (rule.sourceId == "jackett/sukebeinyaasi" &&
+            digest == "5bcb6200b3c1e096c2b63a6da42726a550211d9c9d2163fbf626ac79e554d9ca"
+        ) commit else "$commit-${digest.take(8)}"
+        val stamped = JsonObject(fields + ("revision" to JsonPrimitive(revision)))
+        ImportResult(file, RuleCodec.decode(stamped.toString().encodeToByteArray()), mapped, manual.distinct())
     } catch (error: RuleInvalid) {
         ImportResult(file, manual = manual, skipped = error.message ?: "规则校验失败")
     }

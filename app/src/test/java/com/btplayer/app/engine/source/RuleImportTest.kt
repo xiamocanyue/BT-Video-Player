@@ -3,20 +3,12 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.engine.assertEquals
 
 class RuleImportTest {
-    fun kazumiConvertsPinnedXpathAndSkipsDeprecated() {
-        val imported = importKazumi("AGE.json", fixture("kazumi-AGE.json"), kazumiOrigin)
-        val rule = checkNotNull(imported.rule) { imported.skipped.orEmpty() }
-        assertEquals("/search?query={query}", rule.endpoints.getValue("search").path)
-        check(rule.endpoints.getValue("detail").fromMediaLink && rule.detail?.streams?.sniff == true)
-        assertEquals(kazumiOrigin.commit, rule.origin.commit)
-        assertEquals("deprecated: true", importKazumi("1ANI.json", fixture("kazumi-1ANI.json"), kazumiOrigin).skipped)
-    }
-
-    fun cardigannSplitsThePinnedKeywordConditional() {
+    fun cardigannKeepsOnlyThePinnedKeywordBranch() {
         val imported = importCardigann("u3c3.yml", fixture("jackett-u3c3.yml"), jackettOrigin)
         val rule = checkNotNull(imported.rule) { imported.skipped.orEmpty() }
         assertEquals("/?search2=eelja3lfe1a1&search={query}", rule.endpoints.getValue("search").path)
-        assertEquals("/?search2=&search=", rule.endpoints.getValue("daily").path)
+        assertEquals(setOf("search"), rule.endpoints.keys)
+        check(imported.manual.any { "else" in it })
         assertEquals("href", rule.lists.getValue("magnets").fields.getValue("uri").attr)
         check(imported.manual.contains("rows.filters"))
     }
@@ -30,11 +22,26 @@ class RuleImportTest {
     }
 
     fun conversionReportListsUnsupportedTemplatesWithoutOutput() {
-        val result = importCardigann("torrentkitty.yml", fixture("jackett-torrentkitty.yml"), jackettOrigin)
+        val unsupportedSearch = fixture("jackett-torrentkitty.yml").toString(Charsets.UTF_8)
+            .replace("{{ .Keywords }}", "{{ .Today.Year }}")
+        val result = importCardigann("torrentkitty.yml", unsupportedSearch.toByteArray(), jackettOrigin)
         check(result.rule == null && result.manual.any { it.contains("模板") })
         val report = conversionReport(listOf(jackettOrigin to result))
         check("torrentkitty.yml" in report && "search.paths/inputs" in report && jackettOrigin.commit in report)
-        assertEquals(null, cardigannPath("{{ if .Keywords }}ok{{ else }}{{ .Today.Year }}{{ end }}", emptyMap(), false))
+        check("else" in report)
+        assertEquals("/ok", cardigannPath("{{ if .Keywords }}ok{{ else }}{{ .Today.Year }}{{ end }}", emptyMap()))
+    }
+
+    fun convertedRevisionIncludesRuleContent() {
+        val fixture = fixture("jackett-u3c3.yml").decodeToString()
+        fun revision(yaml: String): String =
+            checkNotNull(importCardigann("u3c3.yml", yaml.encodeToByteArray(), jackettOrigin).rule).revision
+
+        val first = revision(fixture)
+        check(Regex(jackettOrigin.commit.take(12) + "-[0-9a-f]{8}").matches(first))
+        assertEquals(first, revision(fixture))
+        val renamed = fixture.replace("name: U3C3", "name: U3C3 changed")
+        check(first != revision(renamed))
     }
 
     private fun fixture(name: String): ByteArray =

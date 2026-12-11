@@ -72,33 +72,6 @@ interface PlaybackHistoryDao {
 }
 
 @Dao
-interface FollowedActorDao {
-    @Query("SELECT * FROM followed_actors ORDER BY displayName, sourceId, actorKey")
-    fun observeAll(): Flow<List<FollowedActorEntity>>
-
-    @Insert
-    suspend fun insert(actor: FollowedActorEntity)
-
-    @Query("DELETE FROM followed_actors WHERE sourceId = :sourceId AND actorKey = :actorKey")
-    suspend fun unfollow(sourceId: String, actorKey: String): Int
-
-    @Query("""
-        UPDATE followed_actors
-        SET latestObservedReleaseId = COALESCE(:releaseId, latestObservedReleaseId), lastCheckedAt = :checkedAt
-        WHERE sourceId = :sourceId AND actorKey = :actorKey
-        AND (lastCheckedAt IS NULL OR lastCheckedAt <= :checkedAt)
-    """)
-    suspend fun recordObservation(sourceId: String, actorKey: String, releaseId: String?, checkedAt: Long): Int
-
-    @Query("""
-        UPDATE followed_actors SET lastSeenReleaseId = :releaseId
-        WHERE sourceId = :sourceId AND actorKey = :actorKey
-        AND latestObservedReleaseId = :releaseId
-    """)
-    suspend fun markSeen(sourceId: String, actorKey: String, releaseId: String): Int
-}
-
-@Dao
 interface SourceRuleDao {
     @Query("SELECT * FROM source_rules ORDER BY sourceId")
     fun observeAll(): Flow<List<SourceRuleEntity>>

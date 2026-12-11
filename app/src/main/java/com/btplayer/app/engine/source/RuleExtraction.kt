@@ -66,7 +66,7 @@ private class DeadlineChars(
     override fun toString(): String { check(); return text.substring(start, end) }
 }
 
-internal class RuleDocument private constructor(val raw: String, val url: HttpUrl, val root: RuleNode) {
+internal class RuleDocument private constructor(val url: HttpUrl, val root: RuleNode) {
     companion object {
         fun parse(input: String, url: HttpUrl, format: RuleFormat): RuleDocument {
             val bounded = limitRuleDocument(input)
@@ -74,7 +74,7 @@ internal class RuleDocument private constructor(val raw: String, val url: HttpUr
                 RuleFormat.HTML -> RuleNode.Html(Jsoup.parse(bounded, url.toString()))
                 RuleFormat.JSON -> RuleNode.Structured(Json.parseToJsonElement(bounded))
             }
-            return RuleDocument(bounded, url, root)
+            return RuleDocument(url, root)
         }
     }
 }

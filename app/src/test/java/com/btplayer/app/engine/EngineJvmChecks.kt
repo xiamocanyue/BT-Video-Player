@@ -5,6 +5,7 @@ import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWind
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 
 import com.btplayer.app.core.model.ShortMagnetTest
+import com.btplayer.app.data.db.Migration2To3Test
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
@@ -101,14 +102,16 @@ object EngineJvmChecks {
             RuleEngineTest()::rejectsOversizedRegexAndCssRegexBypasses,
             RuleEngineTest()::rejectsIllegalTemplatesAndEncodesValues,
             RuleEngineTest()::extractsHtmlListUsingCssAndXpathAndKeepsUnknownHints,
-            RuleEngineTest()::extractsDetailActorsMagnetsAndTwoLevelStreams,
+            RuleEngineTest()::extractsDetailActorsAndMagnets,
             RuleEngineTest()::extractsJsonMagnetRowsAndActorsByEndpoint,
             RuleEngineTest()::additionalRequestsEncodeExtractedValuesAndRejectForeignHosts,
             RuleEngineTest()::regexDeadlineMapsToRuleBroken,
-            RuleImportTest()::kazumiConvertsPinnedXpathAndSkipsDeprecated,
-            RuleImportTest()::cardigannSplitsThePinnedKeywordConditional,
+            RuleImportTest()::cardigannKeepsOnlyThePinnedKeywordBranch,
             RuleImportTest()::cardigannUsesPinnedProwlarrDefaults,
             RuleImportTest()::conversionReportListsUnsupportedTemplatesWithoutOutput,
+            RuleImportTest()::convertedRevisionIncludesRuleContent,
+            Migration2To3Test()::rebuildsHistoryAndPreservesOfflineData,
+            Migration2To3Test()::upgradesFromOneThroughThree,
         )
         tests.forEach { test ->
             test()

@@ -3,7 +3,6 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.domain.BrowserRequest
 import com.btplayer.app.domain.DetailResult
 import com.btplayer.app.domain.DiscoverApi
-import com.btplayer.app.domain.FeedKind
 import com.btplayer.app.domain.FeedPage
 import com.btplayer.app.domain.MagnetPage
 import com.btplayer.app.domain.MediaDetail
@@ -25,7 +24,6 @@ internal object NoOpSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSear
     private val failure = SourceResult.Failure(unavailable)
     override val sources = MutableStateFlow(emptyList<SourceSummary>()).asStateFlow()
 
-    override fun feed(kind: FeedKind, page: Int) = flowOf(FeedPage(emptyList()))
     override fun search(query: String, page: Int) = flowOf(FeedPage(emptyList()))
     override fun actorWorks(sourceId: String, actorKey: String, page: Int) = flowOf(FeedPage(emptyList()))
     override fun magnetsFor(detail: MediaDetail) = flowOf(MagnetPage(emptyList()))

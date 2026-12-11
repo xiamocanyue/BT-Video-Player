@@ -22,16 +22,7 @@ sealed interface PlaybackMediaKey {
         override val encoded: String get() = "LOCAL:$importId"
     }
 
-    data class Online(val sourceId: String, val stableMediaId: String) : PlaybackMediaKey {
-        init {
-            require(sourceId.isNotBlank() && stableMediaId.isNotBlank())
-        }
-
-        override val encoded: String get() = "ONLINE:${sourceId.length}:$sourceId:$stableMediaId"
-    }
-
     companion object {
-        /** The source length is measured in UTF-16 code units, matching Kotlin String.length. */
         fun parse(encoded: String): PlaybackMediaKey? {
             val body = encoded.substringAfter(':', "")
             val key = try {
@@ -41,12 +32,6 @@ sealed interface PlaybackMediaKey {
                         body.substringAfter(':', "").toIntOrNull() ?: return null,
                     )
                     "LOCAL" -> Local(body)
-                    "ONLINE" -> {
-                        val length = body.substringBefore(':').toIntOrNull() ?: return null
-                        val payload = body.substringAfter(':', "")
-                        if (length !in 1 until payload.lastIndex || payload[length] != ':') return null
-                        Online(payload.substring(0, length), payload.substring(length + 1))
-                    }
                     else -> return null
                 }
             } catch (_: IllegalArgumentException) {
@@ -68,14 +53,6 @@ sealed interface PlaybackTarget {
         override val mediaKey = PlaybackMediaKey.Local(importId)
     }
 
-    /** Resolve a fresh URL from the source rule when opening this target. */
-    data class Online(
-        val sourceId: String,
-        val stableMediaId: String,
-        val streamRef: StreamRef? = null,
-    ) : PlaybackTarget {
-        override val mediaKey = PlaybackMediaKey.Online(sourceId, stableMediaId)
-    }
 }
 
 data class PlaybackHistoryItem(

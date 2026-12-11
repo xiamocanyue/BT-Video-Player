@@ -30,29 +30,19 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.shortMagnet
-import com.btplayer.app.domain.FeedKind
 import com.btplayer.app.domain.SourceError
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
 import com.btplayer.app.ui.home.ParseAction
 import kotlinx.coroutines.flow.first
 
-enum class DiscoverFeedTab(val label: String, val kind: FeedKind) {
-    DAILY("每日更新", FeedKind.DAILY),
-    RANK_DAY("日榜", FeedKind.RANK_DAY),
-    RANK_WEEK("周榜", FeedKind.RANK_WEEK),
-    RANK_MONTH("月榜", FeedKind.RANK_MONTH),
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchRankScreen(
     page: DiscoverPageState,
     activeSourceCount: Int,
-    selectedTab: DiscoverFeedTab,
     submittedQuery: String?,
     sourceName: (String) -> String,
-    onSelectTab: (DiscoverFeedTab) -> Unit,
     onSearchSubmit: (String) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
@@ -93,21 +83,15 @@ internal fun SearchRankScreen(
             keyboardActions = KeyboardActions(onSearch = { submit() }),
             modifier = Modifier.fillMaxWidth(),
         )
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(DiscoverFeedTab.entries) { tab ->
-                    FilterChipPill(tab.label, selected = submittedQuery == null && selectedTab == tab,
-                        onClick = { onSelectTab(tab) })
-                }
-            }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             ListGridViewToggle(isGrid = isGrid, onToggle = { isGrid = it })
         }
         PullToRefreshBox(isRefreshing = page.loading && page.items.isEmpty(), onRefresh = onRefresh,
             modifier = Modifier.weight(1f)) {
-            key(selectedTab, submittedQuery) {
+            key(submittedQuery) {
                 DiscoverResults(page, isGrid, navBottom + 124.dp, sourceName, onOpenItem, onLoadMore,
                     onRefresh, onSourceError,
-                    emptyText = if (activeSourceCount > 0) "暂无作品，试试其他关键词或切换榜单" else null,
+                    emptyText = if (activeSourceCount > 0 && submittedQuery != null) "暂无作品，试试其他关键词" else null,
                     onDirectParse = onDirectParse, onDirectShare = onDirectShare) {
                     if (activeSourceCount == 0 && !page.loading) {
                         EmptyStatePanel(
@@ -268,7 +252,7 @@ private fun WorkLabels(item: DiscoverFeedItem, sourceName: String) {
         0 -> "无磁力"
         else -> "磁力 $count"
     }
-    Text(if (item.availability.online == true) "$magnet · 可在线播" else magnet,
+    Text(magnet,
         style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
     Text("查看详情", style = MaterialTheme.typography.labelMedium)
 }

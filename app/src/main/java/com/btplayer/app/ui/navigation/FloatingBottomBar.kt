@@ -19,7 +19,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.PeopleOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
@@ -45,7 +44,6 @@ enum class MainTab(
 ) {
     HOME("tab_home", "首页", Icons.Outlined.Download),
     SEARCH("tab_search", "搜索", Icons.Outlined.Search),
-    FOLLOWING("tab_following", "关注", Icons.Outlined.PeopleOutline),
     HISTORY("tab_history", "历史", Icons.Outlined.History),
     SETTINGS("tab_settings", "设置", Icons.Outlined.Settings),
 }
@@ -75,7 +73,6 @@ object SecondaryRoutes {
 fun FloatingBottomBar(
     currentTab: MainTab,
     onSelect: (MainTab) -> Unit,
-    hasFollowingNews: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalBtPalette.current
@@ -123,23 +120,12 @@ fun FloatingBottomBar(
                                 .clip(CircleShape)
                                 .background(if (active) palette.accent else Color.Transparent),
                         )
-                        Box {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                modifier = Modifier.size(20.dp),
-                                tint = if (active) palette.accent else palette.inkMuted,
-                            )
-                            if (tab == MainTab.FOLLOWING && hasFollowingNews) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.TopEnd)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.danger),
-                                )
-                            }
-                        }
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(20.dp),
+                            tint = if (active) palette.accent else palette.inkMuted,
+                        )
                         Text(
                             text = tab.label,
                             fontSize = 10.sp,

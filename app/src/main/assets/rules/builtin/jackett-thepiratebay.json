@@ -1,7 +1,7 @@
 {
     "schema": 1,
     "sourceId": "jackett/thepiratebay",
-    "revision": "e4d2bd7f416f",
+    "revision": "e4d2bd7f416f-4a1a7c37",
     "name": "The Pirate Bay",
     "kinds": [
         "magnet"
@@ -25,11 +25,6 @@
     "endpoints": {
         "search": {
             "path": "/q.php?q={query}&cat=",
-            "list": "magnets",
-            "format": "json"
-        },
-        "daily": {
-            "path": "/precompiled/data_top100_recent.json",
             "list": "magnets",
             "format": "json"
         }

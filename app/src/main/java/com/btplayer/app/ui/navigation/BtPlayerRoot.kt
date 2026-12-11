@@ -61,7 +61,6 @@ import com.btplayer.app.ui.detail.TorrentDetailScreen
 import com.btplayer.app.ui.detail.ViewerImageItem
 import com.btplayer.app.ui.detail.isDetailImage
 import com.btplayer.app.ui.detail.isDetailVideo
-import com.btplayer.app.ui.following.FollowingScreen
 import com.btplayer.app.ui.history.HistoryScreen
 import com.btplayer.app.ui.home.HomeDownloadsScreen
 import com.btplayer.app.ui.home.ParseTorrentScreen
@@ -89,7 +88,6 @@ fun BtPlayerRoot(
     val settings by viewModel.settings.collectAsState()
     val cards by viewModel.cards.collectAsState()
     val history by viewModel.history.collectAsState()
-    val actors by viewModel.followedActors.collectAsState()
     val sources by viewModel.sourceCatalog.sources.collectAsState()
     val storageSummary by viewModel.storageSummary.collectAsState()
     val parseState by viewModel.parseState.collectAsState()
@@ -107,7 +105,6 @@ fun BtPlayerRoot(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val currentMainTab = MainTab.entries.firstOrNull { it.route == currentRoute }
-    val hasFollowingNews = actors.any { it.hasNewRelease }
     val openParse = { navController.navigate(SecondaryRoutes.PARSE) { launchSingleTop = true } }
     val openSources = { navController.navigate(SecondaryRoutes.SOURCE_MANAGEMENT) { launchSingleTop = true } }
     val sourceName: (String) -> String = { id -> sources.firstOrNull { it.rule.sourceId == id }?.name ?: id }
@@ -213,28 +210,23 @@ fun BtPlayerRoot(
             }
 
             composable(MainTab.SEARCH.route) {
-                val selectedDiscoverTab by viewModel.selectedDiscoverTab.collectAsState()
                 val query by viewModel.discoverQuery.collectAsState()
                 val page by viewModel.discoverPager.state.collectAsState()
                 val activeSources = sources.filter { it.rule.enabled }
                 val sourceVersions = activeSources.map { it.rule.sourceId to it.rule.activeRevision }
-                LaunchedEffect(sourceVersions) { viewModel.ensureDiscover(sourceVersions) }
+                LaunchedEffect(sourceVersions) { viewModel.ensureSearch(sourceVersions) }
                 SearchRankScreen(
                     page = page,
-                    activeSourceCount = activeSources.count {
-                        it.capabilities.search || it.capabilities.daily || it.capabilities.ranks.isNotEmpty()
-                    },
-                    selectedTab = selectedDiscoverTab,
+                    activeSourceCount = activeSources.count { it.capabilities.search || it.capabilities.magnetSearch },
                     submittedQuery = query,
                     sourceName = sourceName,
-                    onSelectTab = viewModel::selectDiscoverTab,
                     onSearchSubmit = viewModel::submitDiscoverSearch,
-                    onRefresh = viewModel::refreshDiscover,
+                    onRefresh = viewModel::refreshSearch,
                     onLoadMore = viewModel.discoverPager::loadMore,
                     onOpenItem = openMedia,
                     onOpenActor = openActor,
                     onOpenSources = openSources,
-                    onSourceError = { handleSourceError(it, viewModel::refreshDiscover) },
+                    onSourceError = { handleSourceError(it, viewModel::refreshSearch) },
                     onDirectParse = { magnet, action ->
                         viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
                     },
@@ -253,7 +245,6 @@ fun BtPlayerRoot(
                 val state by model.state.collectAsState()
                 MediaDetailScreen(
                     state.detail, state.magnets, sourceName, goBack, openActor,
-                    onPlayOnline = { viewModel.emitMessage("在线播放将在下一批接入") },
                     onCopy = { text ->
                         context.getSystemService(ClipboardManager::class.java)
                             .setPrimaryClip(ClipData.newPlainText("磁力链接", text))
@@ -298,15 +289,6 @@ fun BtPlayerRoot(
 
             composable(SecondaryRoutes.SOURCE_LICENSES) {
                 SourceLicensesScreen(sources, goBack)
-            }
-
-            composable(MainTab.FOLLOWING.route) {
-                FollowingScreen(
-                    actors = actors,
-                    onRefreshAll = viewModel::refreshFollowedActors,
-                    onOpenActor = { viewModel.emitMessage("关注演员详情将在 Phase 3 接入") },
-                    onUnfollowActor = viewModel::unfollowActor,
-                )
             }
 
             composable(MainTab.HISTORY.route) { entry ->
@@ -559,7 +541,6 @@ fun BtPlayerRoot(
                         restoreState = true
                     }
                 },
-                hasFollowingNews = hasFollowingNews,
                 modifier = Modifier.align(Alignment.BottomCenter),
             )
         }

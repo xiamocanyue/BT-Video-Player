@@ -96,8 +96,6 @@ data class PlaybackHistoryEntity(
     val torrentId: String? = null,
     val fileIndex: Int? = null,
     val localUri: String? = null,
-    val sourceId: String? = null,
-    val stableMediaId: String? = null,
     val positionMs: Long,
     val durationMs: Long?,
     val title: String,
@@ -108,27 +106,13 @@ data class PlaybackHistoryEntity(
     init {
         require(positionMs >= 0 && (durationMs == null || durationMs >= 0))
         require((torrentId == null) == (fileIndex == null))
-        require((sourceId == null) == (stableMediaId == null))
-        require(listOf(torrentId, localUri, sourceId).count { it != null } == 1)
+        require((torrentId == null) != (localUri == null))
         when {
             torrentId != null -> require(PlaybackMediaKey.parse(mediaKey) == PlaybackMediaKey.Bt(torrentId, requireNotNull(fileIndex)))
-            sourceId != null -> require(PlaybackMediaKey.parse(mediaKey) == PlaybackMediaKey.Online(sourceId, requireNotNull(stableMediaId)))
             else -> require(PlaybackMediaKey.parse(mediaKey) is PlaybackMediaKey.Local && !localUri.isNullOrBlank())
         }
     }
 }
-
-@Entity(tableName = "followed_actors", primaryKeys = ["sourceId", "actorKey"])
-data class FollowedActorEntity(
-    val sourceId: String,
-    val actorKey: String,
-    val displayName: String,
-    val profileRef: String,
-    val avatarRef: String?,
-    val lastSeenReleaseId: String?,
-    val latestObservedReleaseId: String?,
-    val lastCheckedAt: Long?,
-)
 
 @Entity(tableName = "source_rules")
 data class SourceRuleEntity(

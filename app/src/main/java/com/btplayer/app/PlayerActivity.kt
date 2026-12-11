@@ -329,8 +329,6 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_FILE_INDEX = "btplayer.fileIndex"
         private const val EXTRA_LOCAL_ID = "btplayer.localId"
         private const val EXTRA_LOCAL_URI = "btplayer.localUri"
-        private const val EXTRA_SOURCE_ID = "btplayer.sourceId"
-        private const val EXTRA_MEDIA_ID = "btplayer.mediaId"
         private const val EXTRA_TITLE = "btplayer.title"
         private const val EXTRA_RESUME_MS = "btplayer.resumeMs"
         private const val STATE_POSITION_MS = "btplayer.savedPositionMs"
@@ -355,11 +353,6 @@ class PlayerActivity : ComponentActivity() {
                     putExtra(EXTRA_LOCAL_ID, target.importId)
                     putExtra(EXTRA_LOCAL_URI, target.uri.toString())
                 }
-                is PlaybackTarget.Online -> {
-                    putExtra(EXTRA_KIND, "ONLINE")
-                    putExtra(EXTRA_SOURCE_ID, target.sourceId)
-                    putExtra(EXTRA_MEDIA_ID, target.stableMediaId)
-                }
             }
         }
 
@@ -375,11 +368,6 @@ class PlayerActivity : ComponentActivity() {
                     val importId = intent.getStringExtra(EXTRA_LOCAL_ID)?.takeIf { it.isNotBlank() } ?: return null
                     val uriText = intent.getStringExtra(EXTRA_LOCAL_URI)?.takeIf { it.isNotBlank() } ?: return null
                     PlaybackTarget.Local(importId, Uri.parse(uriText))
-                }
-                "ONLINE" -> {
-                    val sourceId = intent.getStringExtra(EXTRA_SOURCE_ID)?.takeIf { it.isNotBlank() } ?: return null
-                    val mediaId = intent.getStringExtra(EXTRA_MEDIA_ID)?.takeIf { it.isNotBlank() } ?: return null
-                    PlaybackTarget.Online(sourceId, mediaId)
                 }
                 else -> null
             }

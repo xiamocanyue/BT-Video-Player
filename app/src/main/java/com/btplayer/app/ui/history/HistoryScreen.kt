@@ -125,7 +125,6 @@ fun HistoryScreen(
                     val kindTag = when (item.target) {
                         is PlaybackTarget.Torrent -> "BT"
                         is PlaybackTarget.Local -> "本地"
-                        is PlaybackTarget.Online -> "在线"
                     }
                     val fraction = progressFraction(item.positionMs, item.durationMs)
                     BtSectionCard(

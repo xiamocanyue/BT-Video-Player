@@ -4,10 +4,9 @@ import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.CoverRef
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.ResourceAvailability
-import com.btplayer.app.core.model.SharePayload
+import com.btplayer.app.core.model.MediaRef
 import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.model.SourceRuleSummary
-import com.btplayer.app.core.model.StreamRef
 import com.btplayer.app.domain.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,8 +24,8 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
     private val builtIn = SourceSummary(
         rule = SourceRuleSummary(BUILTIN, true, SourceOriginKind.BUILTIN, "1.2", "1.1", 0),
         name = "内置示例",
-        capabilities = SourceCapabilities(search = true, daily = true, ranks = RANKS,
-            detail = true, magnets = true, onlineStreams = true, actorSearch = true, actorWorks = true),
+        capabilities = SourceCapabilities(search = true,
+            detail = true, magnets = true, actorSearch = true, actorWorks = true),
         currentMirror = "https://catalog.example.invalid",
         health = SourceHealth.OK,
         provenance = SourceProvenance("MIT", "https://rules.example.invalid/demo", "demo-commit"),
@@ -34,8 +33,8 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
     private val signed = SourceSummary(
         rule = SourceRuleSummary(SIGNED, true, SourceOriginKind.SUBSCRIPTION, "2.0", "1.9", 0),
         name = "已签名示例",
-        capabilities = SourceCapabilities(search = true, daily = true, ranks = RANKS, detail = true,
-            onlineStreams = true, actorSearch = true, actorWorks = true),
+        capabilities = SourceCapabilities(search = true, detail = true,
+            actorSearch = true, actorWorks = true),
         currentMirror = "https://signed.example.invalid",
         health = SourceHealth.CHALLENGE,
         lastError = challenge,
@@ -64,17 +63,17 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
     private val chen = ActorCandidate(BUILTIN, "chen-yu", "陈雨")
     private val film = DiscoverFeedItem(BUILTIN, "film-001", "林晓的示例电影", "ABC-123",
         cover = CoverRef(BUILTIN, "https://catalog.example.invalid/posters/film-001.jpg"),
-        alternateSources = listOf(SharePayload.SourceMedia(SIGNED, "signed-film-001")),
-        availability = ResourceAvailability(3, true))
+        alternateSources = listOf(MediaRef(SIGNED, "signed-film-001")),
+        availability = ResourceAvailability(3))
     private val series = DiscoverFeedItem(BUILTIN, "series-001", "示例连续剧",
         cover = CoverRef(BUILTIN, "https://catalog.example.invalid/posters/series-001.jpg"))
     private val emptyFilm = DiscoverFeedItem(BUILTIN, "no-resources", "暂无资源的示例",
-        availability = ResourceAvailability(0, false))
+        availability = ResourceAvailability(0))
     private val moreWorks = series.copy(stableMediaId = "series-extra", title = "更多示例")
     private val single = DiscoverFeedItem(BUILTIN, "single-torrent", "单种子示例", "ABC-456",
         availability = ResourceAvailability(magnetCount = 1),
         uniqueMagnet = sampleMagnet(5, BUILTIN, 7).uri)
-    private val sourceUnavailable = DetailResult.NoResources("此作品没有磁力或在线流")
+    private val sourceUnavailable = DetailResult.NoResources("此作品没有磁力")
 
     internal fun previewFeed() = FeedPage(listOf(film.copy(exactCodeMatch = true), series, emptyFilm),
         actors = listOf(lin, otherLin), interpretedCode = film.code)
@@ -82,23 +81,6 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
     internal fun previewMedia() = filmDetail(BUILTIN)
 
     private fun enabled(id: String) = catalog.value.any { it.rule.sourceId == id && it.rule.enabled }
-
-    override fun feed(kind: FeedKind, page: Int) = when (page) {
-        1 -> when (kind) {
-            FeedKind.DAILY, FeedKind.RANK_DAY -> firstPage(listOf(film, series))
-            FeedKind.RANK_WEEK, FeedKind.RANK_MONTH -> firstPage(listOf(series, film))
-        }
-        2 -> flowOf(FeedPage(listOf(moreWorks, single).filter { enabled(it.sourceId) }))
-        else -> flowOf(FeedPage(emptyList()))
-    }
-
-    private fun firstPage(items: List<DiscoverFeedItem>) = flow {
-        val available = items.filter { enabled(it.sourceId) }
-        emit(FeedPage(available.take(1), complete = false))
-        delay(350)
-        emit(FeedPage(available, errors = mapOf(SIGNED to challenge).filterKeys(::enabled),
-            hasMore = available.isNotEmpty()))
-    }
 
     override fun search(query: String, page: Int) = flow {
         val exact = query.trim().replace("-", "").equals("ABC123", true)
@@ -143,7 +125,6 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
         ))
         stableMediaId == series.stableMediaId || stableMediaId == moreWorks.stableMediaId -> DetailResult.Success(MediaDetail(
             sourceId, stableMediaId, if (stableMediaId == series.stableMediaId) series.title else moreWorks.title, coverRef = series.cover,
-            streams = listOf(seriesLine("直连线路", "direct", false), seriesLine("浏览器线路", "browser", true)),
         ))
         else -> sourceUnavailable
     }
@@ -152,9 +133,6 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
         sourceId, film.stableMediaId, film.title, film.code, film.cover, "2026-12-10",
         actorNames = listOf(lin.name, chen.name),
         magnets = listOf(sampleMagnet(1, sourceId, 18), sampleMagnet(2, sourceId, 6)),
-        streams = listOf(StreamLine("主线路", listOf(
-            StreamEpisode(film.stableMediaId, StreamCandidate("正片", StreamRef("film.001.main"))),
-        ))),
         actors = listOf(lin, chen),
     )
 
@@ -197,11 +175,6 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
                 completedSources = total, totalSources = total))
         }
     }
-
-    private fun seriesLine(title: String, ref: String, sniff: Boolean) = StreamLine(title, (1..3).map { number ->
-        StreamEpisode("series-001-ep-$number", StreamCandidate("第 ${number} 集",
-            StreamRef("series.001.$ref.$number"), sniff), number = number)
-    })
 
     override suspend fun continueWithBrowserHtml(request: BrowserRequest, html: String): SourceResult<BrowserContinuation> =
         SourceResult.Success(when (request.purpose) {
@@ -269,6 +242,5 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
         const val UNSIGNED = "demo/unsigned"
         const val MAGNET_SITE = "demo/magnet"
         const val SLOW_SITE = "demo/limited"
-        val RANKS = setOf(FeedKind.RANK_DAY, FeedKind.RANK_WEEK, FeedKind.RANK_MONTH)
     }
 }

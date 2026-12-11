@@ -29,7 +29,6 @@ internal fun MediaDetailScreen(
     sourceName: (String) -> String,
     onBack: () -> Unit,
     onOpenActor: (ActorCandidate) -> Unit,
-    onPlayOnline: () -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit,
     onParseMagnet: (String, ParseAction) -> Unit,
@@ -69,24 +68,6 @@ internal fun MediaDetailScreen(
                 is DetailResult.Success -> {
                     val detail = result.media
                     item { MediaHeader(detail, sourceName, onOpenActor) }
-                    if (detail.streams.isNotEmpty()) item {
-                        BtSectionCard {
-                            Text("在线播放", style = MaterialTheme.typography.titleMedium)
-                            detail.streams.forEach { line ->
-                                Text(line.name, Modifier.padding(top = 8.dp), style = MaterialTheme.typography.titleSmall)
-                                DetailActions {
-                                    line.episodes.forEach { episode ->
-                                        OutlinedButton(onClick = onPlayOnline) {
-                                            Text(episode.title ?: episode.stream.label)
-                                        }
-                                    }
-                                }
-                            }
-                            if (firstShort != null) {
-                                TextButton(onClick = { onCopy(firstShort) }) { Text("复制磁力链接") }
-                            }
-                        }
-                    }
                     item {
                         Text("磁力资源", style = MaterialTheme.typography.titleMedium)
                         if (magnetPage == null || !magnetPage.complete) {

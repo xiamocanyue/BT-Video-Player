@@ -18,7 +18,7 @@ private val ruleName = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
 private val commitId = Regex("[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}")
 private val variablePattern = Regex("\\{([A-Za-z][A-Za-z0-9_]*)}")
 private val baseVariables = setOf("query", "page", "mediaId", "origin", "code", "actorKey")
-private val endpoints = setOf("search", "daily", "rankDay", "rankWeek", "rankMonth", "detail", "actorSearch", "actorWorks")
+private val endpoints = setOf("search", "detail", "actorSearch", "actorWorks")
 private val jspRegexSelector = Regex("(?i):matches(?:own|wholetext|wholeowntext)?\\s*\\(")
 private val xpathExtension = Regex("(?<!:)[A-Za-z_][\\w.-]*:[A-Za-z_][\\w.-]*\\s*\\(")
 
@@ -113,30 +113,12 @@ internal fun validateRule(rule: RuleV1) {
             validateList(it, documents)
             checkMagnetFields(it.fields.keys, requireCode = false)
         }
-        detail.streams?.let { streams ->
-            checkRule((streams.regex != null) != (streams.lines != null), "流抽取方式无效")
-            checkRule(streams.from == null || streams.from in documents, "流文档引用无效")
-            streams.regex?.let(::validateRegex)
-            streams.lines?.let {
-                validateSelector(it.item, emptySet())
-                it.name?.let { name -> validateSelector(name, emptySet()) }
-                validateList(it.episodes, emptySet())
-                checkRule("url" in it.episodes.fields, "分集缺少流地址字段")
-            }
-        }
     }
 }
 
 private fun validateAccess(rule: RuleV1) {
-    val htmlModes = setOf(RuleAccessMode.OKHTTP, RuleAccessMode.WEBVIEW_SESSION)
-    val mediaModes = setOf(RuleAccessMode.DIRECT, RuleAccessMode.GATEWAY, RuleAccessMode.EXTERNAL)
-    val access = rule.access
-    checkRule(access.html.isNotEmpty() && access.html.all { it in htmlModes } && access.cover.all { it in htmlModes } &&
-        access.media.all { it in mediaModes }, "访问模式组合无效")
-    checkRule(rule.detail?.streams == null || access.media.isNotEmpty(), "在线资源需要媒体访问模式")
-    checkRule(rule.detail?.streams?.sniff != true || RuleAccessMode.WEBVIEW_SESSION in access.html,
-        "嗅探需要浏览器访问模式")
-    checkRule(rule.detail?.requests.isNullOrEmpty() || RuleAccessMode.OKHTTP in access.html, "二次请求需要 HTTP 访问")
+    checkRule(rule.access.html.isNotEmpty(), "访问模式组合无效")
+    checkRule(rule.detail?.requests.isNullOrEmpty() || RuleAccessMode.OKHTTP in rule.access.html, "二次请求需要 HTTP 访问")
 }
 
 private fun checkMagnetFields(keys: Set<String>, requireCode: Boolean) {

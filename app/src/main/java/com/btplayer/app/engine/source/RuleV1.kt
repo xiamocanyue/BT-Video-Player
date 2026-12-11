@@ -1,7 +1,6 @@
 package com.btplayer.app.engine.source
 
 import com.btplayer.app.core.network.SourceNetworkPolicy
-import com.btplayer.app.domain.FeedKind
 import com.btplayer.app.domain.SourceCapabilities
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
@@ -31,12 +30,8 @@ internal class RuleV1(
 
     fun capabilities() = SourceCapabilities(
         search = "search" in endpoints && RuleKind.MEDIA in kinds,
-        daily = "daily" in endpoints,
-        ranks = mapOf("rankDay" to FeedKind.RANK_DAY, "rankWeek" to FeedKind.RANK_WEEK, "rankMonth" to FeedKind.RANK_MONTH)
-            .filterKeys { it in endpoints }.values.toSet(),
         detail = "detail" in endpoints,
         magnets = detail?.magnets != null,
-        onlineStreams = detail?.streams != null,
         actorSearch = "actorSearch" in endpoints,
         actorWorks = "actorWorks" in endpoints,
         magnetSearch = RuleKind.MAGNET in kinds && "search" in endpoints,
@@ -61,13 +56,12 @@ internal class RuleDomains(
 internal class RuleSignature(val path: String, val selector: String, val attr: String? = null, val equals: String)
 
 @Serializable
-internal enum class RuleAccessMode { OKHTTP, WEBVIEW_SESSION, DIRECT, GATEWAY, EXTERNAL }
+internal enum class RuleAccessMode { OKHTTP, WEBVIEW_SESSION }
 
 @Serializable
 internal class RuleAccess(
     val html: Set<RuleAccessMode>,
     val cover: Set<RuleAccessMode> = emptySet(),
-    val media: Set<RuleAccessMode> = emptySet(),
 )
 
 @Serializable
@@ -85,7 +79,7 @@ internal class RuleEndpoint(
 )
 
 internal fun RuleV1.isMagnetEndpoint(name: String): Boolean =
-    RuleKind.MAGNET in kinds && (name == "search" || (RuleKind.MEDIA !in kinds && name == "daily"))
+    RuleKind.MAGNET in kinds && name == "search"
 
 @Serializable(with = RuleSelectorSerializer::class)
 internal class RuleSelector(
@@ -142,7 +136,6 @@ internal class RuleDetail(
     val actorNames: RuleSelector? = null,
     val actors: RuleList? = null,
     val magnets: RuleList? = null,
-    val streams: RuleStreams? = null,
     val requests: List<RuleDetailRequest> = emptyList(),
 )
 
@@ -153,14 +146,3 @@ internal class RuleDetailRequest(
     val variables: Map<String, RuleSelector> = emptyMap(),
     val format: RuleFormat = RuleFormat.HTML,
 )
-
-@Serializable
-internal class RuleStreams(
-    val regex: String? = null,
-    val sniff: Boolean = false,
-    val lines: RuleStreamLines? = null,
-    val from: String? = null,
-)
-
-@Serializable
-internal class RuleStreamLines(val item: RuleSelector, val name: RuleSelector? = null, val episodes: RuleList)

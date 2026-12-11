@@ -74,7 +74,6 @@ class AppContainer(context: Context) {
     val sourceCatalog: SourceCatalogApi = sourceServices.catalog
     val discover: DiscoverApi = sourceServices.discover
     val subtitleSearch: SubtitleSearchApi = sourceServices.subtitles
-    val followedActors by lazy { database.followedActors() }
     val settings = AppSettingsStore(app)
     internal val sourceNetwork by lazy {
         NetworkStack(settings.settings.map { config ->

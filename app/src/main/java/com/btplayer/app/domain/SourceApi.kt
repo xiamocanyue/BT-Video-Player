@@ -4,7 +4,6 @@ import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.CoverRef
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.SourceRuleSummary
-import com.btplayer.app.core.model.StreamRef
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -22,7 +21,6 @@ interface SourceCatalogApi {
 
 interface DiscoverApi {
     /** Each emission is a cumulative snapshot of the requested page. The last is marked complete. */
-    fun feed(kind: FeedKind, page: Int): Flow<FeedPage>
     fun search(query: String, page: Int): Flow<FeedPage>
     fun actorWorks(sourceId: String, actorKey: String, page: Int): Flow<FeedPage>
     suspend fun detail(sourceId: String, stableMediaId: String): DetailResult
@@ -45,8 +43,6 @@ sealed interface SourceResult<out T> {
 interface SourceMagnetRetryApi {
     suspend fun retryMagnets(detail: MediaDetail, sourceId: String): SourceResult<List<MagnetCandidate>>
 }
-
-enum class FeedKind { DAILY, RANK_DAY, RANK_WEEK, RANK_MONTH }
 
 data class FeedPage(
     val items: List<DiscoverFeedItem>,
@@ -109,17 +105,12 @@ data class BrowserRequest(
 
 data class SourceCapabilities(
     val search: Boolean = false,
-    val daily: Boolean = false,
-    val ranks: Set<FeedKind> = emptySet(),
     val detail: Boolean = false,
     val magnets: Boolean = false,
-    val onlineStreams: Boolean = false,
     val actorSearch: Boolean = false,
     val actorWorks: Boolean = false,
     val magnetSearch: Boolean = false,
-) {
-    fun supportsFeed(kind: FeedKind): Boolean = if (kind == FeedKind.DAILY) daily else kind in ranks
-}
+)
 
 enum class SourceHealth { UNKNOWN, OK, CHALLENGE, RULE_BROKEN, ERROR }
 
@@ -192,7 +183,6 @@ data class MediaDetail(
     val releaseDate: String? = null,
     val actorNames: List<String> = emptyList(),
     val magnets: List<MagnetCandidate> = emptyList(),
-    val streams: List<StreamLine> = emptyList(),
     val actors: List<ActorCandidate> = emptyList(),
 )
 
@@ -209,23 +199,6 @@ data class MagnetCandidate(
     val code: String? = null,
 ) {
     override fun toString(): String = "MagnetCandidate(<redacted>)"
-}
-
-data class StreamLine(val name: String, val episodes: List<StreamEpisode>)
-
-data class StreamEpisode(
-    val stableMediaId: String,
-    val stream: StreamCandidate,
-    val number: Int? = null,
-    val title: String? = null,
-)
-
-data class StreamCandidate(
-    val label: String,
-    val ref: StreamRef,
-    val needsBrowserSniff: Boolean = false,
-) {
-    override fun toString(): String = "StreamCandidate(needsBrowserSniff=$needsBrowserSniff)"
 }
 
 data class SubtitleQuery(val keyword: String, val languageCodes: Set<String> = emptySet())

@@ -20,17 +20,15 @@ import com.btplayer.app.core.model.UserRunIntent
         TorrentHashAliasEntity::class,
         TorrentFileEntity::class,
         PlaybackHistoryEntity::class,
-        FollowedActorEntity::class,
         SourceRuleEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(DatabaseConverters::class)
 abstract class BtPlayerDatabase : RoomDatabase() {
     abstract fun torrents(): TorrentDao
     abstract fun playbackHistory(): PlaybackHistoryDao
-    abstract fun followedActors(): FollowedActorDao
     abstract fun sourceRules(): SourceRuleDao
 
     companion object {
@@ -57,11 +55,35 @@ abstract class BtPlayerDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("DROP TABLE IF EXISTS followed_actors")
+                db.execSQL("DELETE FROM playback_history WHERE mediaKey GLOB 'ONLINE:*'")
+                db.execSQL("""
+                    CREATE TABLE playback_history_v3 (
+                        mediaKey TEXT NOT NULL PRIMARY KEY, torrentId TEXT, fileIndex INTEGER, localUri TEXT,
+                        positionMs INTEGER NOT NULL, durationMs INTEGER, title TEXT NOT NULL, coverPath TEXT,
+                        updatedAt INTEGER NOT NULL, torrentMagnet TEXT
+                    )
+                """.trimIndent())
+                db.execSQL("""
+                    INSERT INTO playback_history_v3
+                        (mediaKey, torrentId, fileIndex, localUri, positionMs, durationMs,
+                         title, coverPath, updatedAt, torrentMagnet)
+                    SELECT mediaKey, torrentId, fileIndex, localUri, positionMs, durationMs,
+                           title, coverPath, updatedAt, torrentMagnet FROM playback_history
+                """.trimIndent())
+                db.execSQL("DROP TABLE playback_history")
+                db.execSQL("ALTER TABLE playback_history_v3 RENAME TO playback_history")
+                db.execSQL("CREATE INDEX index_playback_history_torrentId_fileIndex ON playback_history (torrentId, fileIndex)")
+            }
+        }
+
         fun open(context: Context): BtPlayerDatabase = Room.databaseBuilder(
             context.applicationContext,
             BtPlayerDatabase::class.java,
             "btplayer.db",
-        ).addMigrations(MIGRATION_1_2).build()
+        ).addMigrations(MIGRATION_1_2, MIGRATION_2_3).build()
     }
 }
 

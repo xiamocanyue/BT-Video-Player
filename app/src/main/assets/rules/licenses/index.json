@@ -1,4 +1,3 @@
 [
-  {"repo":"https://github.com/Predidit/KazumiRules","commit":"27e058d243d7f14ecf3ec14407724b3c314d1416","license":"MIT","asset":"kazumi-mit.txt"},
   {"repo":"https://github.com/Jackett/Jackett","commit":"e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5","license":"GPL-2.0","asset":"jackett-gpl-2.0.txt"}
 ]

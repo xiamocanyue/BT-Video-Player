@@ -1,7 +1,7 @@
 {
     "schema": 1,
     "sourceId": "jackett/u3c3",
-    "revision": "e4d2bd7f416f",
+    "revision": "e4d2bd7f416f-48e9fab8",
     "name": "U3C3",
     "kinds": [
         "magnet"
@@ -29,10 +29,6 @@
     "endpoints": {
         "search": {
             "path": "/?search2=eelja3lfe1a1&search={query}",
-            "list": "magnets"
-        },
-        "daily": {
-            "path": "/?search2=&search=",
             "list": "magnets"
         }
     },
