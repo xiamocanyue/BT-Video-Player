@@ -4,6 +4,7 @@ import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.SourceResult
 import java.io.IOException
 import java.net.Proxy
+import java.security.MessageDigest
 import java.nio.charset.Charset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -74,13 +75,15 @@ internal fun interface SourceImageClient {
 internal class NetworkStack private constructor(
     private val settings: Flow<SourceNetworkSettings>,
     private val testClient: OkHttpClient?,
+    private val diagnostics: (String) -> Unit,
 ) {
-    constructor(settings: Flow<SourceNetworkSettings>) : this(settings, null)
+    constructor(settings: Flow<SourceNetworkSettings>, diagnostics: (String) -> Unit = {}) :
+        this(settings, null, diagnostics)
 
     companion object {
         @androidx.annotation.VisibleForTesting
         internal fun forTesting(settings: Flow<SourceNetworkSettings>, client: OkHttpClient) =
-            NetworkStack(settings, client)
+            NetworkStack(settings, client, {})
     }
     private val root = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
@@ -138,7 +141,9 @@ internal class NetworkStack private constructor(
                     val blockedFor = session.retryAt.get() - elapsedMillis()
                     if (blockedFor > 0) return@withPermit SourceResult.Failure(SourceError.RateLimited(blockedFor))
                     val client = if (sentCrossOrigin) noCookies else sourceClient
+                    val requestedAt = elapsedMillis()
                     val response = execute(client, request, limitBytes)
+                    diagnostics(sourceRequestDiagnostic(request, response.status, elapsedMillis() - requestedAt, origin))
                     if (response.status == 429) {
                         val interval = retryAfterMillis(response.headers["Retry-After"], System.currentTimeMillis())
                         val now = elapsedMillis()
@@ -283,4 +288,14 @@ internal fun retryAfterMillis(value: String?, nowMillis: Long): Long {
         (ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMillis)
             .coerceIn(0, maxMillis)
     }.getOrDefault(30_000L)
+}
+
+
+internal fun sourceRequestDiagnostic(request: Request, status: Int, elapsedMs: Long, mirror: HttpUrl): String {
+    fun maskedOrigin(url: HttpUrl): String {
+        val address = "${url.scheme}:${url.host}:${url.port}"
+        return MessageDigest.getInstance("SHA-256").digest(address.encodeToByteArray())
+            .take(4).joinToString("") { "%02x".format(it) }
+    }
+    return "status=$status elapsedMs=$elapsedMs address=${maskedOrigin(request.url)} mirror=${maskedOrigin(mirror)}"
 }

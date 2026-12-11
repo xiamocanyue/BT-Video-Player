@@ -103,6 +103,7 @@ object EngineJvmChecks {
             SourceNetworkTest()::sourceRedirectScrubsCrossOriginHeaders,
             SourceNetworkTest()::sourceRedirectCapsHopsAndRejectsPrivateDestinations,
             SourceNetworkTest()::sourceDiagnosticsOmitSensitiveRequestData,
+            SourceNetworkTest()::sourceRequestDiagnosticsKeepStatusAndHideAddresses,
             SourceNetworkTest()::sourceCookiesAndRetryIntervalsAreBounded,
             SourceNetworkTest()::retryAfterIsCappedAtFifteenMinutes,
             SourceNetworkTest()::sourceGetAppliesDefaultHeadersAndAllowsUserAgentOverride,

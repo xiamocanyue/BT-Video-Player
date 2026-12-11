@@ -56,8 +56,10 @@ object DiagnosticLog {
 
     fun report(context: Context): String {
         val exitHistory = historicalExits(context)
-        val recent = synchronized(this) { events.joinToString("\n") }
-        return "近期应用日志\n${recent.ifBlank { "暂无记录" }}\n\n系统进程退出记录\n$exitHistory"
+        val recent = synchronized(this) { events.toList() }
+        val source = recent.filter { "[BtSource]" in it }.joinToString("\n")
+        val general = recent.filterNot { "[BtSource]" in it }.joinToString("\n")
+        return "近期应用日志\n${general.ifBlank { "暂无记录" }}\n\n源请求\n${source.ifBlank { "暂无记录" }}\n\n系统进程退出记录\n$exitHistory"
     }
 
     @Synchronized

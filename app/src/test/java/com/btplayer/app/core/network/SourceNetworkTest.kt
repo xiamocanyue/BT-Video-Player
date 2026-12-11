@@ -87,6 +87,14 @@ class SourceNetworkTest {
         check("private-value" !in logged && "example.com" !in logged && "signature" !in logged)
     }
 
+    fun sourceRequestDiagnosticsKeepStatusAndHideAddresses() {
+        val log = sourceRequestDiagnostic(request, 503, 275, request.url)
+        check("status=503" in log && "elapsedMs=275" in log && "mirror=" in log)
+        check(listOf("private-value", "example.com", "signature", "Authorization").none { it in log })
+        val changed = request.newBuilder().url("https://example.com/other?token=changed").build()
+        assertEquals(log, sourceRequestDiagnostic(changed, 503, 275, changed.url))
+    }
+
     fun sourceCookiesAndRetryIntervalsAreBounded() {
         val first = SourceCookieJar()
         val second = SourceCookieJar()

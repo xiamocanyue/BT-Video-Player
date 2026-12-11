@@ -395,7 +395,7 @@ fun SettingsScreen(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "说明：当前代理仅作用于 HTTP 请求（规则/封面/字幕），不作用于 BT/P2P 流量；127.0.0.1 本地流始终直连。",
+                    text = "代理作用于规则、封面与字幕的请求，BT/P2P 流量不受影响。本地流始终直连。走代理时域名仍在本机解析，开 DoH 可降低泄露。",
                     fontSize = 11.sp,
                     color = palette.inkMuted,
                 )

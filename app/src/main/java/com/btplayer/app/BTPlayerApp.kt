@@ -102,7 +102,9 @@ class AppContainer(context: Context) {
                 ProxyMode.SOCKS5 -> SourceProxy.SOCKS5
             }
             SourceNetworkSettings(proxy, config.proxyHost, config.proxyPort, config.dohEnabled, config.dohUrl)
-        })
+        }) { line ->
+            engineScope.launch(Dispatchers.IO) { DiagnosticLog.i("BtSource", line) }
+        }
     }
     private val sourceMirrors by lazy { SourceMirrors(sourceNetwork, DataStoreMirrors(app)) }
     internal val coverImageLoader by lazy {
