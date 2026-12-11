@@ -1,6 +1,11 @@
 package com.btplayer.app.engine.source
 
 import com.btplayer.app.engine.assertEquals
+import java.io.File
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class RuleImportTest {
     fun cardigannKeepsOnlyThePinnedKeywordBranch() {
@@ -42,6 +47,24 @@ class RuleImportTest {
         assertEquals(first, revision(fixture))
         val renamed = fixture.replace("name: U3C3", "name: U3C3 changed")
         check(first != revision(renamed))
+    }
+
+    fun builtinRulesValidateAndMatchLicenseIndex() {
+        val root = listOf(File("app/src/main/assets/rules"), File("src/main/assets/rules")).first { it.isDirectory }
+        val licenseRows = Json.parseToJsonElement(root.resolve("licenses/index.json").readText()).jsonArray
+        val bundled = root.resolve("builtin").listFiles().orEmpty().filter { it.extension == "json" }
+        check(bundled.isNotEmpty())
+        for (asset in bundled) {
+            val rule = RuleCodec.decode(asset.readBytes())
+            validateRule(rule)
+            assertEquals(rule.sourceId.replace('/', '-'), asset.nameWithoutExtension)
+            val license = licenseRows.map { it.jsonObject }.first { row ->
+                row.getValue("repo").jsonPrimitive.content == rule.origin.repo &&
+                    row.getValue("commit").jsonPrimitive.content == rule.origin.commit &&
+                    row.getValue("license").jsonPrimitive.content == rule.origin.license
+            }
+            check(root.resolve("licenses").resolve(license.getValue("asset").jsonPrimitive.content).isFile)
+        }
     }
 
     private fun fixture(name: String): ByteArray =

@@ -121,6 +121,7 @@ object EngineJvmChecks {
             RuleImportTest()::cardigannUsesPinnedProwlarrDefaults,
             RuleImportTest()::conversionReportListsUnsupportedTemplatesWithoutOutput,
             RuleImportTest()::convertedRevisionIncludesRuleContent,
+            RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
             Migration2To3Test()::rebuildsHistoryAndPreservesOfflineData,
             Migration2To3Test()::upgradesFromOneThroughThree,
         )
