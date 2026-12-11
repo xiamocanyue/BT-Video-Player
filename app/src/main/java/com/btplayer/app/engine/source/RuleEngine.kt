@@ -2,6 +2,7 @@ package com.btplayer.app.engine.source
 
 import com.btplayer.app.core.model.*
 import com.btplayer.app.core.network.NetworkStack
+import com.btplayer.app.core.network.sourceRequestHeaders
 import com.btplayer.app.domain.*
 import java.io.IOException
 import kotlinx.serialization.SerializationException
@@ -13,22 +14,22 @@ internal class RuleListExtraction(val feed: FeedPage, val magnets: List<MagnetCa
 internal class RuleResponseDocument(val body: String, val url: HttpUrl)
 internal class RuleAuxiliaryRequest(val name: String, val url: HttpUrl, val format: RuleFormat)
 
+private val incompleteResponse = SourceResult.Failure(SourceError.RuleBroken("源响应超过大小上限，结果不完整"))
+
 internal class RuleEngine(
     private val network: NetworkStack? = null,
     private val regex: RuleRegex = RuleRegex(),
 ) {
-    private val reader = RuleReader(regex)
-
     fun extractList(input: String, rule: RuleV1, endpointName: String, url: HttpUrl): SourceResult<RuleListExtraction> =
         extract {
             val endpoint = rule.endpoints[endpointName] ?: throw RuleInvalid("源不支持此端点")
             val list = rule.lists[endpoint.list] ?: throw RuleInvalid("此端点缺少列表定义")
             val document = RuleDocument.parse(input, url, endpoint.format)
-            val rows = document.root.select(list.item)
+            val rows = select(document.root, list.item)
             val hasMore = list.hasMore?.let { selector ->
-                val match = document.root.select(selector)
+                val match = select(document.root, selector)
                 if (selector.json == null) match.isNotEmpty()
-                else reader.field(document.root, selector).asBoolean() == true
+                else field(document.root, selector).asBoolean() == true
             } ?: false
             when {
                 endpointName == "actorSearch" -> RuleListExtraction(
@@ -67,7 +68,7 @@ internal class RuleEngine(
             }
         }
         fun detailValues(selector: RuleSelector?): List<String> = selector?.let {
-            documents[it.from]?.let { doc -> reader.values(doc.root, selector) }
+            documents[it.from]?.let { doc -> values(doc.root, selector) }
         }.orEmpty()
         fun detailValue(selector: RuleSelector?) = detailValues(selector).firstOrNull()
         val title = detailValue(detail.title) ?: throw RuleInvalid("详情未抽取到标题")
@@ -75,10 +76,10 @@ internal class RuleEngine(
             detailValue(selector)?.let { raw -> documents[selector.from]?.let { cover(rule, it.url, raw) } }
         }
         val actors = detail.actors?.let { list ->
-            documents[list.from]?.let { doc -> doc.root.select(list.item).mapNotNull { actor(rule, list, it, doc.url) } }
+            documents[list.from]?.let { doc -> select(doc.root, list.item).mapNotNull { actor(rule, list, it, doc.url) } }
         }.orEmpty()
         val magnets = detail.magnets?.let { list ->
-            documents[list.from]?.root?.select(list.item)?.mapNotNull { magnet(rule, list, it) }
+            documents[list.from]?.let { doc -> select(doc.root, list.item).mapNotNull { magnet(rule, list, it) } }
         }.orEmpty()
         MediaDetail(rule.sourceId, mediaId, title, detailValue(detail.code), cover, detailValue(detail.date),
             actorNames = (detailValues(detail.actorNames) + actors.map { it.name }).distinct(),
@@ -94,7 +95,7 @@ internal class RuleEngine(
         val document = primaryDocument(input, rule, policy.check(url))
         requests.map { request ->
             val extracted = request.variables.mapValues { (_, selector) ->
-                reader.field(document.root, selector) ?: throw RuleInvalid("二次请求变量缺失")
+                field(document.root, selector) ?: throw RuleInvalid("二次请求变量缺失")
             }
             RuleAuxiliaryRequest(request.name, ruleUrl(url, request.path, values + extracted, policy), request.format)
         }
@@ -113,7 +114,8 @@ internal class RuleEngine(
             is SourceResult.Failure -> return result
         }
         if (original.status !in 200..299) return SourceResult.Failure(SourceError.Network)
-        val input = original.body.toString(Charsets.UTF_8)
+        if (original.truncated) return incompleteResponse
+        val input = original.decodeText()
         val vars = buildMap { put("mediaId", mediaId); if (code != null) put("code", code) }
         val requests = when (val result = additionalRequests(input, rule, original.url, vars)) {
             is SourceResult.Success -> result.value
@@ -125,7 +127,8 @@ internal class RuleEngine(
                 is SourceResult.Failure -> return response
                 is SourceResult.Success -> {
                     if (response.value.status !in 200..299) return SourceResult.Failure(SourceError.Network)
-                    extras[request.name] = RuleResponseDocument(response.value.body.toString(Charsets.UTF_8), response.value.url)
+                    if (response.value.truncated) return incompleteResponse
+                    extras[request.name] = RuleResponseDocument(response.value.decodeText(), response.value.url)
                 }
             }
         }
@@ -135,29 +138,29 @@ internal class RuleEngine(
     private fun primaryDocument(input: String, rule: RuleV1, url: HttpUrl): RuleDocument =
         RuleDocument.parse(input, url, rule.endpoints["detail"]?.format ?: RuleFormat.HTML)
 
-    private fun mediaItem(rule: RuleV1, list: RuleList, node: RuleNode, url: HttpUrl): DiscoverFeedItem? {
-        val rawId = reader.field(node, list.fields["mediaId"]) ?: return null
+    private fun RuleReader.mediaItem(rule: RuleV1, list: RuleList, node: RuleNode, url: HttpUrl): DiscoverFeedItem? {
+        val rawId = field(node, list.fields["mediaId"]) ?: return null
         val id = if (rule.endpoints["detail"]?.fromMediaLink == true) {
             resourceUrl(rule, url, rawId, sameSource = true)?.toString() ?: return null
         } else rawId
-        val title = reader.field(node, list.fields["title"]) ?: return null
-        val count = reader.field(node, list.fields["magnetHint"])?.toIntOrNull()?.takeIf { it >= 0 }
-        return DiscoverFeedItem(rule.sourceId, id, title, code = reader.field(node, list.fields["code"]),
-            cover = reader.field(node, list.fields["cover"])?.let { cover(rule, url, it) },
+        val title = field(node, list.fields["title"]) ?: return null
+        val count = field(node, list.fields["magnetHint"])?.toIntOrNull()?.takeIf { it >= 0 }
+        return DiscoverFeedItem(rule.sourceId, id, title, code = field(node, list.fields["code"]),
+            cover = field(node, list.fields["cover"])?.let { cover(rule, url, it) },
             availability = ResourceAvailability(count),
-            uniqueMagnet = reader.field(node, list.fields["magnetUri"])?.takeIf { shortMagnet(it) != null },
+            uniqueMagnet = field(node, list.fields["magnetUri"])?.takeIf { shortMagnet(it) != null },
         )
     }
 
-    private fun actor(rule: RuleV1, list: RuleList, node: RuleNode, url: HttpUrl): ActorCandidate? {
-        val id = reader.field(node, list.fields["actorKey"]) ?: return null
-        val name = reader.field(node, list.fields["name"]) ?: return null
-        val avatar = reader.field(node, list.fields["avatar"])?.let { cover(rule, url, it) }
+    private fun RuleReader.actor(rule: RuleV1, list: RuleList, node: RuleNode, url: HttpUrl): ActorCandidate? {
+        val id = field(node, list.fields["actorKey"]) ?: return null
+        val name = field(node, list.fields["name"]) ?: return null
+        val avatar = field(node, list.fields["avatar"])?.let { cover(rule, url, it) }
         return ActorCandidate(rule.sourceId, id, name, avatar)
     }
 
-    private fun magnet(rule: RuleV1, list: RuleList, node: RuleNode, requireCode: Boolean = false): MagnetCandidate? {
-        fun field(name: String) = reader.field(node, list.fields[name])
+    private fun RuleReader.magnet(rule: RuleV1, list: RuleList, node: RuleNode, requireCode: Boolean = false): MagnetCandidate? {
+        fun field(name: String) = this.field(node, list.fields[name])
         val code = field("code")
         val title = field("title")
         if (requireCode && (code == null || title == null)) return null
@@ -166,9 +169,10 @@ internal class RuleEngine(
         val normalized = shortMagnet(uri) ?: return null
         val v1 = normalized.substringAfter("xt=urn:btih:", "").substringBefore('&').takeIf { it.length == 40 }
         val hash = v1?.uppercase() ?: normalized.substringAfter("xt=urn:btmh:1220", "").uppercase().takeIf { it.length == 64 }
+        if (hash?.all { it == '0' } == true) return null
         val date = field("date")
         return MagnetCandidate(
-            uri, parseMagnetSize(field("size")), date, list.fields["tags"]?.let { reader.values(node, it) }.orEmpty(),
+            uri, parseMagnetSize(field("size")), date, list.fields["tags"]?.let { values(node, it) }.orEmpty(),
             hash, setOf(rule.sourceId), field("seeders")?.replace(",", "")?.toIntOrNull()?.takeIf { it >= 0 },
             title, magnetEpochDay(date), code,
         )
@@ -177,19 +181,22 @@ internal class RuleEngine(
     private fun cover(rule: RuleV1, url: HttpUrl, raw: String): CoverRef? =
         resourceUrl(rule, url, raw)?.let { CoverRef(rule.sourceId, it.toString()) }
 
-    private fun headers(rule: RuleV1, url: HttpUrl) = Headers.Builder().apply {
+    fun headers(rule: RuleV1, url: HttpUrl) = sourceRequestHeaders(Headers.Builder().apply {
         if (rule.headers.userAgent != "default") add("User-Agent", rule.headers.userAgent)
         rule.headers.referer?.let {
             add("Referer", ruleUrl(url, it, emptyMap(), rule.policy(sameSource = true)).toString())
         }
-    }.build()
+    }.build())
 
     private fun resourceUrl(rule: RuleV1, base: HttpUrl, value: String, sameSource: Boolean = false): HttpUrl? = try {
         if (value.length > 4096) null else base.resolve(value)?.let(rule.policy(sameSource)::check)
     } catch (_: IOException) { null }
 
-    private inline fun <T> extract(block: () -> T): SourceResult<T> = try {
-        SourceResult.Success(block())
+    private inline fun <T> extract(block: RuleReader.() -> T): SourceResult<T> = try {
+        val reader = RuleReader(regex.begin())
+        val result = reader.block()
+        reader.checkBudget()
+        SourceResult.Success(result)
     } catch (error: RuleInvalid) {
         SourceResult.Failure(SourceError.RuleBroken(error.message ?: "规则无效"))
     } catch (_: SerializationException) {

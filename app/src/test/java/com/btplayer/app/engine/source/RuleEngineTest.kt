@@ -1,10 +1,14 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.core.network.withSourceHttpFixture
 import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.assertThrows
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.atomic.AtomicLong
 import okhttp3.HttpUrl.Companion.toHttpUrl
 
@@ -105,6 +109,77 @@ class RuleEngineTest {
         val failure = (outcome as SourceResult.Failure).error as SourceError.RuleBroken
         assertEquals("规则正则超时", failure.detail)
     }
+
+    fun sharedRegexBudgetRejectsManyRowsAndFields() {
+        val elapsed = AtomicLong()
+        val engine = RuleEngine(regex = RuleRegex { elapsed.getAndAdd(2_000_000) })
+        val rule = parseRule(defaultRule.replace(""" "title":{"xpath":".//a","text":true} """.trim(),
+            """ "title":{"xpath":".//a","regex":"(First)"} """.trim()))
+        val row = """<article class="entry"><a data-id="id:1">First</a></article>"""
+        check(engine.extractList(row, rule, "search", site) is SourceResult.Success)
+        val result = engine.extractList(row.repeat(200), rule, "search", site) as SourceResult.Failure
+        val error = result.error as SourceError.RuleBroken
+        assertEquals("规则抽取总耗时超限", error.detail)
+        check(engine.extractList(row, rule, "search", site) is SourceResult.Success)
+    }
+
+    fun detailDecodesGbkAndPreservesRuleUserAgent() = runBlocking {
+        val headers = AtomicReference<List<String?>>()
+        withSourceHttpFixture({ exchange ->
+            headers.set(listOf("User-Agent", "Accept", "Accept-Language").map(exchange.requestHeaders::get))
+            exchange.responseHeaders.set("Content-Type", "text/html")
+            exchange.send(200, "<meta charset=GBK><h1>中文资料</h1>".toByteArray(charset("GBK")))
+        }) { network, origin, _, _ ->
+            val rule = httpDetailRule(origin, """"headers":{"userAgent":"Fixture UA"},""")
+            val media = value(RuleEngine(network).fetchDetail(rule, "$origin/view/1".toHttpUrl(), "1"))
+            assertEquals("中文资料", media.title)
+            assertEquals("Fixture UA", headers.get()[0])
+            check(headers.get().drop(1).all { !it.isNullOrBlank() })
+        }
+    }
+
+    fun detailDoesNotParseTruncatedPrimaryOrAuxiliaryPages() = runBlocking {
+        val primary = "<h1>Complete-looking title</h1>".encodeToByteArray()
+        val limited = ByteArray(MAX_RULE_DOCUMENT_BYTES) { ' '.code.toByte() }.apply { primary.copyInto(this) }
+        withSourceHttpFixture({ exchange ->
+            exchange.send(200, if (exchange.requestURI.path == "/view/primary" ||
+                exchange.requestURI.path == "/aux") limited else primary)
+        }) { network, origin, _, _ ->
+            val engine = RuleEngine(network)
+            val primaryRule = httpDetailRule(origin)
+            val auxRule = httpDetailRule(origin, requests =
+                """"requests":[{"name":"extra","path":"/aux"}],""")
+            val first = engine.fetchDetail(primaryRule, "$origin/view/primary".toHttpUrl(), "primary")
+            val second = engine.fetchDetail(auxRule, "$origin/view/other".toHttpUrl(), "other")
+            listOf(first, second).forEach { result ->
+                val error = (result as SourceResult.Failure).error as SourceError.RuleBroken
+                check("结果不完整" in error.detail)
+            }
+        }
+    }
+
+    fun rejectsApibayPlaceholderAndZeroInfoHashes() {
+        val name = "jackett-thepiratebay.json"
+        val asset = listOf(File("app/src/main/assets/rules/builtin/$name"), File("src/main/assets/rules/builtin/$name"))
+            .first { it.isFile }
+        val rule = RuleCodec.decode(asset.readBytes())
+        val zero = "0".repeat(40)
+        val real = "a".repeat(40)
+        val apibay = """
+            [
+                {"name":"No results returned","info_hash":"$zero","seeders":"0","size":"0"},
+                {"name":"ABC-123 placeholder","info_hash":"$zero","seeders":"0","size":"0"},
+                {"name":"ABC-123 valid","info_hash":"$real","seeders":"8","size":"12"}
+            ]
+        """.trimIndent()
+        val page = value(RuleEngine().extractList(apibay, rule, "search", "https://apibay.org/".toHttpUrl()))
+        assertEquals(listOf(real.uppercase()), page.magnets.map { it.infoHash })
+    }
+
+    private fun httpDetailRule(origin: String, headers: String = "", requests: String = "") =
+        parseRule(defaultRule.replace("https://media.example", origin)
+            .replace(""""domains":{"candidates"""", """$headers"domains":{"allowHttp":true,"candidates"""")
+            .replace("DETAIL_REQUESTS", requests))
 
     private fun parseRule(json: String) = RuleCodec.decode(json.replace("ID_CAPTURE", "id:([0-9]+)")
         .replace("DETAIL_REQUESTS", "").replace("MAGNET_FROM", "").toByteArray())

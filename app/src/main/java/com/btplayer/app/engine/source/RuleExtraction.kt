@@ -24,26 +24,47 @@ internal fun jsonPathTokens(path: String): List<String> {
 }
 
 internal class RuleRegex(private val now: () -> Long = System::nanoTime) {
-    fun find(pattern: String, text: String, all: Boolean): List<String> {
-        checkRule(pattern.length <= MAX_RULE_REGEX, "正则长度超限")
-        val compiled = Pattern.compile(pattern)
-        val started = now()
-        val sequence = DeadlineChars(text, check = {
-            if (Thread.currentThread().isInterrupted || now() - started >= TimeUnit.MILLISECONDS.toNanos(200)) {
-                throw RuleInvalid("规则正则超时")
+    private val patterns = object : LinkedHashMap<String, Pattern>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pattern>?): Boolean = size > 128
+    }
+
+    @Synchronized
+    private fun compile(pattern: String): Pattern = patterns.getOrPut(pattern) { Pattern.compile(pattern) }
+
+    fun begin(): Budget = Budget(now())
+
+    inner class Budget(private val started: Long) {
+        fun check() {
+            if (Thread.currentThread().isInterrupted || now() - started >= TimeUnit.MILLISECONDS.toNanos(1500)) {
+                throw RuleInvalid("规则抽取总耗时超限")
             }
-        })
-        return try {
-            val matcher = compiled.matcher(sequence)
-            buildList {
-                while (size < MAX_ROWS && matcher.find()) {
-                    val matched = if (matcher.groupCount() == 0) matcher.group() else matcher.group(1)
-                    if (matched != null) add(matched)
-                    if (!all) break
+        }
+
+        fun find(pattern: String, text: String, all: Boolean): List<String> {
+            checkRule(pattern.length <= MAX_RULE_REGEX, "正则长度超限")
+            val singleStarted = now()
+            val compiled = compile(pattern)
+            val sequence = DeadlineChars(text, check = {
+                val elapsed = now()
+                if (Thread.currentThread().isInterrupted || elapsed - singleStarted >= TimeUnit.MILLISECONDS.toNanos(200)) {
+                    throw RuleInvalid("规则正则超时")
                 }
+                if (elapsed - started >= TimeUnit.MILLISECONDS.toNanos(1500)) {
+                    throw RuleInvalid("规则抽取总耗时超限")
+                }
+            })
+            return try {
+                val matcher = compiled.matcher(sequence)
+                buildList {
+                    while (size < MAX_ROWS && matcher.find()) {
+                        val matched = if (matcher.groupCount() == 0) matcher.group() else matcher.group(1)
+                        if (matched != null) add(matched)
+                        if (!all) break
+                    }
+                }
+            } catch (_: StackOverflowError) {
+                throw RuleInvalid("规则正则递归超限")
             }
-        } catch (_: StackOverflowError) {
-            throw RuleInvalid("规则正则递归超限")
         }
     }
 }
@@ -84,7 +105,7 @@ internal sealed interface RuleNode {
     class Structured(val node: JsonElement) : RuleNode
 }
 
-internal fun RuleNode.select(selector: RuleSelector): List<RuleNode> = when (this) {
+private fun RuleNode.select(selector: RuleSelector): List<RuleNode> = when (this) {
     is RuleNode.Html -> when {
         selector.sel != null -> node.select(selector.sel).take(MAX_ROWS).map(RuleNode::Html)
         selector.xpath != null -> node.selectXpath(selector.xpath).take(MAX_ROWS).map(RuleNode::Html)
@@ -108,9 +129,16 @@ internal fun RuleNode.select(selector: RuleSelector): List<RuleNode> = when (thi
 
 private fun <T : Any> sequenceOfNotNull(value: T?): Sequence<T> = if (value == null) emptySequence() else sequenceOf(value)
 
-internal class RuleReader(private val regex: RuleRegex) {
+internal class RuleReader(private val budget: RuleRegex.Budget) {
+    fun checkBudget() = budget.check()
+
+    fun select(node: RuleNode, selector: RuleSelector): List<RuleNode> {
+        checkBudget()
+        return node.select(selector)
+    }
+
     fun values(node: RuleNode, selector: RuleSelector): List<String> {
-        val results = node.select(selector).asSequence().mapNotNull { match ->
+        val results = select(node, selector).asSequence().mapNotNull { match ->
             when (match) {
                 is RuleNode.Html -> selector.attr?.let { attribute ->
                     match.node.attr(attribute).takeIf { match.node.hasAttr(attribute) }
@@ -118,7 +146,7 @@ internal class RuleReader(private val regex: RuleRegex) {
                 is RuleNode.Structured -> (match.node as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
             }
         }.map(String::trim).filter(String::isNotEmpty).flatMap { value ->
-            selector.regex?.let { regex.find(it, value, selector.all).asSequence() } ?: sequenceOf(value)
+            selector.regex?.let { budget.find(it, value, selector.all).asSequence() } ?: sequenceOf(value)
         }
         return if (selector.all) results.take(MAX_ROWS).toList() else results.take(1).toList()
     }
@@ -137,8 +165,8 @@ private fun limitRuleDocument(input: String): String {
             point < 0x10000 -> 3
             else -> 4
         }
-        if (bytes > MAX_RULE_DOCUMENT_BYTES) break
+        checkRule(bytes <= MAX_RULE_DOCUMENT_BYTES, "规则文档超过大小上限，结果不完整")
         index += Character.charCount(point)
     }
-    return input.substring(0, index)
+    return input
 }
