@@ -29,6 +29,7 @@ import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.engine.preview.FramePreviewEngine
 import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.source.BuiltinRulesLoader
+import com.btplayer.app.engine.source.DataStoreMirrors
 import com.btplayer.app.engine.source.DataStoreSubscriptionPins
 import com.btplayer.app.engine.source.NoOpSourceServices
 import com.btplayer.app.engine.source.SourceCatalog
@@ -77,7 +78,8 @@ class AppContainer(context: Context) {
     val sourceRules by lazy { SourceRuleRepository(database) }
     private val sourceServices by lazy {
         SourceServicesProvider.create(app) {
-            val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope) {
+            val mirrors = com.btplayer.app.engine.source.SourceMirrors(sourceNetwork, DataStoreMirrors(app))
+            val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope, mirrors) {
                 BuiltinRulesLoader.load(app.assets)
             }
             SourceServices(catalog, NoOpSourceServices, NoOpSourceServices)

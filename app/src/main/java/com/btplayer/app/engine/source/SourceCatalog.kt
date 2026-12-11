@@ -33,6 +33,7 @@ internal class SourceCatalog(
     private val network: NetworkStack,
     private val pins: SubscriptionPins,
     scope: CoroutineScope,
+    private val mirrors: SourceMirrors? = null,
     private val now: () -> Long = System::currentTimeMillis,
     private val builtinPack: () -> BuiltinRulePack,
 ) : SourceCatalogApi {
@@ -52,7 +53,8 @@ internal class SourceCatalog(
         }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    override val sources = combine(repository.observeRules(), pins.values, errors) { rows, trusted, failures ->
+    private val mirrorStates = mirrors?.states ?: kotlinx.coroutines.flow.flowOf(emptyMap())
+    override val sources = combine(repository.observeRules(), pins.values, errors, mirrorStates) { rows, trusted, failures, states ->
         rows.mapNotNull { row ->
             val rule = runCatching { RuleCodec.decode(row.activeRuleJson.encodeToByteArray()) }.getOrNull()
                 ?: return@mapNotNull null
@@ -63,6 +65,8 @@ internal class SourceCatalog(
                     row.rollbackRevision.takeIf { origin == SourceOriginKind.SUBSCRIPTION }, row.updatedAt),
                 name = rule.name,
                 capabilities = rule.capabilities(),
+                currentMirror = mirrors?.current(rule, states),
+                mirrorDegraded = mirrors?.degraded(rule, states) == true,
                 lastError = failure,
                 health = when (failure) {
                     null -> SourceHealth.UNKNOWN
@@ -179,11 +183,28 @@ internal class SourceCatalog(
         checkRule(repository.setEnabled(sourceId, enabled, now()), "源规则不存在")
     }
 
-    override suspend fun probeMirrors(sourceId: String): SourceResult<List<MirrorProbe>> =
-        SourceResult.Failure(SourceError.Blocked("镜像测速尚未接入"))
+    internal suspend fun availableRules(): List<RuleV1> {
+        initialized.await()
+        return repository.all().filter { it.enabled }.map { RuleCodec.decode(it.activeRuleJson.encodeToByteArray()) }
+    }
 
-    override suspend fun overrideOrigin(sourceId: String, origin: String?): SourceResult<Unit> =
-        SourceResult.Failure(SourceError.Blocked("镜像切换尚未接入"))
+    override suspend fun probeMirrors(sourceId: String): SourceResult<List<MirrorProbe>> = locked {
+        val engine = mirrors ?: throw RuleInvalid("镜像测速不可用")
+        engine.probe(requireRule(sourceId))
+    }
+
+    override suspend fun overrideOrigin(sourceId: String, origin: String?): SourceResult<Unit> = locked {
+        val engine = mirrors ?: throw RuleInvalid("镜像切换不可用")
+        when (val result = engine.overrideOrigin(requireRule(sourceId), origin)) {
+            is SourceResult.Success -> Unit
+            is SourceResult.Failure -> throw SubscriptionFailure(result.error)
+        }
+    }
+
+    private suspend fun requireRule(sourceId: String): RuleV1 {
+        val row = repository.find(sourceId) ?: throw RuleInvalid("源规则不存在")
+        return RuleCodec.decode(row.activeRuleJson.encodeToByteArray())
+    }
 
     private suspend fun loadIndex(request: HttpUrl): SubscriptionIndex {
         val reply = get(request.toString(), request)

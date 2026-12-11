@@ -6,6 +6,7 @@ import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 
 import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.RuleSubscriptionTest
+import com.btplayer.app.engine.source.SourceMirrorsTest
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
@@ -129,6 +130,7 @@ object EngineJvmChecks {
             RuleSubscriptionTest()::switchesOriginsAndRollsBackWithoutReplacingTheBuiltin,
             RuleSubscriptionTest()::catalogPinsSignedUpdatesAndPreservesPreviousOnFailure,
             RuleSubscriptionTest()::catalogRequiresConfirmationForUnsignedUpdates,
+            SourceMirrorsTest()::probesSignatureAndFailsOverToVerifiedMirror,
         )
         tests.forEach { test ->
             test()

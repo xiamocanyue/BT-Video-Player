@@ -38,6 +38,7 @@ internal class SourceHttpResponse(
     val headers: Headers,
     val body: ByteArray,
     val truncated: Boolean = false,
+    val firstByteMs: Long? = null,
 ) {
     fun decodeText(): String {
         val headerCharset = headers["Content-Type"]?.toMediaTypeOrNull()?.charset()
@@ -201,6 +202,7 @@ internal class NetworkStack private constructor(
 
     private suspend fun execute(client: OkHttpClient, request: Request, limitBytes: Int): SourceHttpResponse =
         suspendCancellableCoroutine { continuation ->
+            val startedAt = System.nanoTime()
             val call = client.newCall(request)
             continuation.invokeOnCancellation { call.cancel() }
             call.enqueue(object : Callback {
@@ -209,13 +211,14 @@ internal class NetworkStack private constructor(
                 }
 
                 override fun onResponse(call: Call, response: Response) {
+                    val firstByteMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
                     val buffered = try {
                         response.use {
                             val source = it.body?.source()?.takeUnless { _ -> it.code in sourceRedirectCodes || it.code == 429 }
                             val limit = limitBytes.toLong()
                             val truncated = source?.request(limit) == true
                             val body = source?.readByteArray(minOf(source.buffer.size, limit)) ?: ByteArray(0)
-                            SourceHttpResponse(it.request.url, it.code, it.headers, body, truncated)
+                            SourceHttpResponse(it.request.url, it.code, it.headers, body, truncated, firstByteMs)
                         }
                     } catch (failure: IOException) {
                         continuation.resumeWith(Result.failure(failure))

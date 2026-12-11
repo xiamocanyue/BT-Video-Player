@@ -138,6 +138,7 @@ data class SourceSummary(
     val provenance: SourceProvenance? = null,
     val subscriptionTrust: SubscriptionTrust? = null,
     val availableRuleOrigins: Set<SourceOriginKind> = setOf(rule.originKind),
+    val mirrorDegraded: Boolean = false,
 ) {
     override fun toString(): String = "SourceSummary(origin=${rule.originKind}, health=$health)"
 }
