@@ -4,6 +4,7 @@ import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.SourceResult
 import java.io.IOException
 import java.net.Proxy
+import java.nio.charset.Charset
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.ConcurrentHashMap
@@ -17,7 +18,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.dnsoverhttps.DnsOverHttps
+import org.jsoup.Jsoup
 
 internal data class SourceNetworkSettings(
     val proxy: SourceProxy = SourceProxy.DIRECT,
@@ -29,11 +32,51 @@ internal data class SourceNetworkSettings(
     override fun toString() = "SourceNetworkSettings(proxy=$proxy, dohEnabled=$dohEnabled)"
 }
 
-internal class SourceHttpResponse(val url: HttpUrl, val status: Int, val headers: Headers, val body: ByteArray) {
-    override fun toString() = "SourceHttpResponse(status=$status, bytes=${body.size})"
+internal class SourceHttpResponse(
+    val url: HttpUrl,
+    val status: Int,
+    val headers: Headers,
+    val body: ByteArray,
+    val truncated: Boolean = false,
+) {
+    fun decodeText(): String {
+        val headerCharset = headers["Content-Type"]?.toMediaTypeOrNull()?.charset()
+        return body.toString(headerCharset ?: htmlCharset() ?: Charsets.UTF_8)
+    }
+
+    private fun htmlCharset(): Charset? {
+        val preview = String(body, 0, minOf(body.size, 4096), Charsets.ISO_8859_1)
+        if (!preview.contains("<meta", ignoreCase = true)) return null
+        return Jsoup.parse(preview).select("meta[charset], meta[http-equiv=content-type][content]")
+            .firstNotNullOfOrNull { meta ->
+                if (meta.hasAttr("charset")) {
+                    runCatching { Charset.forName(meta.attr("charset").trim()) }.getOrNull()
+                } else meta.attr("content").toMediaTypeOrNull()?.charset()
+            }
+    }
+
+    override fun toString() = "SourceHttpResponse(status=$status, bytes=${body.size}, truncated=$truncated)"
 }
 
-internal class NetworkStack(private val settings: Flow<SourceNetworkSettings>) {
+internal fun sourceRequestHeaders(headers: Headers = Headers.Builder().build()): Headers =
+    headers.newBuilder().apply {
+        if (headers["User-Agent"] == null) add("User-Agent",
+            "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36")
+        if (headers["Accept"] == null) add("Accept", "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
+        if (headers["Accept-Language"] == null) add("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
+    }.build()
+
+internal class NetworkStack private constructor(
+    private val settings: Flow<SourceNetworkSettings>,
+    private val testClient: OkHttpClient?,
+) {
+    constructor(settings: Flow<SourceNetworkSettings>) : this(settings, null)
+
+    companion object {
+        @androidx.annotation.VisibleForTesting
+        internal fun forTesting(settings: Flow<SourceNetworkSettings>, client: OkHttpClient) =
+            NetworkStack(settings, client)
+    }
     private val root = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
         .followRedirects(false)
@@ -76,9 +119,9 @@ internal class NetworkStack(private val settings: Flow<SourceNetworkSettings>) {
             if (waiting > 0) return@withPermit SourceResult.Failure(SourceError.RateLimited(waiting))
             try {
                 val origin = policy.url(url)
-                var request = Request.Builder().url(origin).headers(headers)
+                var request = Request.Builder().url(origin).headers(sourceRequestHeaders(headers))
                     .removeHeader("Host").removeHeader("Proxy-Authorization").get().build()
-                val noCookies = clientFor(settings.first())
+                val noCookies = testClient ?: clientFor(settings.first())
                 val sourceClient = session.client(noCookies)
                 var sentCrossOrigin = false
                 var hops = 0
@@ -168,13 +211,11 @@ internal class NetworkStack(private val settings: Flow<SourceNetworkSettings>) {
                 override fun onResponse(call: Call, response: Response) {
                     val buffered = try {
                         response.use {
-                            val body = if (it.code in sourceRedirectCodes || it.code == 429) {
-                                ByteArray(0)
-                            } else it.body?.source()?.let { source ->
-                                source.request(limitBytes.toLong())
-                                source.readByteArray(minOf(source.buffer.size, limitBytes.toLong()))
-                            } ?: ByteArray(0)
-                            SourceHttpResponse(it.request.url, it.code, it.headers, body)
+                            val source = it.body?.source()?.takeUnless { _ -> it.code in sourceRedirectCodes || it.code == 429 }
+                            val limit = limitBytes.toLong()
+                            val truncated = source?.request(limit) == true
+                            val body = source?.readByteArray(minOf(source.buffer.size, limit)) ?: ByteArray(0)
+                            SourceHttpResponse(it.request.url, it.code, it.headers, body, truncated)
                         }
                     } catch (failure: IOException) {
                         continuation.resumeWith(Result.failure(failure))
@@ -222,9 +263,13 @@ internal class SourceCookieJar : CookieJar {
 
 internal fun retryAfterMillis(value: String?, nowMillis: Long): Long {
     val raw = value?.trim().orEmpty()
-    raw.toLongOrNull()?.takeIf { it >= 0 }?.let { return it.coerceAtMost(Long.MAX_VALUE / 1000) * 1000 }
+    val maxMillis = TimeUnit.MINUTES.toMillis(15)
+    if (raw.isNotEmpty() && raw.all { it in '0'..'9' }) {
+        val seconds = raw.toLongOrNull() ?: Long.MAX_VALUE
+        return seconds.coerceAtMost(maxMillis / 1000) * 1000
+    }
     return runCatching {
         (ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMillis)
-            .coerceAtLeast(0)
+            .coerceIn(0, maxMillis)
     }.getOrDefault(30_000L)
 }

@@ -1,5 +1,7 @@
 package com.btplayer.app.core.network
 
+import com.btplayer.app.domain.SourceError
+import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.assertThrows
 import java.net.Inet6Address
@@ -7,10 +9,16 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.UnknownHostException
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
+import okhttp3.Headers
 import okhttp3.Dns
 import okhttp3.Request
 
@@ -88,6 +96,118 @@ class SourceNetworkTest {
         check(second.loadForRequest(request.url).isEmpty())
         assertEquals(4000L, retryAfterMillis("4", 0))
         assertEquals(5000L, retryAfterMillis("Thu, 1 Jan 1970 00:00:06 GMT", 1000))
+    }
+
+    fun retryAfterIsCappedAtFifteenMinutes() {
+        val end = DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochSecond(3600).atOffset(ZoneOffset.UTC))
+        assertEquals(900_000L, retryAfterMillis(end, 0))
+        assertEquals(900_000L, retryAfterMillis("901", 0))
+        assertEquals(900_000L, retryAfterMillis("999999999999999999999", 0))
+        assertEquals(30_000L, retryAfterMillis("-1", 0))
+    }
+
+    fun sourceGetAppliesDefaultHeadersAndAllowsUserAgentOverride() = runBlocking {
+        val headers = CopyOnWriteArrayList<List<String?>>()
+        withSourceHttpFixture({ exchange ->
+            headers.add(listOf("User-Agent", "Accept", "Accept-Language").map(exchange.requestHeaders::get))
+            exchange.send(200)
+        }) { network, origin, _, policy ->
+            check(network.get("test/source", origin, policy) is SourceResult.Success)
+            check(network.get("test/source", origin, policy,
+                Headers.Builder().add("User-Agent", "Rule UA").build()) is SourceResult.Success)
+            val first = headers[0]
+            check(first[0].orEmpty().contains("Android") && first[0].orEmpty().contains("Chrome/") &&
+                first[0].orEmpty().contains("Mobile"))
+            check(first[1].orEmpty().contains("text/html") && first[1].orEmpty().contains("application/json"))
+            check(first[2].orEmpty().isNotBlank())
+            assertEquals(listOf("Rule UA", first[1], first[2]), headers[1])
+        }
+    }
+
+    fun sourceGetRateLimitsOnlyTheSourceThatReceived429() = runBlocking {
+        val requests = CopyOnWriteArrayList<String>()
+        withSourceHttpFixture({ exchange ->
+            val path = exchange.requestURI.path
+            requests += path
+            if (path == "/busy") {
+                exchange.responseHeaders.set("Retry-After", "1200")
+                exchange.send(429)
+            } else exchange.send(200)
+        }) { network, origin, _, policy ->
+            assertEquals(SourceResult.Failure(SourceError.RateLimited(900_000)),
+                network.get("test/limited", "$origin/busy", policy))
+            val blocked = network.get("test/limited", "$origin/other", policy) as SourceResult.Failure
+            check(((blocked.error as SourceError.RateLimited).retryAfterMs ?: 0) in 1..900_000)
+            check(network.get("test/unlimited", "$origin/other", policy) is SourceResult.Success)
+            assertEquals(listOf("/busy", "/other"), requests.toList())
+        }
+    }
+
+    fun sourceGetKeepsCookiesOnSameOriginAndDropsThemAfterCrossing() = runBlocking {
+        val cookies = CopyOnWriteArrayList<Pair<String, String?>>()
+        withSourceHttpFixture({ exchange ->
+            val path = exchange.requestURI.path
+            cookies += path to exchange.requestHeaders.get("Cookie")
+            val host = checkNotNull(exchange.requestHeaders.get("Host"))
+            val target = when (path) {
+                "/start" -> {
+                    exchange.responseHeaders.set("Set-Cookie", "sid=fixture-cookie; Path=/")
+                    "/same"
+                }
+                "/same" -> "http://${host.replace("fixture.example", "mirror.example")}/cross"
+                "/cross" -> "http://${host.replace("mirror.example", "fixture.example")}/end"
+                else -> null
+            }
+            if (target == null) exchange.send(200) else {
+                exchange.responseHeaders.set("Location", target)
+                exchange.send(302)
+            }
+        }) { network, origin, _, policy ->
+            check(network.get("test/source", "$origin/start", policy) is SourceResult.Success)
+            assertEquals(listOf("/start" to null, "/same" to "sid=fixture-cookie", "/cross" to null, "/end" to null),
+                cookies.toList())
+        }
+    }
+
+    fun sourceGetRejectsTheSixthRedirect() = runBlocking {
+        val requests = CopyOnWriteArrayList<Int>()
+        withSourceHttpFixture({ exchange ->
+            val hop = exchange.requestURI.path.substringAfterLast('/').toInt()
+            requests += hop
+            exchange.responseHeaders.set("Location", "/hop/${hop + 1}")
+            exchange.send(302)
+        }) { network, origin, _, policy ->
+            val result = network.get("test/source", "$origin/hop/0", policy)
+            check(result is SourceResult.Failure && result.error is SourceError.Blocked)
+            assertEquals((0..5).toList(), requests.toList())
+        }
+    }
+
+    fun sourceGetMarksResponsesAtOrAboveByteLimit() = runBlocking {
+        withSourceHttpFixture({ exchange ->
+            exchange.send(200, exchange.requestURI.path.substringAfterLast('/').encodeToByteArray())
+        }) { network, origin, _, policy ->
+            fun response(result: SourceResult<SourceHttpResponse>) = (result as SourceResult.Success).value
+            val small = response(network.get("test/source", "$origin/123", policy, limitBytes = 4))
+            val exact = response(network.get("test/source", "$origin/1234", policy, limitBytes = 4))
+            val over = response(network.get("test/source", "$origin/12345", policy, limitBytes = 4))
+            check(!small.truncated && exact.truncated && over.truncated)
+            assertEquals("123", small.body.decodeToString())
+            assertEquals("1234", exact.body.decodeToString())
+            assertEquals("1234", over.body.decodeToString())
+        }
+    }
+
+    fun responseDecodesContentTypeBeforeHtmlMetaThenUtf8() {
+        val gbk = charset("GBK")
+        val text = "<meta charset=GBK><title>测试</title>"
+        fun response(input: ByteArray, contentType: String) =
+            SourceHttpResponse(request.url, 200, Headers.Builder().add("Content-Type", contentType).build(), input)
+        assertEquals(text, response(text.toByteArray(gbk), "text/html").decodeText())
+        val httpEquiv = "<meta http-equiv='Content-Type' content='text/html; charset=GBK'><title>测试</title>"
+        assertEquals(httpEquiv, response(httpEquiv.toByteArray(gbk), "text/html; charset=unknown-charset").decodeText())
+        assertEquals(text, response(text.encodeToByteArray(), "text/html; charset=UTF-8").decodeText())
+        assertEquals("测试", response("测试".encodeToByteArray(), "text/html").decodeText())
     }
 
     fun httpConnectUsesTheCheckedNumericAddress() {
