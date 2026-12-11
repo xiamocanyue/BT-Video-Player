@@ -229,7 +229,7 @@ private fun DiscoverWorkCard(
 ) {
     val cover: @Composable () -> Unit = {
         PosterCoverBox(
-            coverPathOrUrl = item.cover?.url, codeBadge = null, placeholderTitle = item.title,
+            coverPathOrUrl = null, codeBadge = null, placeholderTitle = item.title, sourceCover = item.cover,
             topLeftBadge = if (item.exactCodeMatch) "番号精确命中" else null,
         )
     }

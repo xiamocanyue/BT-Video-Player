@@ -10,6 +10,7 @@ import com.btplayer.app.engine.source.SourceMirrorsTest
 import com.btplayer.app.engine.source.DiscoverAggregationTest
 import com.btplayer.app.engine.source.CodeMagnetTest
 import com.btplayer.app.engine.source.WorkProfileTest
+import com.btplayer.app.engine.source.SourceCoverTest
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
@@ -140,6 +141,7 @@ object EngineJvmChecks {
             DiscoverAggregationTest()::groupsActorsByNormalizedNameAndKeepsAlternateSources,
             CodeMagnetTest()::matchesAllTitleTokensAndMergesHashAliases,
             WorkProfileTest()::keepsTheFirstProfileAndFillsOnlyMissingFields,
+            SourceCoverTest()::coverCacheKeyIsStableIsolatedAndRedacted,
         )
         tests.forEach { test ->
             test()

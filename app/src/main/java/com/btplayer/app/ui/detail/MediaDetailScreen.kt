@@ -118,7 +118,7 @@ private fun MediaHeader(detail: MediaDetail, sourceName: (String) -> String, onO
     BtSectionCard {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.width(104.dp)) {
-                PosterCoverBox(detail.coverRef?.url, detail.code, placeholderTitle = detail.title)
+                PosterCoverBox(null, detail.code, placeholderTitle = detail.title, sourceCover = detail.coverRef)
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(detail.title, style = MaterialTheme.typography.titleLarge)

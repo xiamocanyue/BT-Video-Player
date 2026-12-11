@@ -24,6 +24,7 @@ import com.btplayer.app.domain.FeedPage
 import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.SubscriptionPreview
 import com.btplayer.app.engine.source.normalizeWorkCode
+import com.btplayer.app.engine.source.clearSourceCovers
 import com.btplayer.app.ui.detail.MediaLookup
 import com.btplayer.app.ui.detail.MediaRouteViewModel
 import com.btplayer.app.ui.detail.ActorRouteViewModel
@@ -555,6 +556,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             runAction("已清理预览图与封面缓存") {
                 // V7-34 A11: the coordinator keeps referenced covers and the previews of existing torrents.
                 container.coordinator.clearPreviewAndCoverCache()
+                withContext(Dispatchers.IO) { container.coverImageLoader.clearSourceCovers() }
                 refreshStorageSummary()
             }
         }

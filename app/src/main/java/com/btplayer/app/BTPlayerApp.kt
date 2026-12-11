@@ -4,6 +4,7 @@ import android.app.Application
 import android.app.Activity
 import android.content.Context
 import android.os.Bundle
+import coil.Coil
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.network.NetworkPolicyMonitor
 import com.btplayer.app.core.network.NetworkStack
@@ -34,6 +35,8 @@ import com.btplayer.app.engine.source.DataStoreSubscriptionPins
 import com.btplayer.app.engine.source.DiscoverService
 import com.btplayer.app.engine.source.NoOpSourceServices
 import com.btplayer.app.engine.source.SourceCatalog
+import com.btplayer.app.engine.source.SourceMirrors
+import com.btplayer.app.engine.source.sourceCoverLoader
 import com.btplayer.app.engine.source.SourceServices
 import com.btplayer.app.engine.source.SourceServicesProvider
 import java.io.File
@@ -51,6 +54,7 @@ class BtPlayerApp : Application() {
     override fun onCreate() {
         super.onCreate()
         DiagnosticLog.install(this)
+        Coil.setImageLoader(container.coverImageLoader)
         container.startup()
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             private var visibleActivities = 0
@@ -79,7 +83,7 @@ class AppContainer(context: Context) {
     val sourceRules by lazy { SourceRuleRepository(database) }
     private val sourceServices by lazy {
         SourceServicesProvider.create(app) {
-            val mirrors = com.btplayer.app.engine.source.SourceMirrors(sourceNetwork, DataStoreMirrors(app))
+            val mirrors = sourceMirrors
             val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope, mirrors) {
                 BuiltinRulesLoader.load(app.assets)
             }
@@ -99,6 +103,12 @@ class AppContainer(context: Context) {
             }
             SourceNetworkSettings(proxy, config.proxyHost, config.proxyPort, config.dohEnabled, config.dohUrl)
         })
+    }
+    private val sourceMirrors by lazy { SourceMirrors(sourceNetwork, DataStoreMirrors(app)) }
+    internal val coverImageLoader by lazy {
+        sourceCoverLoader(app, sourceNetwork, sourceMirrors) { id ->
+            (sourceCatalog as? SourceCatalog)?.activeRules?.value?.firstOrNull { it.sourceId == id }
+        }
     }
     val snapshots = AtomicSnapshot()
     val storage = StorageManager(app, snapshots)

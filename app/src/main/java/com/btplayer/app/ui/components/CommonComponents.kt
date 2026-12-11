@@ -258,6 +258,7 @@ fun PosterCoverBox(
     aspectRatio: Float = 3f / 4f,
     placeholderTitle: String? = null,
     colorSeed: String? = null,
+    sourceCover: com.btplayer.app.core.model.CoverRef? = null,
 ) {
     val palette = LocalBtPalette.current
     BoxWithConstraints(
@@ -270,13 +271,12 @@ fun PosterCoverBox(
     ) {
         val compact = maxWidth < 84.dp
         // V7-34 A11: a cover file that no longer exists shows the text placeholder instead of an empty box.
-        var failed by remember(coverPathOrUrl) { mutableStateOf(false) }
-        if (!coverPathOrUrl.isNullOrBlank() && !failed) {
-            val model: Any = if (coverPathOrUrl.startsWith("http://") || coverPathOrUrl.startsWith("https://") || coverPathOrUrl.startsWith("content://")) {
-                coverPathOrUrl
-            } else {
-                File(coverPathOrUrl)
-            }
+        var failed by remember(coverPathOrUrl, sourceCover) { mutableStateOf(false) }
+        val model = sourceCover ?: coverPathOrUrl?.takeIf { it.isNotBlank() }?.let { locator ->
+            if (locator.startsWith("http://") || locator.startsWith("https://") || locator.startsWith("content://")) locator
+            else File(locator)
+        }
+        if (model != null && !failed) {
             AsyncImage(
                 model = model,
                 contentDescription = null,

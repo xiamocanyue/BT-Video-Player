@@ -67,6 +67,10 @@ internal fun sourceRequestHeaders(headers: Headers = Headers.Builder().build()):
         if (headers["Accept-Language"] == null) add("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.8")
     }.build()
 
+internal fun interface SourceImageClient {
+    suspend fun get(sourceId: String, url: String, policy: SourceNetworkPolicy, headers: Headers): SourceResult<SourceHttpResponse>
+}
+
 internal class NetworkStack private constructor(
     private val settings: Flow<SourceNetworkSettings>,
     private val testClient: OkHttpClient?,
@@ -105,6 +109,10 @@ internal class NetworkStack private constructor(
 
     /** Trusted local playback clients use a separate path with no proxy, DoH, cookies or redirects. */
     fun loopbackClient(): OkHttpClient = loopbackClient
+
+    fun imageClient(): SourceImageClient = SourceImageClient { sourceId, url, policy, headers ->
+        get(sourceId, url, policy, headers, limitBytes = 6 * 1024 * 1024)
+    }
 
     suspend fun get(
         sourceId: String,
