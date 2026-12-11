@@ -8,6 +8,7 @@ import com.btplayer.app.core.model.SourceRuleSummary
 import java.io.File
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 
 interface SourceCatalogApi {
     val sources: StateFlow<List<SourceSummary>>
@@ -29,6 +30,7 @@ interface DiscoverApi {
     suspend fun detail(sourceId: String, stableMediaId: String): DetailResult
     /** Emits the detail's magnets first, then cumulative snapshots through completion. */
     fun magnetsFor(detail: MediaDetail): Flow<MagnetPage>
+    fun magnetsForCode(code: String): Flow<MagnetPage> = flowOf(MagnetPage(emptyList()))
     suspend fun continueWithBrowserHtml(request: BrowserRequest, html: String): SourceResult<BrowserContinuation>
 }
 

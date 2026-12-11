@@ -37,7 +37,7 @@ internal class RuleEngine(
                 )
                 rule.isMagnetEndpoint(endpointName) -> RuleListExtraction(
                     FeedPage(emptyList(), hasMore = hasMore),
-                    rows.mapNotNull { magnet(rule, list, it, requireCode = endpointName == "search") },
+                    rows.mapNotNull { magnet(rule, list, it, requireTitle = endpointName == "search") },
                 )
                 else -> RuleListExtraction(FeedPage(rows.mapNotNull { mediaItem(rule, list, it, url) }, hasMore = hasMore))
             }
@@ -159,11 +159,11 @@ internal class RuleEngine(
         return ActorCandidate(rule.sourceId, id, name, avatar)
     }
 
-    private fun RuleReader.magnet(rule: RuleV1, list: RuleList, node: RuleNode, requireCode: Boolean = false): MagnetCandidate? {
+    private fun RuleReader.magnet(rule: RuleV1, list: RuleList, node: RuleNode, requireTitle: Boolean = false): MagnetCandidate? {
         fun field(name: String) = this.field(node, list.fields[name])
         val code = field("code")
         val title = field("title")
-        if (requireCode && (code == null || title == null)) return null
+        if (requireTitle && title == null) return null
         val suppliedHash = field("infoHash")
         val uri = field("uri")?.takeIf { shortMagnet(it) != null } ?: suppliedHash?.let(::magnetFromHash) ?: return null
         val normalized = shortMagnet(uri) ?: return null
