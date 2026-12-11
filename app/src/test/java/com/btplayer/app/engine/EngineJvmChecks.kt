@@ -135,6 +135,7 @@ object EngineJvmChecks {
             RuleSubscriptionTest()::catalogRequiresConfirmationForUnsignedUpdates,
             SourceMirrorsTest()::probesSignatureAndFailsOverToVerifiedMirror,
             DiscoverAggregationTest()::mergesWorkNumbersAcrossSourcesWithoutMergingUnknownTitles,
+            DiscoverAggregationTest()::groupsActorsByNormalizedNameAndKeepsAlternateSources,
             CodeMagnetTest()::matchesAllTitleTokensAndMergesHashAliases,
             WorkProfileTest()::keepsTheFirstProfileAndFillsOnlyMissingFields,
         )

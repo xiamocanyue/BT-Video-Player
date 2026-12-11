@@ -1,12 +1,17 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.core.model.ActorCandidate
+import com.btplayer.app.core.model.ActorRef
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.MediaRef
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.domain.*
 import java.io.IOException
+import java.text.Normalizer
+import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -41,7 +46,7 @@ internal class DiscoverService(
             emit(FeedPage(emptyList(), interpretedCode = code))
             return@flow
         }
-        val rules = catalog.availableRules().filter { it.capabilities().search }
+        val rules = catalog.availableRules().filter { it.capabilities().let { cap -> cap.search || cap.actorSearch } }
         val key = SearchKey(text, page, rules.map { sha256Hex(RuleCodec.encode(it).encodeToByteArray()) })
         val cached = synchronized(searchCache) { searchCache[key] }
         if (cached != null && now() - cached.at in 0 until 120_000) {
@@ -53,17 +58,20 @@ internal class DiscoverService(
             return@flow
         }
         val items = mutableListOf<DiscoverFeedItem>()
+        val actors = mutableListOf<ActorCandidate>()
         val errors = linkedMapOf<String, SourceError>()
         var hasMore = false
-        forEachSource(rules, { rule -> queryList(rule, "search", mapOf("query" to text, "page" to page.toString())) }) { rule, result, last ->
-            when (result) {
+        val values = mapOf("query" to text, "page" to page.toString())
+        forEachSource(rules, { rule -> searchSource(rule, values) }) { rule, results, last ->
+            for (result in results) when (result) {
                 is SourceResult.Success -> {
                     items += result.value.feed.items
+                    actors += result.value.feed.actors
                     hasMore = hasMore || result.value.feed.hasMore
                 }
-                is SourceResult.Failure -> errors[rule.sourceId] = result.error
+                is SourceResult.Failure -> errors.putIfAbsent(rule.sourceId, result.error)
             }
-            val snapshot = FeedPage(mergeDiscoverItems(items), errors.toMap(), hasMore, last)
+            val snapshot = FeedPage(mergeDiscoverItems(items), errors.toMap(), hasMore, last, mergeActors(actors))
             if (last && errors.isEmpty()) synchronized(searchCache) {
                 searchCache[key] = CachedSearch(now(), snapshot)
                 while (searchCache.size > 64) searchCache.remove(searchCache.keys.first())
@@ -71,6 +79,14 @@ internal class DiscoverService(
             emit(snapshot)
         }
     }
+
+    private suspend fun searchSource(rule: RuleV1, values: Map<String, String>): List<SourceResult<RuleListExtraction>> =
+        coroutineScope {
+            val cap = rule.capabilities()
+            val work = if (cap.search) async { queryList(rule, "search", values) } else null
+            val actors = if (cap.actorSearch) async { queryList(rule, "actorSearch", values, BrowserPurpose.ACTOR) } else null
+            listOfNotNull(work?.await(), actors?.await())
+        }
 
     override fun actorWorks(sourceId: String, actorKey: String, page: Int): Flow<FeedPage> = flow {
         val rule = catalog.availableRules().find { it.sourceId == sourceId && it.capabilities().actorWorks }
@@ -322,6 +338,20 @@ internal fun mergeDiscoverItems(items: List<DiscoverFeedItem>): List<DiscoverFee
         merged[key] = if (previous == null) item else previous.copy(
             alternateSources = (previous.alternateSources + MediaRef(item.sourceId, item.stableMediaId) +
                 item.alternateSources).distinct(),
+        )
+    }
+    return merged.values.toList()
+}
+
+internal fun mergeActors(actors: List<ActorCandidate>): List<ActorCandidate> {
+    val merged = linkedMapOf<String, ActorCandidate>()
+    for (actor in actors.distinctBy { it.sourceId to it.actorKey }) {
+        val key = Normalizer.normalize(actor.name, Normalizer.Form.NFKC).trim().lowercase(Locale.ROOT)
+        val first = merged[key]
+        merged[key] = if (first == null) actor else first.copy(
+            avatar = first.avatar ?: actor.avatar,
+            alternateSources = (first.alternateSources + ActorRef(actor.sourceId, actor.actorKey) +
+                actor.alternateSources).distinct(),
         )
     }
     return merged.values.toList()
