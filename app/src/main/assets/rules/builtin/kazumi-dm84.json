@@ -1,0 +1,82 @@
+{
+    "schema": 1,
+    "sourceId": "kazumi/dm84",
+    "revision": "1.4",
+    "name": "DM84",
+    "kinds": [
+        "media"
+    ],
+    "origin": {
+        "repo": "https://github.com/Predidit/KazumiRules",
+        "commit": "27e058d243d7f14ecf3ec14407724b3c314d1416",
+        "license": "MIT"
+    },
+    "domains": {
+        "candidates": [
+            "https://dmbus.cc/"
+        ]
+    },
+    "access": {
+        "html": [
+            "OKHTTP",
+            "WEBVIEW_SESSION"
+        ],
+        "media": [
+            "GATEWAY"
+        ]
+    },
+    "headers": {},
+    "endpoints": {
+        "search": {
+            "path": "/s----------.html?wd={query}",
+            "list": "works"
+        },
+        "detail": {
+            "path": "/",
+            "fromMediaLink": true
+        }
+    },
+    "lists": {
+        "works": {
+            "item": {
+                "xpath": "//div/div[3]/ul/li"
+            },
+            "fields": {
+                "mediaId": {
+                    "xpath": ".//div/a[2]",
+                    "attr": "href"
+                },
+                "title": {
+                    "xpath": ".//div/a[2]"
+                }
+            }
+        }
+    },
+    "detail": {
+        "title": {
+            "xpath": "//title"
+        },
+        "streams": {
+            "sniff": true,
+            "lines": {
+                "item": {
+                    "xpath": "//div/div[4]/div/ul"
+                },
+                "episodes": {
+                    "item": {
+                        "xpath": ".//li/a"
+                    },
+                    "fields": {
+                        "url": {
+                            "xpath": ".",
+                            "attr": "href"
+                        },
+                        "title": {
+                            "xpath": "."
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

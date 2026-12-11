@@ -1,0 +1,66 @@
+{
+    "schema": 1,
+    "sourceId": "jackett/u3c3",
+    "revision": "e4d2bd7f416f",
+    "name": "U3C3",
+    "kinds": [
+        "magnet"
+    ],
+    "origin": {
+        "repo": "https://github.com/Jackett/Jackett",
+        "commit": "e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5",
+        "license": "GPL-2.0"
+    },
+    "domains": {
+        "candidates": [
+            "https://u3c3.com/",
+            "https://u001.25img.com/",
+            "https://u002.25img.com/",
+            "https://u003.25img.com/",
+            "https://u3c3u3c3.u3c3u3c3u3c3.com/"
+        ]
+    },
+    "access": {
+        "html": [
+            "OKHTTP"
+        ]
+    },
+    "headers": {},
+    "endpoints": {
+        "search": {
+            "path": "/?search2=eelja3lfe1a1&search={query}",
+            "list": "magnets"
+        },
+        "daily": {
+            "path": "/?search2=&search=",
+            "list": "magnets"
+        }
+    },
+    "lists": {
+        "magnets": {
+            "item": {
+                "sel": "table.torrent-list > tbody > tr:has(a[href^=\"/view?id=\"])"
+            },
+            "fields": {
+                "title": {
+                    "sel": "a[href^=\"/view?id=\"]"
+                },
+                "code": {
+                    "sel": "a[href^=\"/view?id=\"]",
+                    "regex": "(?i)\\b([a-z]{2,12}(?:-[a-z]{2,10})?-[0-9]{2,9})\\b"
+                },
+                "uri": {
+                    "sel": "a[href^=\"magnet:?xt=\"]",
+                    "attr": "href"
+                },
+                "size": {
+                    "sel": "td:nth-child(4)"
+                },
+                "date": {
+                    "sel": "td:nth-child(5)",
+                    "regex": "^([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2})"
+                }
+            }
+        }
+    }
+}

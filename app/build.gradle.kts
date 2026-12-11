@@ -132,6 +132,8 @@ dependencies {
     implementation(libs.ktor.server.core)
     implementation(libs.ktor.server.cio)
     implementation(libs.okhttp)
+    implementation(libs.okhttpDoh)
+    testImplementation(libs.snakeYamlEngine)
     implementation(libs.jsoup)
     implementation(libs.zxing.core)
     implementation(libs.coil.compose)

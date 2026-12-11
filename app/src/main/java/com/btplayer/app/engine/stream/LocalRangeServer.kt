@@ -166,9 +166,41 @@ class LocalRangeServer internal constructor(
             val previous = session.demand
             require(seekGeneration >= previous.generation)
             session.demand = Demand(seekGeneration, bitrateBitsPerSecond, probing)
+            if (seekGeneration > previous.generation) session.generationPublishedNs = System.nanoTime()
             session.takeIf { CANCEL_STALE_BLOCKED_READS && !it.preview && seekGeneration > previous.generation }
         }
         if (watched != null) watchStaleBlockedReads(watched, seekGeneration, System.nanoTime())
+    }
+
+    internal fun latestGetGeneration(playbackSessionId: String): Long = synchronized(ticketsLock) {
+        tickets.values.firstOrNull { it.id == playbackSessionId }?.latestGetGeneration ?: -1L
+    }
+
+    internal suspend fun recoverCommittedSeek(
+        playbackSessionId: String, generation: Long, playbackReady: Boolean, mode: StaleCommittedReadMode,
+    ): Boolean {
+        if (mode == StaleCommittedReadMode.OFF || playbackReady) return false
+        val session = synchronized(ticketsLock) {
+            tickets.values.firstOrNull { it.id == playbackSessionId && !it.preview }
+        } ?: return false
+        val blocked = synchronized(ticketsLock) {
+            session.committedReads.values.firstOrNull {
+                !it.result.isCompleted && session.shouldRecover(generation, it, playbackReady)
+            }
+        } ?: return false
+        if (!coordinator.isReadPieceUnverified(session.ref, blocked.piece)) return false
+        return synchronized(ticketsLock) {
+            if (tickets[session.secret] !== session || blocked.result.isCompleted ||
+                !session.shouldRecover(generation, blocked, playbackReady) ||
+                !session.recovery.claim(generation)
+            ) return@synchronized false
+            if (mode == StaleCommittedReadMode.CUT) {
+                if (!blocked.result.completeExceptionally(StaleCommittedReadCut())) return@synchronized false
+                session.staleReconnect = StaleReconnect(blocked.offset, System.nanoTime())
+            }
+            DiagnosticLog.i("BtSeek", "No new request after 1s generation=$generation")
+            true
+        }
     }
 
     /** V7-37: polls outside ticketsLock; stops once a replacement GET, a newer generation or the wait timeout arrives. */
@@ -176,7 +208,9 @@ class LocalRangeServer internal constructor(
         scope.launch(Dispatchers.IO) {
             while (System.nanoTime() - publishedNs < STALE_WATCH_NS) {
                 delay(STALE_POLL_MS)
-                if (synchronized(ticketsLock) { session.demand.generation } != generation) return@launch
+                if (synchronized(ticketsLock) {
+                    session.demand.generation != generation || session.latestGetGeneration >= generation
+                }) return@launch
                 val active = session.active.toMap()
                 if (active.values.any { it.generation >= generation }) return@launch
                 val stale = active.filterValues { it.generation < generation }
@@ -293,9 +327,30 @@ class LocalRangeServer internal constructor(
         }
         val job = currentCoroutineContext().job
         val ticket = parsed.target.takeIf { it.startsWith("/bt/") }?.removePrefix("/bt/")
+        var rejectedOffset: Long? = null
         val attached = synchronized(ticketsLock) {
             val session = tickets[ticket]
-            session?.let { it.demand.also { demand -> it.active[job] = demand } to it }
+            session?.let {
+                val demand = it.demand
+                if (parsed.method == HttpMethod.Get && !it.preview) {
+                    val stale = it.staleReconnect
+                    if (stale != null) {
+                        val start = (ByteRange.parse(parsed.range, it.ref.sizeBytes) as? ByteRange.Partial)?.first
+                        if (stale.matches(start, System.nanoTime())) {
+                            rejectedOffset = start
+                            return@synchronized null
+                        }
+                    }
+                    it.latestGetGeneration = demand.generation
+                }
+                it.active[job] = demand
+                demand to it
+            }
+        }
+        rejectedOffset?.let {
+            DiagnosticLog.i("BtRange", "Rejected stale reconnect offset=$it")
+            reply(output, 410, "Gone")
+            return@coroutineScope false
         }
         if (attached == null) {
             reply(output, 404, "Not Found")
@@ -331,8 +386,12 @@ class LocalRangeServer internal constructor(
                     else -> PieceUse.PLAYBACK
                 }
                 val keepAlive = parsed.keepAlive && use != PieceUse.PLAYBACK
-                stream(output, ref, parsed, session, demand, use, keepAlive)
-                keepAlive
+                try {
+                    stream(output, ref, parsed, session, demand, use, keepAlive)
+                    keepAlive
+                } catch (_: StaleCommittedReadCut) {
+                    false
+                }
             } finally {
                 ref?.close()
             }
@@ -340,6 +399,7 @@ class LocalRangeServer internal constructor(
             if (admitted) responseSlots.release()
             session.active.remove(job)
             session.blockedReads.remove(job)
+            session.endCommittedRead(job)
         }
     }
 
@@ -397,16 +457,19 @@ class LocalRangeServer internal constructor(
                     session.demand.takeIf { it.generation == demand.generation } ?: demand
                 }
                 val readUse = if (use == PieceUse.PROBE && !liveDemand.probing) PieceUse.PLAYBACK else use
-                // V7-37: register the wait only while no header has been sent, i.e. mpv is blocked waiting for the
-                // response. A wait after the header (committed) is deliberately not registered: ending it would close
-                // the socket mid-body, and ffmpeg (reconnect_streamed=1) would reconnect at the OLD offset with the new
-                // generation, pulling the download priority back. Those responses still wait for the replacement GET.
+                val onCommittedWait: ((Int, CompletableDeferred<PieceSlice>) -> Unit)? =
+                    if (committed && !session.preview) { piece, result ->
+                        session.committedReads[job] = CommittedRead(piece, offset, demand.generation, System.nanoTime(), result)
+                        DiagnosticLog.i("BtRange", "Blocked committed read piece=$piece generation=${demand.generation}")
+                    } else null
                 val count = coordinator.pieceReader.withPiece(
                     ref, offset, remaining, readUse,
                     demand.generation, liveDemand.bitrate,
                     onWaiting = if (CANCEL_STALE_BLOCKED_READS && !committed) registerBlocked else null,
+                    onWaitingForUnverifiedPiece = onCommittedWait,
                 ) { slice ->
                     session.blockedReads.remove(job)
+                    session.endCommittedRead(job)
                     if (!committed) {
                         committed = true
                         if (use == PieceUse.PREVIEW) {
@@ -483,6 +546,11 @@ class LocalRangeServer internal constructor(
         val method: HttpMethod, val target: String, val range: String?, val keepAlive: Boolean, val hasBody: Boolean,
     )
     private data class Demand(val generation: Long = 0, val bitrate: Long? = null, val probing: Boolean = true)
+    private class StaleCommittedReadCut : IOException("Superseded committed range read")
+    private class CommittedRead(
+        val piece: Int, val offset: Long, val generation: Long, val sinceNs: Long,
+        val result: CompletableDeferred<PieceSlice>,
+    )
     /** V7-37: a response that has not sent its header and waits for a piece; [result] is that wait's pending result. */
     private class BlockedRead(val sinceNs: Long, val result: CompletableDeferred<PieceSlice>)
     private class Session(val id: String, val secret: String, val ref: TorrentReadRef, val preview: Boolean) {
@@ -492,7 +560,23 @@ class LocalRangeServer internal constructor(
          * wait answers 503 like a timeout. Absent once the header is sent or the piece has arrived.
          */
         val blockedReads = ConcurrentHashMap<Job, BlockedRead>()
+        val committedReads = ConcurrentHashMap<Job, CommittedRead>()
+        val recovery = OncePerSeekGeneration()
+        var generationPublishedNs = 0L
+        var latestGetGeneration = -1L
+        var staleReconnect: StaleReconnect? = null
         var demand = Demand()
+
+        fun shouldRecover(generation: Long, blocked: CommittedRead, ready: Boolean): Boolean =
+            demand.generation == generation && shouldRecoverCommittedRead(
+                generation, blocked.generation, latestGetGeneration, ready, System.nanoTime() - generationPublishedNs,
+            )
+
+        fun endCommittedRead(job: Job) {
+            val blocked = committedReads.remove(job) ?: return
+            val waitedMs = (System.nanoTime() - blocked.sinceNs) / 1_000_000
+            DiagnosticLog.i("BtRange", "Blocked committed read piece=${blocked.piece} generation=${blocked.generation} ended waitedMs=$waitedMs")
+        }
         fun close() {
             active.keys.forEach { it.cancel() }
             ref.close()

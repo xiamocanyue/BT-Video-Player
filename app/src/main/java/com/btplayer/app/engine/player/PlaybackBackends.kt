@@ -30,6 +30,7 @@ internal data class BackendSnapshot(
     val title: String? = null,
     val streamPosition: Long? = null,
     val seekCompleted: Boolean = false,
+    val reopening: Boolean = false,
 )
 
 internal interface PlaybackBackend {
@@ -56,43 +57,60 @@ internal class MpvBackend private constructor(
     private var failed = false
     private var ended = false
     private var seekInProgress = false
+    private var replacement: Replacement? = null
     private var requestedOptions = Options(1f, AspectMode.FIT, 0L, 1f)
 
     private data class Options(val speed: Float, val aspect: AspectMode, val delayMs: Long, val scale: Float)
+    private class Replacement(val audio: String?, val subtitle: String?, val external: String?, val files: List<File>) {
+        var started = false
+    }
 
     override suspend fun poll(): BackendSnapshot = withContext(Dispatchers.IO) {
         var seekCompleted = false
         for (index in 0 until 32) {
-            when (bridge.event(handle)) {
+            val event = bridge.event(handle)
+            val replacing = replacement
+            when (event) {
                 0 -> break
+                6 -> replacing?.started = true
                 -1, 1 -> {
+                    if (event == -1 && replacing?.started == false) continue
                     failed = !ended
                     if (failed) DiagnosticLog.w("BtMpv", "Native playback failed before end-of-stream")
                 }
-                7 -> ended = true
+                7 -> {
+                    if (replacing?.started == false) continue
+                    if (replacing != null) failed = true else ended = true
+                }
                 8 -> {
+                    if (replacing?.started == false) continue
                     loaded = true
                     DiagnosticLog.i("BtMpv", "File loaded")
                     applyOptions()
+                    if (replacing != null) restoreTracks(replacing)
                     if (seekingBeforeLoad > 0) {
                         seekLoaded(seekingBeforeLoad)
                     }
+                    seekingBeforeLoad = 0L
                     setting("pause", if (paused) "yes" else "no")
                 }
                 20 -> seekInProgress = true
                 21 -> {
-                    seekCompleted = seekInProgress
+                    if (replacing != null && !loaded) continue
+                    seekCompleted = seekInProgress || replacing != null
                     seekInProgress = false
+                    replacement = null
                 }
             }
         }
-        position = readTime("time-pos") ?: position
+        if (replacement == null) position = readTime("time-pos") ?: position
         BackendSnapshot(
             position, readTime("duration"), loaded,
             bridge.get(handle, "paused-for-cache") == "yes", ended, failed,
             bridge.get(handle, "media-title")?.takeUnless { it.contains("://") || it.startsWith('/') },
             streamPosition = if (seekInProgress || seekCompleted) null else bridge.get(handle, "stream-pos")?.toLongOrNull(),
             seekCompleted = seekCompleted,
+            reopening = replacement != null,
         )
     }
 
@@ -106,6 +124,44 @@ internal class MpvBackend private constructor(
         else seekingBeforeLoad = positionMs
         position = positionMs
         ended = false
+    }
+
+    suspend fun reopenForSeek(url: String, positionMs: Long, externalSubtitles: List<File>) = withContext(Dispatchers.IO) {
+        check(isHttp && url.startsWith("http://127.0.0.1:") && replacement == null)
+        val subtitle = trackChoice("sid")
+        val selectedExternal = subtitle?.toLongOrNull()?.let { id ->
+            subtitleTrackPrefix { bridge.get(handle, it + "id")?.toLongOrNull() == id }
+                ?.let { bridge.get(handle, it + "external-filename") }
+        }
+        val options = "start=${positionMs / 1000.0}"
+        val tracks = Replacement(trackChoice("aid"), subtitle, selectedExternal, externalSubtitles)
+        command("loadfile", url, "replace", "-1", options)
+        replacement = tracks
+        position = positionMs
+        seekingBeforeLoad = 0L
+        seekInProgress = false
+        loaded = false
+        ended = false
+        failed = false
+    }
+
+    private fun trackChoice(property: String): String? = bridge.get(handle, property)
+        ?.takeIf { it == "no" || it.toLongOrNull()?.let { id -> id >= 0 } == true }
+
+    private fun subtitleTrackPrefix(matches: (String) -> Boolean): String? {
+        val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
+        return (0 until count).asSequence().map { "track-list/$it/" }
+            .firstOrNull { bridge.get(handle, it + "type") == "sub" && matches(it) }
+    }
+
+    private fun restoreTracks(replacing: Replacement) {
+        for (file in replacing.files) command("sub-add", file.absolutePath, "auto")
+        replacing.audio?.let { setting("aid", it) }
+        val subtitle = if (replacing.external == null) replacing.subtitle else {
+            subtitleTrackPrefix { bridge.get(handle, it + "external-filename") == replacing.external }
+                ?.let { bridge.get(handle, it + "id") } ?: replacing.subtitle
+        }
+        subtitle?.let { setting("sid", it) }
     }
 
     override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) =
@@ -201,6 +257,13 @@ internal class MpvBackend private constructor(
                     is MediaInput.Http -> input.url
                 }
                 val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position)
+                if (input is MediaInput.Http && path.startsWith("http://127.0.0.1:") &&
+                    Uri.parse(path).path?.startsWith("/bt/") == true
+                ) {
+                    // A committed EOF can trigger the outer read retry even when 410 itself is not retryable.
+                    backend.setting("stream-lavf-o",
+                        "reconnect=1,reconnect_streamed=1,reconnect_on_http_error=503,reconnect_delay_max=2,reconnect_max_retries=1")
+                }
                 if (input is MediaInput.Http && input.headers.isNotEmpty()) {
                     val fields = input.headers.entries.joinToString(",") { (key, value) ->
                         "$key: ${value.replace("\\", "\\\\").replace(",", "\\,")}"

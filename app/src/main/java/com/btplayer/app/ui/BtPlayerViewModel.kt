@@ -5,12 +5,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.btplayer.app.BtPlayerApp
+import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.FollowedActorItem
 import com.btplayer.app.core.model.PlaybackHistoryItem
 import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.RetentionIntent
+import com.btplayer.app.core.model.SharePayload
 import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.model.TorrentHashAlias
@@ -21,6 +23,11 @@ import com.btplayer.app.data.db.FollowedActorEntity
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.domain.HistoryTorrentPlayback
+import com.btplayer.app.domain.SubscriptionPreview
+import com.btplayer.app.ui.detail.MediaRouteViewModel
+import com.btplayer.app.ui.detail.ActorRouteViewModel
+import com.btplayer.app.ui.detail.RouteHandoffs
+import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.domain.StorageCleanupSummary
 import com.btplayer.app.domain.TorrentCardUiModel
@@ -30,6 +37,7 @@ import com.btplayer.app.domain.TorrentParseState
 import com.btplayer.app.ui.detail.MediaExportHelper
 import com.btplayer.app.ui.detail.isDetailVideo
 import com.btplayer.app.ui.search.DiscoverFeedTab
+import com.btplayer.app.ui.search.DiscoverPager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,8 +50,12 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.UUID
+
+internal class PendingParse(val input: TorrentInput, val action: ParseAction?)
 
 class BtPlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as BtPlayerApp).container
@@ -65,9 +77,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         .map { entities -> entities.map(::toActorItem) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val sourceRuleCount: StateFlow<Int> = container.sourceRules.observeRules()
-        .map { rules -> rules.count { it.enabled } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    internal val sourceCatalog = container.sourceCatalog
 
     val previewState: StateFlow<PreviewState> = container.previewEngine.state
 
@@ -80,8 +90,10 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val _parseState = MutableStateFlow<TorrentParseState?>(null)
     val parseState: StateFlow<TorrentParseState?> = _parseState.asStateFlow()
 
-    private val _pendingParse = MutableStateFlow<TorrentInput?>(null)
-    val pendingParse = _pendingParse.asStateFlow()
+    private val _pendingParse = MutableStateFlow<PendingParse?>(null)
+    internal val pendingParse = _pendingParse.asStateFlow()
+    private val _requestedParseAction = MutableStateFlow<ParseAction?>(null)
+    internal val requestedParseAction = _requestedParseAction.asStateFlow()
 
     private val _initialMagnetText = MutableStateFlow("")
     val initialMagnetText: StateFlow<String> = _initialMagnetText.asStateFlow()
@@ -89,8 +101,16 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val _selectedDiscoverTab = MutableStateFlow(DiscoverFeedTab.DAILY)
     val selectedDiscoverTab: StateFlow<DiscoverFeedTab> = _selectedDiscoverTab.asStateFlow()
 
-    private val _discoverItems = MutableStateFlow<List<DiscoverFeedItem>>(emptyList())
-    val discoverItems: StateFlow<List<DiscoverFeedItem>> = _discoverItems.asStateFlow()
+    private val _discoverQuery = MutableStateFlow<String?>(null)
+    val discoverQuery = _discoverQuery.asStateFlow()
+    internal val discoverPager = DiscoverPager(viewModelScope) { page ->
+        val query = _discoverQuery.value
+        if (query == null) container.discover.feed(_selectedDiscoverTab.value.kind, page)
+        else container.discover.search(query, page)
+    }
+    private val mediaRoutes = RouteHandoffs<SharePayload.SourceMedia>()
+    private val actorRoutes = RouteHandoffs<ActorCandidate>()
+    private var lastSourceVersions: List<Pair<String, String>>? = null
 
     private val _readdingHistoryMediaKey = MutableStateFlow<String?>(null)
     val readdingHistoryMediaKey: StateFlow<String?> = _readdingHistoryMediaKey.asStateFlow()
@@ -109,13 +129,24 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun receiveTorrent(input: TorrentInput) {
-        _pendingParse.value = input
+        receiveTorrent(input, null)
     }
 
-    fun startPendingParse(input: TorrentInput) {
-        if (!_pendingParse.compareAndSet(input, null)) return
+    internal fun receiveTorrent(input: TorrentInput, action: ParseAction?) {
+        _pendingParse.value = PendingParse(input, action)
+    }
+
+    internal fun startPendingParse(pending: PendingParse) {
+        if (!_pendingParse.compareAndSet(pending, null)) return
+        val input = pending.input
+        _requestedParseAction.value = pending.action
         _initialMagnetText.value = (input as? TorrentInput.Magnet)?.uri?.toString().orEmpty()
         startParse(input)
+    }
+
+    internal fun consumeParseAction(): Boolean {
+        val action = _requestedParseAction.value ?: return false
+        return _requestedParseAction.compareAndSet(action, null)
     }
 
     fun leaveParse() {
@@ -124,6 +155,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun resetParse() {
+        _requestedParseAction.value = null
         parseJob?.cancel()
         parseJob = null
         _parseState.value = null
@@ -136,10 +168,12 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             return
         }
         val uri = Uri.parse(trimmed)
+        _requestedParseAction.value = null
         startParse(TorrentInput.Magnet(uri))
     }
 
     fun startParseTorrentDocument(uri: Uri) {
+        _requestedParseAction.value = null
         startParse(TorrentInput.TorrentDocument(uri))
     }
 
@@ -431,7 +465,10 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun selectDiscoverTab(tab: DiscoverFeedTab) {
+        if (_selectedDiscoverTab.value == tab && _discoverQuery.value == null) return
         _selectedDiscoverTab.value = tab
+        _discoverQuery.value = null
+        refreshDiscover()
     }
 
     fun submitDiscoverSearch(query: String) {
@@ -440,15 +477,36 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             receiveTorrent(TorrentInput.Magnet(Uri.parse(trimmed)))
             return
         }
-        emitMessage("规则源抓取将在 Phase 2 接入；可直接粘贴磁力链接解析播放")
+        _discoverQuery.value = trimmed.takeIf { it.isNotEmpty() }
+        refreshDiscover()
     }
 
     fun refreshDiscover() {
-        emitMessage("当前为 Phase 1 离线引擎版本，规则源列表将在 Phase 2 接入")
+        discoverPager.refresh()
     }
 
+    internal fun ensureDiscover(sourceVersions: List<Pair<String, String>>) {
+        if (lastSourceVersions == sourceVersions) return
+        lastSourceVersions = sourceVersions
+        refreshDiscover()
+    }
+
+    // Keep source-specific references in memory and pass only an opaque key to Navigation.
+    internal fun mediaRouteKey(item: DiscoverFeedItem): String {
+        val ref = SharePayload.SourceMedia(item.sourceId, item.stableMediaId)
+        return UUID.randomUUID().toString().also { mediaRoutes.put(it, ref) }
+    }
+
+    internal fun actorRouteKey(actor: ActorCandidate): String =
+        UUID.randomUUID().toString().also { actorRoutes.put(it, actor) }
+
+    internal fun mediaRoute(key: String?) = MediaRouteViewModel(mediaRoutes.take(key), container.discover)
+    internal fun actorRoute(key: String?) = ActorRouteViewModel(actorRoutes.take(key), container.discover)
+    internal suspend fun confirmSourceSubscription(preview: SubscriptionPreview) =
+        viewModelScope.async { sourceCatalog.confirmSubscription(preview) }.await()
+
     fun refreshFollowedActors() {
-        emitMessage("关注演员低并发刷新将在 Phase 2 接通规则源后生效")
+        emitMessage("关注演员刷新将在 Phase 3 接入")
     }
 
     fun unfollowActor(actor: FollowedActorItem) {

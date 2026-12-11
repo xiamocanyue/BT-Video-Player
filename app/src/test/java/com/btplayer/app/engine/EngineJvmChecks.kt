@@ -1,5 +1,14 @@
 package com.btplayer.app.engine
 
+import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
+import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
+import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
+
+import com.btplayer.app.core.model.ShortMagnetTest
+import com.btplayer.app.ui.SourceReviewTest
+import com.btplayer.app.core.network.SourceNetworkTest
+import com.btplayer.app.engine.source.RuleEngineTest
+import com.btplayer.app.engine.source.RuleImportTest
 import com.btplayer.app.core.storage.HashNormalizerTest
 import com.btplayer.app.engine.bt.PiecePoolTest
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
@@ -55,10 +64,51 @@ object EngineJvmChecks {
             ::snapSegmentsTrimPieceAndUseKeyframe,
             ::offsetAtInvertsTimeInterpolation,
             ::staleBlockedReadCancelsOnlyWhenWaitingPastGrace,
+            ::committedReadRecoveryRequiresAllConditions,
+            ::staleReconnectRequiresSameOffsetWithinWindow,
+            ::reopensAtMostOncePerSeek,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,
             HashNormalizerTest()::capsUniqueHintsAfterValidation,
+            ShortMagnetTest()::dropsTrackersPasskeysAndOtherParameters,
+            ShortMagnetTest()::canonicalizesBase32AndMixedCase,
+            ShortMagnetTest()::rejectsInvalidOrAmbiguousMagnets,
+            ShortMagnetTest()::ignoresUnencodedOrIncompleteDisplayNames,
+            ShortMagnetTest()::preservesV2Only,
+            ShortMagnetTest()::preservesHybridSwarmAliases,
+            SourceReviewTest()::magnetDatesParseStrictly,
+            SourceReviewTest()::magnetSortUsesSeedersThenEpochDayStably,
+            SourceReviewTest()::debugProviderUsesOnlyExistingFlagFile,
+            SourceReviewTest()::pagerMarksIncompleteFlowInterrupted,
+            SourceReviewTest()::pagerMarksUpstreamAndFactoryExceptionsInterrupted,
+            SourceReviewTest()::pagerStopsAutomaticPagingOnEmptyOrDuplicatePage,
+            SourceReviewTest()::pagerRefreshCancelsOldRequest,
+            SourceReviewTest()::routeHandoffsAreBoundedAndConsumedOnce,
+            SourceReviewTest()::retryAfterExpiryIsSourceLocal,
+            SourceReviewTest()::sourceRetryPreservesSuccessfulMagnets,
+            SourceNetworkTest()::sourceIpv4RejectsNonPublicRanges,
+            SourceNetworkTest()::sourceIpv6RejectsSpecialAndMappedPrivateAddresses,
+            SourceNetworkTest()::sourceDnsRejectsMixedOrReboundAnswers,
+            SourceNetworkTest()::sourceUrlRequiresHttpsUnlessExplicitlyAllowed,
+            SourceNetworkTest()::sourceRedirectScrubsCrossOriginHeaders,
+            SourceNetworkTest()::sourceRedirectCapsHopsAndRejectsPrivateDestinations,
+            SourceNetworkTest()::sourceDiagnosticsOmitSensitiveRequestData,
+            SourceNetworkTest()::sourceCookiesAndRetryIntervalsAreBounded,
+            SourceNetworkTest()::httpConnectUsesTheCheckedNumericAddress,
+            RuleEngineTest()::rejectsMissingRuleFieldsAndOversizedInput,
+            RuleEngineTest()::rejectsInvalidSourceNamespace,
+            RuleEngineTest()::rejectsOversizedRegexAndCssRegexBypasses,
+            RuleEngineTest()::rejectsIllegalTemplatesAndEncodesValues,
+            RuleEngineTest()::extractsHtmlListUsingCssAndXpathAndKeepsUnknownHints,
+            RuleEngineTest()::extractsDetailActorsMagnetsAndTwoLevelStreams,
+            RuleEngineTest()::extractsJsonMagnetRowsAndActorsByEndpoint,
+            RuleEngineTest()::additionalRequestsEncodeExtractedValuesAndRejectForeignHosts,
+            RuleEngineTest()::regexDeadlineMapsToRuleBroken,
+            RuleImportTest()::kazumiConvertsPinnedXpathAndSkipsDeprecated,
+            RuleImportTest()::cardigannSplitsThePinnedKeywordConditional,
+            RuleImportTest()::cardigannUsesPinnedProwlarrDefaults,
+            RuleImportTest()::conversionReportListsUnsupportedTemplatesWithoutOutput,
         )
         tests.forEach { test ->
             test()

@@ -864,6 +864,12 @@ class TorrentCoordinator internal constructor(
         pending.add(waiter)
         applyTask(task)
         pumpReads()
+        location.index.takeUnless { alreadyVerified }
+    }
+
+    internal suspend fun isReadPieceUnverified(ref: TorrentReadRef, piece: Int): Boolean = call {
+        val task = activeTask(ref.file.torrentId) ?: return@call false
+        ref.lifetime.isActive && task.generation == ref.generation && !task.handle.havePiece(piece)
     }
 
     internal suspend fun releaseRead(waiter: PieceWaiter) = call {

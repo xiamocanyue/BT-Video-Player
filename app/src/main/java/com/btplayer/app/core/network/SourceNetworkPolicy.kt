@@ -1,0 +1,124 @@
+package com.btplayer.app.core.network
+
+import java.io.IOException
+import java.net.InetAddress
+import java.net.UnknownHostException
+import okhttp3.Dns
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Request
+
+internal class UnsafeSourceAddress : IOException("源地址不符合网络策略")
+internal class SourceRedirectLimit : IOException("重定向次数超过上限")
+
+internal data class SourceNetworkPolicy(
+    val allowHttp: Boolean = false,
+    val allowedHosts: Set<String>? = null,
+) {
+    fun url(raw: String): HttpUrl {
+        if ((!raw.startsWith("https://", true) && !raw.startsWith("http://", true)) ||
+            raw.any { it == '\\' || it.isWhitespace() || it.isISOControl() }) throw UnsafeSourceAddress()
+        return check(raw.toHttpUrlOrNull() ?: throw UnsafeSourceAddress())
+    }
+
+    fun check(url: HttpUrl): HttpUrl {
+        if ((!url.isHttps && !allowHttp) || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            (allowedHosts != null && url.host !in allowedHosts)) throw UnsafeSourceAddress()
+        literalAddress(url.host)?.let { if (!isPublicAddress(it)) throw UnsafeSourceAddress() }
+        return url
+    }
+
+    override fun toString() = "SourceNetworkPolicy(allowHttp=$allowHttp)"
+}
+
+private val ipv4Literal = Regex("[0-9]{1,3}(?:\\.[0-9]{1,3}){3}")
+
+private fun literalAddress(host: String): InetAddress? {
+    if (':' !in host) {
+        if (!ipv4Literal.matches(host)) return null
+        val parts = host.split('.').map(String::toInt)
+        if (parts.any { it !in 0..255 }) throw UnsafeSourceAddress()
+        return InetAddress.getByAddress(parts.map(Int::toByte).toByteArray())
+    }
+    return try {
+        InetAddress.getByName(host)
+    } catch (_: UnknownHostException) {
+        throw UnsafeSourceAddress()
+    }
+}
+
+internal class PublicSourceDns(private val delegate: Dns) : Dns {
+    override fun lookup(hostname: String): List<InetAddress> {
+        val literal = try {
+            literalAddress(hostname)
+        } catch (_: UnsafeSourceAddress) {
+            throw UnknownHostException("Invalid source address")
+        }
+        val addresses = if (literal != null) listOf(literal) else delegate.lookup(hostname)
+        if (addresses.isEmpty() || addresses.any { !isPublicAddress(it) }) {
+            throw UnknownHostException("Non-public source address")
+        }
+        return addresses
+    }
+}
+
+internal fun isPublicAddress(address: InetAddress): Boolean {
+    val bytes = address.address
+    if (bytes.size == 4) return isPublicIpv4(bytes, 0)
+    if (bytes.size != 16) return false
+    if ((0..9).all { bytes[it].toInt() == 0 } && bytes[10].toInt() == -1 && bytes[11].toInt() == -1) {
+        return isPublicIpv4(bytes, 12)
+    }
+    val first = bytes[0].toInt() and 255
+    val second = bytes[1].toInt() and 255
+    val third = bytes[2].toInt() and 255
+    val fourth = bytes[3].toInt() and 255
+    // Globally routed IPv6 unicast only. Exclude the special, documentation and transition ranges.
+    return first in 0x20..0x3f &&
+        !(first == 0x20 && second == 0x01 && (third <= 0x01 || (third == 0x0d && fourth == 0xb8))) &&
+        !(first == 0x20 && second == 0x02) &&
+        !(first == 0x3f && second == 0xff && third < 0x10)
+}
+
+private fun isPublicIpv4(bytes: ByteArray, offset: Int): Boolean {
+    val a = bytes[offset].toInt() and 255
+    val b = bytes[offset + 1].toInt() and 255
+    val c = bytes[offset + 2].toInt() and 255
+    return when (a) {
+        0, 10, 127, in 224..255 -> false
+        100 -> b !in 64..127
+        169 -> b != 254
+        172 -> b !in 16..31
+        192 -> !(b == 168 || (b == 0 && (c == 0 || c == 2)) || (b == 88 && c == 99))
+        198 -> !(b in 18..19 || (b == 51 && c == 100))
+        203 -> !(b == 0 && c == 113)
+        else -> true
+    }
+}
+
+internal const val MAX_SOURCE_REDIRECTS = 5
+internal val sourceRedirectCodes = setOf(301, 302, 303, 307, 308)
+
+internal fun sameOrigin(first: HttpUrl, second: HttpUrl): Boolean =
+    first.scheme == second.scheme && first.host == second.host && first.port == second.port
+
+internal fun redirectedSourceRequest(
+    request: Request, location: String, hopsTaken: Int, policy: SourceNetworkPolicy,
+): Request {
+    if (hopsTaken >= MAX_SOURCE_REDIRECTS) throw SourceRedirectLimit()
+    val target = policy.check(request.url.resolve(location) ?: throw UnsafeSourceAddress())
+    return request.newBuilder().url(target).apply {
+        if (!sameOrigin(request.url, target)) {
+            removeHeader("Cookie")
+            removeHeader("Authorization")
+            removeHeader("Proxy-Authorization")
+            removeHeader("Referer")
+        }
+    }.build()
+}
+
+/** Keep diagnostics independent of host, path, request headers, bodies and exception messages. */
+internal fun sourceNetworkLogLine(request: Request, status: Int): String {
+    val method = if (request.method == "GET" || request.method == "HEAD") request.method else "request"
+    return "Source HTTP $method status=$status"
+}

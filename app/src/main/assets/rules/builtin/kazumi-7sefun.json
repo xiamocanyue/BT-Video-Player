@@ -1,0 +1,82 @@
+{
+    "schema": 1,
+    "sourceId": "kazumi/7sefun",
+    "revision": "1.3",
+    "name": "7sefun",
+    "kinds": [
+        "media"
+    ],
+    "origin": {
+        "repo": "https://github.com/Predidit/KazumiRules",
+        "commit": "27e058d243d7f14ecf3ec14407724b3c314d1416",
+        "license": "MIT"
+    },
+    "domains": {
+        "candidates": [
+            "https://www.7sefun.top/"
+        ]
+    },
+    "access": {
+        "html": [
+            "OKHTTP",
+            "WEBVIEW_SESSION"
+        ],
+        "media": [
+            "GATEWAY"
+        ]
+    },
+    "headers": {},
+    "endpoints": {
+        "search": {
+            "path": "/vodsearch/-------------.html?wd={query}",
+            "list": "works"
+        },
+        "detail": {
+            "path": "/",
+            "fromMediaLink": true
+        }
+    },
+    "lists": {
+        "works": {
+            "item": {
+                "xpath": "//div[2]/div[2]/div[2]/div[2]/div"
+            },
+            "fields": {
+                "mediaId": {
+                    "xpath": ".//a",
+                    "attr": "href"
+                },
+                "title": {
+                    "xpath": ".//div[2]"
+                }
+            }
+        }
+    },
+    "detail": {
+        "title": {
+            "xpath": "//title"
+        },
+        "streams": {
+            "sniff": true,
+            "lines": {
+                "item": {
+                    "xpath": "//div[2]/div[2]/div[2]/div/div[2]/div[1]//div"
+                },
+                "episodes": {
+                    "item": {
+                        "xpath": ".//a"
+                    },
+                    "fields": {
+                        "url": {
+                            "xpath": ".",
+                            "attr": "href"
+                        },
+                        "title": {
+                            "xpath": "."
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

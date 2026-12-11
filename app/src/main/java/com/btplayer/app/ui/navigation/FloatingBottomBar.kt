@@ -56,10 +56,16 @@ object SecondaryRoutes {
     const val IMAGE_VIEWER = "image_viewer/{torrentId}/{initialIndex}"
     const val PREVIEW = "preview/{torrentId}/{fileIndex}"
     const val STORAGE_CLEANUP = "storage_cleanup"
+    const val SOURCE_MANAGEMENT = "source_management"
+    const val SOURCE_LICENSES = "source_licenses"
+    const val SOURCE_MEDIA = "source_media/{key}"
+    const val ACTOR_WORKS = "actor_works/{key}"
 
     fun detail(torrentId: String): String = "detail/$torrentId"
     fun imageViewer(torrentId: String, initialIndex: Int): String = "image_viewer/$torrentId/$initialIndex"
     fun preview(torrentId: String, fileIndex: Int): String = "preview/$torrentId/$fileIndex"
+    fun sourceMedia(key: String): String = "source_media/$key"
+    fun actorWorks(key: String): String = "actor_works/$key"
 }
 
 /**

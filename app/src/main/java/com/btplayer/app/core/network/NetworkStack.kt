@@ -1,0 +1,230 @@
+package com.btplayer.app.core.network
+
+import com.btplayer.app.domain.SourceError
+import com.btplayer.app.domain.SourceResult
+import java.io.IOException
+import java.net.Proxy
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import okhttp3.*
+import okhttp3.dnsoverhttps.DnsOverHttps
+
+internal data class SourceNetworkSettings(
+    val proxy: SourceProxy = SourceProxy.DIRECT,
+    val proxyHost: String = "",
+    val proxyPort: Int = 0,
+    val dohEnabled: Boolean = false,
+    val dohUrl: String = "",
+) {
+    override fun toString() = "SourceNetworkSettings(proxy=$proxy, dohEnabled=$dohEnabled)"
+}
+
+internal class SourceHttpResponse(val url: HttpUrl, val status: Int, val headers: Headers, val body: ByteArray) {
+    override fun toString() = "SourceHttpResponse(status=$status, bytes=${body.size})"
+}
+
+internal class NetworkStack(private val settings: Flow<SourceNetworkSettings>) {
+    private val root = OkHttpClient.Builder()
+        .proxy(Proxy.NO_PROXY)
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .retryOnConnectionFailure(false)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+    private val sessions = ConcurrentHashMap<String, SourceSession>()
+    private val started = System.nanoTime()
+    private var current: Pair<SourceNetworkSettings, OkHttpClient>? = null
+
+    private val loopbackClient = root.newBuilder()
+        .connectionPool(ConnectionPool())
+        .addInterceptor { chain ->
+            val url = chain.request().url
+            if (url.host !in setOf("127.0.0.1", "::1") || url.username.isNotEmpty() || url.password.isNotEmpty()) {
+                throw UnsafeSourceAddress()
+            }
+            chain.proceed(chain.request())
+        }
+        .build()
+
+    /** Trusted local playback clients use a separate path with no proxy, DoH, cookies or redirects. */
+    fun loopbackClient(): OkHttpClient = loopbackClient
+
+    suspend fun get(
+        sourceId: String,
+        url: String,
+        policy: SourceNetworkPolicy = SourceNetworkPolicy(),
+        headers: Headers = Headers.Builder().build(),
+        limitBytes: Int = 2 * 1024 * 1024,
+    ): SourceResult<SourceHttpResponse> {
+        require(limitBytes in 1..8 * 1024 * 1024)
+        val session = sessions.computeIfAbsent(sourceId) { SourceSession() }
+        return session.permits.withPermit {
+            val waiting = session.retryAt.get() - elapsedMillis()
+            if (waiting > 0) return@withPermit SourceResult.Failure(SourceError.RateLimited(waiting))
+            try {
+                val origin = policy.url(url)
+                var request = Request.Builder().url(origin).headers(headers)
+                    .removeHeader("Host").removeHeader("Proxy-Authorization").get().build()
+                val noCookies = clientFor(settings.first())
+                val sourceClient = session.client(noCookies)
+                var sentCrossOrigin = false
+                var hops = 0
+                while (true) {
+                    val blockedFor = session.retryAt.get() - elapsedMillis()
+                    if (blockedFor > 0) return@withPermit SourceResult.Failure(SourceError.RateLimited(blockedFor))
+                    val client = if (sentCrossOrigin) noCookies else sourceClient
+                    val response = execute(client, request, limitBytes)
+                    if (response.status == 429) {
+                        val interval = retryAfterMillis(response.headers["Retry-After"], System.currentTimeMillis())
+                        val now = elapsedMillis()
+                        val deadline = now + interval.coerceAtMost(Long.MAX_VALUE - now)
+                        session.retryAt.accumulateAndGet(deadline, ::maxOf)
+                        return@withPermit SourceResult.Failure(SourceError.RateLimited(interval))
+                    }
+                    val location = response.headers["Location"]
+                    if (response.status !in sourceRedirectCodes || location == null) {
+                        return@withPermit SourceResult.Success(response)
+                    }
+                    val next = redirectedSourceRequest(request, location, hops++, policy)
+                    sentCrossOrigin = sentCrossOrigin || !sameOrigin(request.url, next.url)
+                    request = next
+                }
+                @Suppress("UNREACHABLE_CODE")
+                error("Request loop completed unexpectedly")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: UnsafeSourceAddress) {
+                SourceResult.Failure(SourceError.Blocked("源地址不符合网络策略"))
+            } catch (_: SourceRedirectLimit) {
+                SourceResult.Failure(SourceError.Blocked("重定向次数超过上限"))
+            } catch (_: IOException) {
+                SourceResult.Failure(SourceError.Network)
+            } catch (_: IllegalArgumentException) {
+                SourceResult.Failure(SourceError.Blocked("网络设置或请求参数无效"))
+            }
+        }
+    }
+
+    @Synchronized
+    private fun clientFor(config: SourceNetworkSettings): OkHttpClient {
+        current?.let { if (it.first == config) return it.second }
+        val builder = root.newBuilder().connectionPool(ConnectionPool())
+            .dns(PublicSourceDns(Dns.SYSTEM))
+            .addNetworkInterceptor { chain ->
+                val connectedTarget = chain.connection()?.route()?.socketAddress?.address
+                if (connectedTarget == null || !isPublicAddress(connectedTarget)) throw UnsafeSourceAddress()
+                chain.proceed(chain.request())
+            }
+        if (config.proxy != SourceProxy.DIRECT) {
+            require(config.proxyHost.isNotBlank() && config.proxyPort in 1..65535)
+            builder.socketFactory(PinnedTunnelSocketFactory(config.proxy, config.proxyHost, config.proxyPort))
+        }
+        if (config.dohEnabled) {
+            val endpoint = SourceNetworkPolicy().url(config.dohUrl)
+            val bootstrap = builder.build().newBuilder().dispatcher(Dispatcher()).addInterceptor { chain ->
+                val response = chain.proceed(chain.request())
+                try {
+                    if (response.body?.source()?.request(65_537) == true) throw IOException("DNS answer exceeds limit")
+                    response
+                } catch (error: IOException) {
+                    response.close()
+                    throw error
+                }
+            }.build()
+            val doh = DnsOverHttps.Builder().client(bootstrap).url(endpoint)
+                .systemDns(PublicSourceDns(Dns.SYSTEM)).post(true).build()
+            builder.dns(PublicSourceDns(doh))
+        }
+        val client = builder.build()
+        current?.second?.connectionPool?.evictAll()
+        current = config to client
+        return client
+    }
+
+    private fun elapsedMillis(): Long = (System.nanoTime() - started) / 1_000_000L
+
+    private suspend fun execute(client: OkHttpClient, request: Request, limitBytes: Int): SourceHttpResponse =
+        suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    val buffered = try {
+                        response.use {
+                            val body = if (it.code in sourceRedirectCodes || it.code == 429) {
+                                ByteArray(0)
+                            } else it.body?.source()?.let { source ->
+                                source.request(limitBytes.toLong())
+                                source.readByteArray(minOf(source.buffer.size, limitBytes.toLong()))
+                            } ?: ByteArray(0)
+                            SourceHttpResponse(it.request.url, it.code, it.headers, body)
+                        }
+                    } catch (failure: IOException) {
+                        continuation.resumeWith(Result.failure(failure))
+                        return
+                    }
+                    continuation.resume(buffered)
+                }
+            })
+        }
+}
+
+private class SourceSession {
+    val permits = Semaphore(2)
+    val retryAt = AtomicLong()
+    private val cookies = SourceCookieJar()
+    private var cached: Pair<OkHttpClient, OkHttpClient>? = null
+
+    @Synchronized
+    fun client(base: OkHttpClient): OkHttpClient {
+        cached?.let { if (it.first === base) return it.second }
+        return base.newBuilder().cookieJar(cookies).build().also { cached = base to it }
+    }
+}
+
+internal class SourceCookieJar : CookieJar {
+    private val stored = linkedMapOf<Triple<String, String, String>, Cookie>()
+
+    @Synchronized
+    override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
+        for (cookie in cookies) {
+            val key = Triple(cookie.name, cookie.domain, cookie.path)
+            stored.remove(key)
+            if (cookie.expiresAt > System.currentTimeMillis() && cookie.matches(url)) stored[key] = cookie
+        }
+        while (stored.size > 256) stored.remove(stored.keys.first())
+    }
+
+    @Synchronized
+    override fun loadForRequest(url: HttpUrl): List<Cookie> {
+        val now = System.currentTimeMillis()
+        stored.entries.removeAll { it.value.expiresAt <= now }
+        return stored.values.filter { it.matches(url) }.sortedByDescending { it.path.length }
+    }
+}
+
+internal fun retryAfterMillis(value: String?, nowMillis: Long): Long {
+    val raw = value?.trim().orEmpty()
+    raw.toLongOrNull()?.takeIf { it >= 0 }?.let { return it.coerceAtMost(Long.MAX_VALUE / 1000) * 1000 }
+    return runCatching {
+        (ZonedDateTime.parse(raw, DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli() - nowMillis)
+            .coerceAtLeast(0)
+    }.getOrDefault(30_000L)
+}

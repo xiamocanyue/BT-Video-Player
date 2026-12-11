@@ -84,6 +84,7 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
         seekGeneration: Long = 0,
         bitrateBitsPerSecond: Long? = null,
         onWaiting: ((CompletableDeferred<PieceSlice>) -> Unit)? = null,
+        onWaitingForUnverifiedPiece: ((Int, CompletableDeferred<PieceSlice>) -> Unit)? = null,
         consume: suspend (PieceSlice) -> Unit,
     ): Int {
         require(localOffset in 0..ref.sizeBytes && length > 0)
@@ -98,7 +99,10 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
             } else if (use == PieceUse.PLAYBACK) 30_000L else 12_000L
             onWaiting?.invoke(waiter.result)
             val slice = withTimeout(timeLeft) {
-                coordinator.registerRead(waiter)
+                val missingPiece = coordinator.registerRead(waiter)
+                if (missingPiece != null && !waiter.result.isCompleted) {
+                    onWaitingForUnverifiedPiece?.invoke(missingPiece, waiter.result)
+                }
                 waiter.result.await()
             }
             consume(slice)

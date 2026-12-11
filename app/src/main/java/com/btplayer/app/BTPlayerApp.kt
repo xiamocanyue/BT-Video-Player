@@ -6,14 +6,21 @@ import android.content.Context
 import android.os.Bundle
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.network.NetworkPolicyMonitor
+import com.btplayer.app.core.network.NetworkStack
+import com.btplayer.app.core.network.SourceNetworkSettings
+import com.btplayer.app.core.network.SourceProxy
 import com.btplayer.app.core.network.PublicTrackerCatalog
 import com.btplayer.app.core.storage.StorageManager
 import com.btplayer.app.data.db.BtPlayerDatabase
 import com.btplayer.app.data.db.SourceRuleRepository
 import com.btplayer.app.data.db.TorrentRepository
 import com.btplayer.app.data.settings.AppSettingsStore
+import com.btplayer.app.data.settings.ProxyMode
 import com.btplayer.app.data.storage.AtomicSnapshot
 import com.btplayer.app.domain.TorrentCoordinatorApi
+import com.btplayer.app.domain.DiscoverApi
+import com.btplayer.app.domain.SourceCatalogApi
+import com.btplayer.app.domain.SubtitleSearchApi
 import com.btplayer.app.engine.bt.PieceScheduler
 import com.btplayer.app.engine.bt.ResumeDataStore
 import com.btplayer.app.engine.bt.TorrentCoordinator
@@ -21,6 +28,7 @@ import com.btplayer.app.engine.player.MpvPlayerController
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.engine.preview.FramePreviewEngine
 import com.btplayer.app.engine.stream.LocalRangeServer
+import com.btplayer.app.engine.source.SourceServicesProvider
 import java.io.File
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -28,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.map
 
 class BtPlayerApp : Application() {
     val container: AppContainer by lazy { AppContainer(this) }
@@ -61,8 +70,22 @@ class AppContainer(context: Context) {
 
     val torrents by lazy { TorrentRepository(database) }
     val sourceRules by lazy { SourceRuleRepository(database) }
+    private val sourceServices = SourceServicesProvider.create(app)
+    val sourceCatalog: SourceCatalogApi = sourceServices.catalog
+    val discover: DiscoverApi = sourceServices.discover
+    val subtitleSearch: SubtitleSearchApi = sourceServices.subtitles
     val followedActors by lazy { database.followedActors() }
     val settings = AppSettingsStore(app)
+    internal val sourceNetwork by lazy {
+        NetworkStack(settings.settings.map { config ->
+            val proxy = when (config.proxyMode) {
+                ProxyMode.DIRECT -> SourceProxy.DIRECT
+                ProxyMode.HTTP -> SourceProxy.HTTP_CONNECT
+                ProxyMode.SOCKS5 -> SourceProxy.SOCKS5
+            }
+            SourceNetworkSettings(proxy, config.proxyHost, config.proxyPort, config.dohEnabled, config.dohUrl)
+        })
+    }
     val snapshots = AtomicSnapshot()
     val storage = StorageManager(app, snapshots)
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default +

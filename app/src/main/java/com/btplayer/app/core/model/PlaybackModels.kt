@@ -69,7 +69,11 @@ sealed interface PlaybackTarget {
     }
 
     /** Resolve a fresh URL from the source rule when opening this target. */
-    data class Online(val sourceId: String, val stableMediaId: String) : PlaybackTarget {
+    data class Online(
+        val sourceId: String,
+        val stableMediaId: String,
+        val streamRef: StreamRef? = null,
+    ) : PlaybackTarget {
         override val mediaKey = PlaybackMediaKey.Online(sourceId, stableMediaId)
     }
 }

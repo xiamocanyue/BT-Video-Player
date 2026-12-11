@@ -80,6 +80,8 @@ private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 private val subtitleExts = setOf("srt", "ass", "ssa", "vtt", "sub")
 private const val AD_MIN_VIDEO_BYTES = 20L * 1024 * 1024
 
+enum class ParseAction { DOWNLOAD, STREAM, PREVIEW }
+
 @Composable
 fun ParseTorrentScreen(
     initialMagnetText: String,
@@ -94,6 +96,8 @@ fun ParseTorrentScreen(
     onStreamFile: (torrentId: String, fileIndex: Int) -> Unit,
     onPinDownload: (torrentId: String, selectedIndices: Set<Int>) -> Unit,
     modifier: Modifier = Modifier,
+    requestedAction: ParseAction? = null,
+    onConsumeRequestedAction: () -> Boolean = { false },
 ) {
     val palette = LocalBtPalette.current
     val clipboard = LocalClipboard.current
@@ -346,6 +350,18 @@ fun ParseTorrentScreen(
                 val primaryVideoIndex = remember(selectableFiles, selectedIndices) {
                     selectableFiles.firstOrNull { it.fileIndex in selectedIndices && isVideo(it.relativePath) }?.fileIndex
                         ?: selectableFiles.firstOrNull { isVideo(it.relativePath) }?.fileIndex
+                }
+                LaunchedEffect(parseState.torrentId, requestedAction) {
+                    if (requestedAction == null) return@LaunchedEffect
+                    if (!onConsumeRequestedAction()) return@LaunchedEffect
+                    val preferred = defaultSelectFiles(parseState.files)
+                    val video = selectableFiles.firstOrNull { it.fileIndex in preferred && isVideo(it.relativePath) }
+                        ?: selectableFiles.firstOrNull { isVideo(it.relativePath) }
+                    if (video != null) when (requestedAction) {
+                        ParseAction.STREAM -> onStreamFile(parseState.torrentId, video.fileIndex)
+                        ParseAction.PREVIEW -> onPreviewFile(parseState.torrentId, video.fileIndex)
+                        ParseAction.DOWNLOAD -> Unit
+                    }
                 }
 
                 // Compact Diagnostics + Quick Selection Chips

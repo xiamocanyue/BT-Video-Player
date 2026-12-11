@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.player
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -26,6 +27,7 @@ import com.btplayer.app.domain.PlaybackSessionController
 import com.btplayer.app.domain.PlaybackState
 import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PlaybackTicket
+import com.btplayer.app.engine.stream.StaleCommittedReadMode
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -304,7 +306,8 @@ class MpvPlayerController(
         item.position = position
         val generation = ++seeking
         if (item.target is PlaybackTarget.Torrent) {
-            item.seekTrace = SeekTrace(generation, position, SystemClock.elapsedRealtime())
+            val mode = if (item.ticket != null && backend is MpvBackend) committedReadMode() else StaleCommittedReadMode.OFF
+            item.seekTrace = SeekTrace(generation, position, SystemClock.elapsedRealtime(), mode)
             DiagnosticLog.i("BtSeek", "Seek generation=$generation targetMs=$position")
         }
         item.ticket?.let {
@@ -315,6 +318,20 @@ class MpvPlayerController(
         }
         backend?.seek(position)
         mutableState.value = mutableState.value.copy(positionMs = position)
+    }
+
+    private suspend fun committedReadMode(): StaleCommittedReadMode {
+        if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return STALE_COMMITTED_READ_MODE
+        return withContext(Dispatchers.IO) {
+            try {
+                val file = File(app.filesDir, "stale_committed_read_mode")
+                if (file.length() !in 1..16) STALE_COMMITTED_READ_MODE
+                else StaleCommittedReadMode.entries.firstOrNull { it.name.equals(file.readText().trim(), true) }
+                    ?: STALE_COMMITTED_READ_MODE
+            } catch (_: IOException) {
+                STALE_COMMITTED_READ_MODE
+            }
+        }
     }
 
     private class SeekHint(val offset: Long, val indexed: Boolean)
@@ -540,7 +557,10 @@ class MpvPlayerController(
         val item = media ?: return
         val current = backend ?: return
         val progress = current.poll()
-        if (progress.loaded && !progress.failed) {
+        if (item.reopenStartedMs != null && !progress.reopening && progress.loaded && !progress.failed) {
+            item.reopenStartedMs = null
+        }
+        if (progress.loaded && !progress.failed && !progress.reopening) {
             item.position = progress.positionMs
             val durationChanged = progress.durationMs != null && progress.durationMs != item.duration
             item.duration = progress.durationMs ?: item.duration
@@ -567,7 +587,30 @@ class MpvPlayerController(
             }
             loadSeekIndex(item)
         }
-        val openingExpired = !progress.loaded && SystemClock.elapsedRealtime() - openedAt > STARTUP_TIMEOUT_MS
+        val ticket = item.ticket
+        val trace = item.seekTrace
+        if (allowRetry && current is MpvBackend && ticket != null && trace != null &&
+            !progress.failed && !progress.ended && !progress.reopening && item.loaded &&
+            streams.latestGetGeneration(ticket.playbackSessionId) < trace.generation &&
+            streams.recoverCommittedSeek(ticket.playbackSessionId, trace.generation, progress.seekCompleted, trace.mode)
+        ) {
+            if (trace.mode == StaleCommittedReadMode.REOPEN) {
+                try {
+                    current.reopenForSeek(ticket.url, trace.targetMs, item.externalSubtitles.toList())
+                    item.position = trace.targetMs
+                    item.reopenStartedMs = SystemClock.elapsedRealtime()
+                    DiagnosticLog.i("BtSeek", "Reopen for seek generation=${trace.generation} targetMs=${trace.targetMs}")
+                    mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, positionMs = trace.targetMs)
+                    return
+                } catch (error: IOException) {
+                    DiagnosticLog.w("BtSeek", "Seek reopen command failed · ${DiagnosticLog.errorSummary(error)}")
+                }
+            }
+        }
+        val reopeningExpired = progress.reopening &&
+            SystemClock.elapsedRealtime() - (item.reopenStartedMs ?: openedAt) > STARTUP_TIMEOUT_MS
+        val openingExpired = reopeningExpired ||
+            (!progress.loaded && !progress.reopening && SystemClock.elapsedRealtime() - openedAt > STARTUP_TIMEOUT_MS)
         if (progress.failed || openingExpired) {
             if (!allowRetry) return
             val fallback = when (mutableEngine.value) {
@@ -599,6 +642,7 @@ class MpvPlayerController(
             lastTrackPoll = now
         }
         val phase = when {
+            progress.reopening -> PlaybackPhase.BUFFERING
             progress.ended -> PlaybackPhase.ENDED
             userPaused || focusPaused -> PlaybackPhase.PAUSED
             !progress.loaded -> PlaybackPhase.BUFFERING
@@ -692,6 +736,7 @@ class MpvPlayerController(
 
     private suspend fun saveProgress(force: Boolean) {
         val item = media ?: return
+        if (item.reopenStartedMs != null) return
         val now = SystemClock.elapsedRealtime()
         if (!force && (mutableState.value.phase != PlaybackPhase.PLAYING || now - lastWrite < 5_000)) return
         val commonKey = item.target.mediaKey.encoded
@@ -817,15 +862,19 @@ class MpvPlayerController(
         var lastIndexLogMs = 0L
         var pieceBytes = 0L
         var seekTrace: SeekTrace? = null
+        var reopenStartedMs: Long? = null
     }
 
-    private data class SeekTrace(val generation: Long, val targetMs: Long, val startedMs: Long)
+    private data class SeekTrace(
+        val generation: Long, val targetMs: Long, val startedMs: Long, val mode: StaleCommittedReadMode,
+    )
     private enum class IndexOutcome { INSTALLED, RETRY, UNSUPPORTED }
     private data class SubtitleChoice(val id: Long?)
     private class PlaybackFailure(val code: String, override val message: String) : IOException(message)
 
     private companion object {
         const val STARTUP_TIMEOUT_MS = 30_000L
+        val STALE_COMMITTED_READ_MODE = StaleCommittedReadMode.CUT
         const val MAX_INDEX_ATTEMPTS = 5
         const val INDEX_LOG_INTERVAL_MS = 30_000L
         val INDEX_RETRY_DELAYS_MS = longArrayOf(15_000L, 30_000L, 60_000L)

@@ -1,14 +1,20 @@
 package com.btplayer.app.ui.navigation
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel as entryViewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -35,13 +42,21 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.btplayer.app.core.model.PlaybackMediaKey
+import com.btplayer.app.core.model.ActorCandidate
+import com.btplayer.app.core.model.DiscoverFeedItem
+import com.btplayer.app.core.model.shortMagnet
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.RetentionIntent
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.model.TorrentLifecycle
 import com.btplayer.app.domain.TorrentFileProgressItem
+import com.btplayer.app.domain.SourceAction
+import com.btplayer.app.domain.SourceError
+import com.btplayer.app.domain.TorrentInput
 import com.btplayer.app.ui.BtPlayerViewModel
+import com.btplayer.app.ui.components.SourcePageHeader
 import com.btplayer.app.ui.detail.ImageViewerScreen
+import com.btplayer.app.ui.detail.MediaDetailScreen
 import com.btplayer.app.ui.detail.TorrentDetailScreen
 import com.btplayer.app.ui.detail.ViewerImageItem
 import com.btplayer.app.ui.detail.isDetailImage
@@ -52,8 +67,11 @@ import com.btplayer.app.ui.home.HomeDownloadsScreen
 import com.btplayer.app.ui.home.ParseTorrentScreen
 import com.btplayer.app.ui.preview.PreviewFramesScreen
 import com.btplayer.app.ui.search.SearchRankScreen
+import com.btplayer.app.ui.search.ActorWorksScreen
 import com.btplayer.app.ui.settings.SettingsScreen
 import com.btplayer.app.ui.settings.StorageCleanupScreen
+import com.btplayer.app.ui.source.SourceLicensesScreen
+import com.btplayer.app.ui.source.SourceManagementScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -72,13 +90,12 @@ fun BtPlayerRoot(
     val cards by viewModel.cards.collectAsState()
     val history by viewModel.history.collectAsState()
     val actors by viewModel.followedActors.collectAsState()
-    val sourceRuleCount by viewModel.sourceRuleCount.collectAsState()
+    val sources by viewModel.sourceCatalog.sources.collectAsState()
     val storageSummary by viewModel.storageSummary.collectAsState()
     val parseState by viewModel.parseState.collectAsState()
     val pendingParse by viewModel.pendingParse.collectAsState()
+    val requestedParseAction by viewModel.requestedParseAction.collectAsState()
     val initialMagnetText by viewModel.initialMagnetText.collectAsState()
-    val selectedDiscoverTab by viewModel.selectedDiscoverTab.collectAsState()
-    val discoverItems by viewModel.discoverItems.collectAsState()
     val previewState by viewModel.previewState.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -92,6 +109,23 @@ fun BtPlayerRoot(
     val currentMainTab = MainTab.entries.firstOrNull { it.route == currentRoute }
     val hasFollowingNews = actors.any { it.hasNewRelease }
     val openParse = { navController.navigate(SecondaryRoutes.PARSE) { launchSingleTop = true } }
+    val openSources = { navController.navigate(SecondaryRoutes.SOURCE_MANAGEMENT) { launchSingleTop = true } }
+    val sourceName: (String) -> String = { id -> sources.firstOrNull { it.rule.sourceId == id }?.name ?: id }
+    val openMedia: (DiscoverFeedItem) -> Unit = { item ->
+        navController.navigate(SecondaryRoutes.sourceMedia(viewModel.mediaRouteKey(item))) { launchSingleTop = true }
+    }
+    val openActor: (ActorCandidate) -> Unit = { actor ->
+        navController.navigate(SecondaryRoutes.actorWorks(viewModel.actorRouteKey(actor))) { launchSingleTop = true }
+    }
+    val goBack: () -> Unit = { navController.popBackStack() }
+
+    fun handleSourceError(error: SourceError, retry: () -> Unit) {
+        when (error.action) {
+            SourceAction.VERIFY_IN_BROWSER -> viewModel.emitMessage("浏览器验证将在 P2-13 接入")
+            SourceAction.MANAGE_SOURCE -> openSources()
+            SourceAction.RETRY_LATER -> retry()
+        }
+    }
 
     DisposableEffect(navController) {
         var wasParsing = navController.currentDestination?.route == SecondaryRoutes.PARSE
@@ -179,44 +213,98 @@ fun BtPlayerRoot(
             }
 
             composable(MainTab.SEARCH.route) {
+                val selectedDiscoverTab by viewModel.selectedDiscoverTab.collectAsState()
+                val query by viewModel.discoverQuery.collectAsState()
+                val page by viewModel.discoverPager.state.collectAsState()
+                val activeSources = sources.filter { it.rule.enabled }
+                val sourceVersions = activeSources.map { it.rule.sourceId to it.rule.activeRevision }
+                LaunchedEffect(sourceVersions) { viewModel.ensureDiscover(sourceVersions) }
                 SearchRankScreen(
-                    items = discoverItems,
-                    activeSourceCount = sourceRuleCount,
+                    page = page,
+                    activeSourceCount = activeSources.count {
+                        it.capabilities.search || it.capabilities.daily || it.capabilities.ranks.isNotEmpty()
+                    },
                     selectedTab = selectedDiscoverTab,
+                    submittedQuery = query,
+                    sourceName = sourceName,
                     onSelectTab = viewModel::selectDiscoverTab,
                     onSearchSubmit = viewModel::submitDiscoverSearch,
                     onRefresh = viewModel::refreshDiscover,
-                    onPlayItem = { item ->
-                        onOpenPlayer(
-                            PlaybackTarget.Online(item.sourceId, item.stableMediaId),
-                            item.title,
-                            0L,
-                        )
+                    onLoadMore = viewModel.discoverPager::loadMore,
+                    onOpenItem = openMedia,
+                    onOpenActor = openActor,
+                    onOpenSources = openSources,
+                    onSourceError = { handleSourceError(it, viewModel::refreshDiscover) },
+                    onDirectParse = { magnet, action ->
+                        viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
                     },
-                    onDownloadItem = { item ->
-                        viewModel.emitMessage("将在 Phase 2 源站详情解析后加入下载：${item.code ?: item.title}")
-                    },
-                    onShareItem = { item ->
-                        val text = listOfNotNull(item.code, item.title, item.detailRef).joinToString("\n")
-                        sharePlainText(context, text)
-                    },
-                    onOpenSources = {
-                        navController.navigate(MainTab.SETTINGS.route) {
-                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
+                    onDirectShare = { item ->
+                        item.uniqueMagnet?.let(::shortMagnet)?.let { magnet ->
+                            sharePlainText(context, listOfNotNull(item.code, item.title, magnet).joinToString("\n"))
                         }
                     },
                 )
+            }
+
+            composable(SecondaryRoutes.SOURCE_MEDIA, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
+                val model = entryViewModel(viewModelStoreOwner = entry) {
+                    viewModel.mediaRoute(entry.arguments?.getString("key"))
+                }
+                val state by model.state.collectAsState()
+                MediaDetailScreen(
+                    state.detail, state.magnets, sourceName, goBack, openActor,
+                    onPlayOnline = { viewModel.emitMessage("在线播放将在下一批接入") },
+                    onCopy = { text ->
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("磁力链接", text))
+                        if (Build.VERSION.SDK_INT < 33) viewModel.emitMessage("已复制磁力链接")
+                    },
+                    onShare = { sharePlainText(context, it) },
+                    onParseMagnet = { magnet, action ->
+                        viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
+                    },
+                    onSourceError = { error -> handleSourceError(error, model::load) },
+                    onMagnetError = { source, error -> handleSourceError(error) { model.retrySource(source) } },
+                    retryAt = state.retryAt,
+                    retrying = state.retrying,
+                )
+            }
+
+            composable(SecondaryRoutes.ACTOR_WORKS, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
+                val model = entryViewModel(viewModelStoreOwner = entry) {
+                    viewModel.actorRoute(entry.arguments?.getString("key"))
+                }
+                val actor = model.actor
+                val pager = model.pager
+                if (actor == null || pager == null) {
+                    Column(Modifier.fillMaxSize().statusBarsPadding()) {
+                        SourcePageHeader("演员作品", goBack)
+                        Text("演员入口已失效，请返回搜索", Modifier.padding(16.dp))
+                    }
+                } else {
+                    val page by pager.state.collectAsState()
+                    ActorWorksScreen(actor, page, sourceName, goBack, pager::refresh, pager::loadMore, openMedia) {
+                        handleSourceError(it, pager::refresh)
+                    }
+                }
+            }
+
+            composable(SecondaryRoutes.SOURCE_MANAGEMENT) {
+                SourceManagementScreen(viewModel.sourceCatalog, goBack,
+                    onOpenLicenses = { navController.navigate(SecondaryRoutes.SOURCE_LICENSES) },
+                    onMessage = viewModel::emitMessage,
+                    onConfirmSubscription = viewModel::confirmSourceSubscription)
+            }
+
+            composable(SecondaryRoutes.SOURCE_LICENSES) {
+                SourceLicensesScreen(sources, goBack)
             }
 
             composable(MainTab.FOLLOWING.route) {
                 FollowingScreen(
                     actors = actors,
                     onRefreshAll = viewModel::refreshFollowedActors,
-                    onOpenActor = { actor ->
-                        viewModel.emitMessage("演员详情页将于 Phase 2 接入源站后展示：${actor.displayName}")
-                    },
+                    onOpenActor = { viewModel.emitMessage("关注演员详情将在 Phase 3 接入") },
                     onUnfollowActor = viewModel::unfollowActor,
                 )
             }
@@ -253,16 +341,15 @@ fun BtPlayerRoot(
                 SettingsScreen(
                     settings = settings,
                     storageSummary = storageSummary,
-                    sourceRuleCount = sourceRuleCount,
+                    sourceRuleCount = sources.count(),
                     onUpdateSettings = viewModel::updateSettings,
                     onOpenStorageCleanup = {
                         viewModel.refreshStorageSummary()
                         navController.navigate(SecondaryRoutes.STORAGE_CLEANUP)
                     },
                     onOpenShareReceive = openParse,
-                    onOpenSourceRules = {
-                        viewModel.emitMessage("远程 JSON 规则订阅与域名测速面板将在 Phase 2 接入")
-                    },
+                    onOpenSourceRules = openSources,
+                    onOpenSourceLicenses = { navController.navigate(SecondaryRoutes.SOURCE_LICENSES) },
                     onOpenSubtitleSources = {
                         viewModel.emitMessage("在线字幕多源管理将在 Phase 2 接入，当前已支持内封与本地 UTF-8/ZIP 外挂字幕")
                     },
@@ -309,6 +396,8 @@ fun BtPlayerRoot(
                     onChangeLink = viewModel::resetParse,
                     onRetryParse = viewModel::retryLastParse,
                     onStopParse = viewModel::stopCurrentParse,
+                    requestedAction = requestedParseAction,
+                    onConsumeRequestedAction = viewModel::consumeParseAction,
                     onStartParseMagnet = viewModel::startParseMagnet,
                     onPickTorrentFile = {
                         picker.launch(arrayOf("application/x-bittorrent", "application/x-torrent", "application/octet-stream", "*/*"))

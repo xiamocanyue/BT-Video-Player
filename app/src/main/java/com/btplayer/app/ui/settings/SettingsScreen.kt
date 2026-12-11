@@ -129,6 +129,7 @@ fun SettingsScreen(
     onOpenStorageCleanup: () -> Unit,
     onOpenShareReceive: () -> Unit,
     onOpenSourceRules: () -> Unit,
+    onOpenSourceLicenses: () -> Unit,
     onOpenSubtitleSources: () -> Unit,
     engineDiagnosticsFlow: StateFlow<TorrentEngineDiagnostics> = remember { MutableStateFlow(TorrentEngineDiagnostics()) },
     cards: List<TorrentCardUiModel> = emptyList(),
@@ -183,7 +184,7 @@ fun SettingsScreen(
                     ShortcutCard(
                         icon = Icons.Outlined.Dns,
                         title = "源规则与域名",
-                        subtitle = if (sourceRuleCount > 0) "已配置 $sourceRuleCount 个源" else "Phase 2 远程订阅",
+                        subtitle = if (sourceRuleCount > 0) "已配置 $sourceRuleCount 个源" else "管理订阅与镜像",
                         onClick = onOpenSourceRules,
                         modifier = Modifier.weight(1f),
                     )
@@ -434,6 +435,11 @@ fun SettingsScreen(
                     subtitle = "实时端口/DHT/入站/Tracker/暂停原因 与 近期日志",
                     onClick = { showDiagnostics = true },
                 )
+            }
+        }
+        item(key = "about") {
+            CollapsibleSettingsCard(title = "关于", summary = "规则来源与许可") {
+                SettingsValueRow(title = "开源许可", subtitle = "查看许可证、仓库与版本出处", onClick = onOpenSourceLicenses)
             }
         }
     }
