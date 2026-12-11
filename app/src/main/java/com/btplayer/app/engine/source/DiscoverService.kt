@@ -28,6 +28,7 @@ internal class DiscoverService(
     private val challenges = linkedMapOf<String, PendingList>()
     private val searchCache = linkedMapOf<SearchKey, CachedSearch>()
     private val magnetCache = linkedMapOf<Pair<String, List<String>>, CachedMagnets>()
+    private val profileCache = linkedMapOf<Pair<String, List<String>>, CachedProfile>()
 
     override fun search(query: String, page: Int): Flow<FeedPage> = flow {
         val text = query.trim()
@@ -81,8 +82,52 @@ internal class DiscoverService(
         })
     }
 
-    override suspend fun detail(sourceId: String, stableMediaId: String): DetailResult =
-        DetailResult.Failed(SourceError.Blocked("作品资料服务尚未接入"))
+    override suspend fun detail(sourceId: String, stableMediaId: String): DetailResult {
+        val rule = catalog.availableRules().firstOrNull { it.sourceId == sourceId && it.capabilities().detail }
+            ?: return DetailResult.NoResources("资料源已停用或没有详情规则")
+        return when (val result = fetchMediaDetail(rule, stableMediaId)) {
+            is SourceResult.Success -> DetailResult.Success(result.value)
+            is SourceResult.Failure -> DetailResult.Failed(result.error)
+        }
+    }
+
+    override fun profileFor(code: String): Flow<ProfileResult> = flow {
+        val query = normalizeWorkCode(code)
+        val rules = if (query == null) emptyList() else catalog.availableRules().filter {
+            it.capabilities().let { capabilities -> capabilities.search && capabilities.detail }
+        }
+        if (query == null || rules.isEmpty()) {
+            emit(ProfileResult.Missing)
+            return@flow
+        }
+        val key = query to rules.map { sha256Hex(RuleCodec.encode(it).encodeToByteArray()) }
+        synchronized(profileCache) { profileCache[key] }?.takeIf { now() - it.at in 0 until 600_000 }?.let {
+            emit(it.result)
+            return@flow
+        }
+        var found: MediaDetail? = null
+        val sources = linkedSetOf<String>()
+        var failed = false
+        forEachSource(rules, { rule ->
+            withTimeoutOrNull(15_000) { exactWork(rule, query) } ?: SourceResult.Failure(SourceError.Network)
+        }) { rule, result, last ->
+            val match = when (result) {
+                is SourceResult.Success -> result.value
+                is SourceResult.Failure -> { failed = true; null }
+            }
+            if (match != null) {
+                sources += rule.sourceId
+                found = found?.let { mergeWorkProfile(it, match) } ?: match
+            }
+            val snapshot = found?.let { ProfileResult.Found(it, sources.toSet(), last) }
+                ?: if (last) ProfileResult.Missing else null
+            if (snapshot != null && (match != null || last)) emit(snapshot)
+            if (last && snapshot != null && !failed) synchronized(profileCache) {
+                profileCache[key] = CachedProfile(now(), snapshot)
+                while (profileCache.size > 64) profileCache.remove(profileCache.keys.first())
+            }
+        }
+    }
 
     override fun magnetsFor(detail: MediaDetail): Flow<MagnetPage> =
         magnets(detail.code?.let(::normalizeWorkCode), detail.magnets, detail.sourceId)
@@ -117,7 +162,9 @@ internal class DiscoverService(
                             val extracted = detail.value.code?.let(::normalizeWorkCode)
                             if (extracted != null && code != null && extracted != code) {
                                 SourceResult.Failure(SourceError.RuleBroken("详情番号与搜索结果不一致"))
-                            } else SourceResult.Success(detail.value.copy(code = code ?: detail.value.code))
+                            } else SourceResult.Success(detail.value.copy(
+                                code = code ?: detail.value.code, magnets = sortSourceMagnets(detail.value.magnets),
+                            ))
                         }
                     }
                 }
@@ -250,6 +297,7 @@ internal class DiscoverService(
     private data class SearchKey(val query: String, val page: Int, val rules: List<String>)
     private class CachedSearch(val at: Long, val page: FeedPage)
     private class CachedMagnets(val at: Long, val page: MagnetPage)
+    private class CachedProfile(val at: Long, val result: ProfileResult)
     private class PendingList(val request: BrowserRequest, val rule: RuleV1, val endpoint: String)
 }
 

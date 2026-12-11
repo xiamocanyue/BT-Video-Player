@@ -1,0 +1,16 @@
+package com.btplayer.app.engine.source
+
+import com.btplayer.app.domain.MagnetCandidate
+import com.btplayer.app.domain.MediaDetail
+
+internal fun mergeWorkProfile(first: MediaDetail, later: MediaDetail): MediaDetail = first.copy(
+    title = first.title.ifBlank { later.title },
+    code = first.code ?: later.code,
+    coverRef = first.coverRef ?: later.coverRef,
+    releaseDate = first.releaseDate ?: later.releaseDate,
+    actorNames = first.actorNames.ifEmpty { later.actorNames },
+    actors = first.actors.ifEmpty { later.actors },
+)
+
+internal fun sortSourceMagnets(magnets: List<MagnetCandidate>): List<MagnetCandidate> =
+    magnets.sortedWith(compareByDescending<MagnetCandidate> { it.seeders }.thenByDescending { it.epochDay })

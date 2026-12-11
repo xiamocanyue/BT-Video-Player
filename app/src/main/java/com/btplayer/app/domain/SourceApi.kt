@@ -28,6 +28,7 @@ interface DiscoverApi {
     fun search(query: String, page: Int): Flow<FeedPage>
     fun actorWorks(sourceId: String, actorKey: String, page: Int): Flow<FeedPage>
     suspend fun detail(sourceId: String, stableMediaId: String): DetailResult
+    fun profileFor(code: String): Flow<ProfileResult> = flowOf(ProfileResult.Missing)
     /** Emits the detail's magnets first, then cumulative snapshots through completion. */
     fun magnetsFor(detail: MediaDetail): Flow<MagnetPage>
     fun magnetsForCode(code: String): Flow<MagnetPage> = flowOf(MagnetPage(emptyList()))
@@ -172,6 +173,11 @@ data class MirrorProbe(
     val firstByteMs: Long? = null,
 ) {
     override fun toString(): String = "MirrorProbe(status=$status, firstByteMs=$firstByteMs)"
+}
+
+sealed interface ProfileResult {
+    data class Found(val media: MediaDetail, val sourceIds: Set<String>, val complete: Boolean) : ProfileResult
+    data object Missing : ProfileResult
 }
 
 sealed interface DetailResult {

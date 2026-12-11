@@ -7,6 +7,7 @@ import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.MediaRef
 import com.btplayer.app.core.model.shortMagnet
 import com.btplayer.app.domain.*
+import com.btplayer.app.engine.source.sortSourceMagnets
 import com.btplayer.app.ui.search.DiscoverPager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -27,7 +28,7 @@ internal class RouteHandoffs<T>(private val capacity: Int = 32) {
 }
 
 internal fun sortedMagnets(magnets: List<MagnetCandidate>): List<MagnetCandidate> =
-    magnets.sortedWith(compareByDescending<MagnetCandidate> { it.seeders }.thenByDescending { it.epochDay })
+    sortSourceMagnets(magnets)
 
 internal fun retryDeadline(error: SourceError, now: Long): Long =
     now + ((error as? SourceError.RateLimited)?.retryAfterMs ?: 0L).coerceIn(0L, Long.MAX_VALUE - now)
