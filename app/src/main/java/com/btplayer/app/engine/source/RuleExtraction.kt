@@ -8,7 +8,7 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
 
 private const val MAX_ROWS = 500
-private val jsonSegment = Regex("""\.([A-Za-z0-9_-]+)|\[(\*|[0-9]{1,6})]""")
+private val jsonSegment = Regex("""\.([A-Za-z0-9_-]+)|\[(\*|[0-9]{1,6})\]""")
 
 internal fun jsonPathTokens(path: String): List<String> {
     checkRule(path.startsWith('$'), "JSON 路径必须以根节点开始")
