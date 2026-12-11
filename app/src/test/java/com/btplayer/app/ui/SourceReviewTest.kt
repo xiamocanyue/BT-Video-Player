@@ -3,6 +3,9 @@ package com.btplayer.app.ui
 import com.btplayer.app.data.settings.addRecentSourceSearch
 import com.btplayer.app.ui.detail.numberResultShareText
 import com.btplayer.app.core.model.DiscoverFeedItem
+import com.btplayer.app.core.model.SourceOriginKind
+import com.btplayer.app.ui.source.alternativeRuleOrigin
+import com.btplayer.app.ui.source.sourceCategoryLabels
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.source.*
@@ -19,6 +22,17 @@ import kotlinx.coroutines.yield
 
 class SourceReviewTest {
     private val work = DiscoverFeedItem("tests/demo", "1", "示例")
+
+    fun sourceActionsUseAvailableOriginsAndCategories() {
+        val source = FakeSourceServices().sources.value.first()
+        assertEquals(null, alternativeRuleOrigin(source))
+        assertEquals(SourceOriginKind.SUBSCRIPTION, alternativeRuleOrigin(source.copy(
+            availableRuleOrigins = setOf(SourceOriginKind.BUILTIN, SourceOriginKind.SUBSCRIPTION),
+        )))
+        assertEquals(listOf("资料站", "磁力站"), sourceCategoryLabels(SourceCapabilities(search = true, magnetSearch = true)))
+        assertEquals(listOf("资料站"), sourceCategoryLabels(SourceCapabilities(actorWorks = true)))
+        assertEquals(listOf("磁力站"), sourceCategoryLabels(SourceCapabilities(magnetSearch = true)))
+    }
 
     fun magnetDatesParseStrictly() {
         val date = LocalDate.of(2026, 1, 5).toEpochDay()

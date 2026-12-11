@@ -94,6 +94,7 @@ object EngineJvmChecks {
             SourceReviewTest()::routeHandoffsAreBoundedAndConsumedOnce,
             SourceReviewTest()::recentSearchesKeepNewestAndDropDuplicates,
             SourceReviewTest()::numberResultSharesShortMagnetWithoutNeedingProfile,
+            SourceReviewTest()::sourceActionsUseAvailableOriginsAndCategories,
             SourceReviewTest()::retryAfterExpiryIsSourceLocal,
             SourceReviewTest()::sourceRetryPreservesSuccessfulMagnets,
             SourceNetworkTest()::sourceIpv4RejectsNonPublicRanges,

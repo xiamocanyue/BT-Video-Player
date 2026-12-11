@@ -11,12 +11,19 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.domain.*
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 
 private sealed interface CatalogDialog {
@@ -140,6 +147,9 @@ internal fun SourceManagementScreen(
                         handle(catalog.probeMirrors(id)) { dialog = CatalogDialog.Probes(source.name, it) }
                     } },
                     onOverride = { operationError = null; dialog = CatalogDialog.Override(source) },
+                    onSelectRuleOrigin = { origin -> run {
+                        handle(catalog.selectRuleOrigin(id, origin)) { onMessage("已切换规则来源") }
+                    } },
                     onError = { error -> errorAction(error, ::checkUpdates) },
                 )
             }
@@ -228,6 +238,7 @@ private fun SourceCard(
     onRollback: () -> Unit,
     onProbe: () -> Unit,
     onOverride: () -> Unit,
+    onSelectRuleOrigin: (SourceOriginKind) -> Unit,
     onError: (SourceError) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -244,7 +255,9 @@ private fun SourceCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(source.name, style = MaterialTheme.typography.titleMedium)
-                Text("$origin · ${rule.activeRevision} · $health", style = MaterialTheme.typography.bodySmall)
+                val summary = sourceCategoryLabels(source.capabilities) + listOf(origin, rule.activeRevision, health) +
+                    listOfNotNull("已切换镜像".takeIf { source.mirrorDegraded })
+                Text(summary.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             }
             Switch(checked = rule.enabled, onCheckedChange = onEnabled, enabled = !busy)
         }
@@ -264,6 +277,11 @@ private fun SourceCard(
                 if (error != null) SourceErrorRow("最近错误", error) { onError(error) } else Text("最近错误  —")
                 source.provenance?.let { ProvenanceDetails(it) } ?: Text("暂无出处与许可证记录")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    alternativeRuleOrigin(source)?.let { target ->
+                        TextButton(onClick = { onSelectRuleOrigin(target) }, enabled = !busy) {
+                            Text(if (target == SourceOriginKind.BUILTIN) "切换到内置" else "切换到订阅")
+                        }
+                    }
                     TextButton(onClick = onRollback, enabled = !busy && rule.previousRevision != null) { Text("回滚") }
                     TextButton(onClick = onProbe, enabled = !busy) { Text("测速") }
                     TextButton(onClick = onOverride, enabled = !busy) { Text("手动覆盖地址") }
@@ -316,6 +334,28 @@ private fun AddressDialog(
 
 @Composable
 internal fun SourceLicensesScreen(sources: List<SourceSummary>, onBack: () -> Unit) {
+    val assets = LocalContext.current.assets
+    var requested by remember { mutableStateOf<SourceProvenance?>(null) }
+    var licenseText by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(requested) {
+        val selection = requested ?: return@LaunchedEffect
+        licenseText = withContext(Dispatchers.IO) {
+            runCatching {
+                val rows = Json.parseToJsonElement(assets.open("rules/licenses/index.json")
+                    .bufferedReader().use { it.readText() }).jsonArray
+                val matching = rows.firstOrNull { value ->
+                    val row = value.jsonObject
+                    row["repo"]?.jsonPrimitive?.content == selection.repo &&
+                        row["commit"]?.jsonPrimitive?.content == selection.commit &&
+                        row["license"]?.jsonPrimitive?.content == selection.license
+                }
+                val asset = matching?.jsonObject?.get("asset")?.jsonPrimitive?.content
+                if (asset != null && asset.matches(Regex("[a-z0-9.-]+[.]txt"))) {
+                    assets.open("rules/licenses/$asset").bufferedReader().use { it.readText() }
+                } else null
+            }.getOrNull() ?: "此来源的许可全文可从所列仓库查阅。"
+        }
+    }
     Column(Modifier.fillMaxSize().background(LocalBtPalette.current.windowBg).statusBarsPadding()) {
         SourcePageHeader("开源许可", onBack)
         val licensed = sources.filter { it.provenance != null }
@@ -328,11 +368,29 @@ internal fun SourceLicensesScreen(sources: List<SourceSummary>, onBack: () -> Un
             items(licensed, key = { it.rule.sourceId }) { source ->
                 BtSectionCard {
                     Text(source.name, style = MaterialTheme.typography.titleMedium)
-                    source.provenance?.let { ProvenanceDetails(it) }
+                    source.provenance?.let {
+                        ProvenanceDetails(it)
+                        TextButton(onClick = { licenseText = null; requested = it }) { Text("查看许可全文") }
+                    }
                 }
             }
         }
     }
+    val dismiss = { requested = null; licenseText = null }
+    if (requested != null) AlertDialog(
+        onDismissRequest = dismiss,
+        title = { Text(requested?.license.orEmpty()) },
+        text = { Box(Modifier.verticalScroll(rememberScrollState())) { Text(licenseText ?: "正在加载…") } },
+        confirmButton = { TextButton(onClick = dismiss) { Text("关闭") } },
+    )
+}
+
+internal fun alternativeRuleOrigin(source: SourceSummary): SourceOriginKind? =
+    source.availableRuleOrigins.firstOrNull { it != source.rule.originKind }
+
+internal fun sourceCategoryLabels(capabilities: SourceCapabilities): List<String> = buildList {
+    if (capabilities.search || capabilities.detail || capabilities.actorSearch || capabilities.actorWorks) add("资料站")
+    if (capabilities.magnetSearch) add("磁力站")
 }
 
 @Composable
