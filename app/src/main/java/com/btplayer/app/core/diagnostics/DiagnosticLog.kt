@@ -41,6 +41,7 @@ object DiagnosticLog {
         e("BtCrash", "Uncaught ${failure.javaClass.name} · $frames")
     }
 
+    fun d(tag: String, message: String) = record(Log.DEBUG, tag, message)
     fun i(tag: String, message: String) = record(Log.INFO, tag, message)
     fun w(tag: String, message: String) = record(Log.WARN, tag, message)
     fun e(tag: String, message: String) = record(Log.ERROR, tag, message)
@@ -62,7 +63,13 @@ object DiagnosticLog {
     private fun record(priority: Int, tag: String, message: String) {
         val safe = sanitize(message, 640)
         Log.println(priority, tag, safe)
-        add("${Instant.now()} [${if (priority == Log.ERROR) "E" else if (priority == Log.WARN) "W" else "I"}][$tag] $safe")
+        val level = when (priority) {
+            Log.ERROR -> "E"
+            Log.WARN -> "W"
+            Log.DEBUG -> "D"
+            else -> "I"
+        }
+        add("${Instant.now()} [$level][$tag] $safe")
         val file = disk ?: return
         val last = events.last().plus("\n").toByteArray()
         try {

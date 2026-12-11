@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
+import com.btplayer.app.core.model.downloadReport
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -418,6 +419,7 @@ fun BtPlayerRoot(
                 val torrentId = requireNotNull(entry.arguments?.getString("torrentId"))
                 val detailScope = rememberCoroutineScope()
                 val card = cards.firstOrNull { it.torrentId == torrentId }
+                val diagnostics by viewModel.engineDiagnostics.collectAsState()
                 var refresh by remember { mutableIntStateOf(0) }
                 val files = liveTorrentFiles(entry, torrentId, viewModel, refresh)
                 TorrentDetailScreen(
@@ -425,6 +427,12 @@ fun BtPlayerRoot(
                     files = files,
                     onBack = { navController.popBackStack() },
                     onRefresh = { refresh++ },
+                    onCopyDownloadDiagnostics = {
+                        val report = diagnostics.torrents.firstOrNull { it.torrentId == torrentId }.downloadReport()
+                        context.getSystemService(ClipboardManager::class.java)
+                            .setPrimaryClip(ClipData.newPlainText("下载诊断", report))
+                        if (Build.VERSION.SDK_INT < 33) viewModel.emitMessage("已复制下载诊断")
+                    },
                     onToggleRunIntent = { card?.let(viewModel::toggleRunIntent) },
                     onShare = {
                         detailScope.launch {
@@ -489,6 +497,7 @@ fun BtPlayerRoot(
                 val torrentId = entry.arguments?.getString("torrentId").orEmpty()
                 val fileIndex = entry.arguments?.getInt("fileIndex") ?: 0
                 val card = cards.firstOrNull { it.torrentId == torrentId }
+                val diagnostics by viewModel.engineDiagnostics.collectAsState()
 
                 LaunchedEffect(torrentId, fileIndex) {
                     if (torrentId.isNotBlank()) {
@@ -505,6 +514,7 @@ fun BtPlayerRoot(
                     title = card?.title?.ifBlank { card.code ?: torrentId } ?: torrentId,
                     code = card?.code,
                     previewState = previewState,
+                    downloadDiagnostics = diagnostics.torrents.firstOrNull { it.torrentId == torrentId },
                     onBack = { navController.popBackStack() },
                     onCancelPreview = viewModel::cancelPreview,
                     onRetryPreview = { viewModel.startPreview(torrentId, fileIndex, relaxBudget = false) },

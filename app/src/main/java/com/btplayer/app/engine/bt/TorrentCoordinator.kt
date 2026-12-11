@@ -6,6 +6,9 @@ import android.net.Network
 import android.net.Uri
 import android.os.SystemClock
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.DownloadDiagnostics
+import com.btplayer.app.core.model.PieceWaitReport
+import com.btplayer.app.core.model.PieceWaitResult
 import com.btplayer.app.core.model.HashKind
 import com.btplayer.app.core.model.ParseDiagnostics
 import com.btplayer.app.core.model.PlaybackMediaKey
@@ -17,6 +20,8 @@ import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.model.TorrentHashAlias
 import com.btplayer.app.engine.preview.PosterCover
 import com.btplayer.app.engine.preview.PreviewFrameCache
+import com.btplayer.app.engine.player.ContainerSeekIndex
+import com.btplayer.app.engine.player.IndexedContainer
 import com.btplayer.app.core.model.TorrentLifecycle
 import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentFocusReason
@@ -74,6 +79,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -117,6 +124,8 @@ internal data class PreviewBufferState(
     val downloadedBytes: Long,
     val bytesPerSecond: Long,
     val chargedBytes: Long,
+    val missingPiece: Int?,
+    val expandedStartupBytes: Long?,
 )
 
 /** Every handle and every native mutation belongs to this mailbox. */
@@ -138,6 +147,7 @@ class TorrentCoordinator internal constructor(
     private val dhtSnapshots = Channel<ByteArray>(Channel.CONFLATED)
     private val sequence = AtomicLong()
     private val pool = PiecePool()
+    private val downloadLog = DownloadLogSampler()
     private val native by lazy { NativeTorrentSession(pool) { event -> post { receive(event) } } }
     private val tasks = mutableMapOf<String, Task>()
     private val refs = mutableMapOf<Long, Reference>()
@@ -612,7 +622,11 @@ class TorrentCoordinator internal constructor(
     internal suspend fun verifiedPlaybackBytes(file: TorrentFileRef, offset: Long, count: Int): ByteArray {
         val ref = call {
             refs.values.firstOrNull { it.playback && it.ref.file == file && it.ref.lifetime.isActive }?.ref
-        } ?: throw PieceUnavailable("Playback reference closed")
+        } ?: throw PieceUnavailable("Playback reference closed", PieceFailure.CANCELLED)
+        return verifiedBytes(ref, offset, count)
+    }
+
+    private suspend fun verifiedBytes(ref: TorrentReadRef, offset: Long, count: Int): ByteArray {
         require(count > 0 && offset in 0..ref.sizeBytes - count)
         val result = ByteArray(count)
         var read = 0
@@ -764,20 +778,23 @@ class TorrentCoordinator internal constructor(
             ?.scheduler?.previewBudgetExhausted(ref.probeBudgetId) == true
     }
 
-    /** Null offsets request at least one piece and four MiB at each end. */
+    /** Null offsets request the startup windows. Non-null offsets request frame samples. */
     internal suspend fun planPreview(ref: TorrentReadRef, offsets: List<Long>?) = call {
         val task = previewTask(ref)
         val file = task.files[ref.file.fileIndex]
         if (ref.sizeBytes == 0L) throw PieceUnavailable("Preview file is empty")
         val last = pieceAt(task, file, ref.sizeBytes - 1)
         // V7-34: the main piece of every sample point comes first; the +1 neighbours queue behind all main pieces.
+        val owner = refs.getValue(ref.id)
+        owner.primingPreview = offsets == null
         val pieces = offsets?.let { points ->
             val main = points.map { pieceAt(task, file, it) }
             (main + main.filter { it < last }.map { it + 1 }).distinct()
-        } ?: previewBookends(task, file, ref.sizeBytes).filterNot(task.handle::havePiece)
+        } ?: owner.startupPieces.flatMap { it.filterNot(task.handle::havePiece) }
         val expanded = task.scheduler?.planPreview(
             ref.id, pieces.associateWith { pieceSize(task, it) }, headTail = offsets == null,
         )
+        if (offsets == null) owner.expandedStartupBytes = expanded
         applyTask(task)
         expanded
     }
@@ -786,16 +803,28 @@ class TorrentCoordinator internal constructor(
         val task = previewTask(ref)
         val file = task.files[ref.file.fileIndex]
         val scheduler = requireNotNull(task.scheduler)
+        val owner = refs.getValue(ref.id)
+        val missing = scheduler.firstPreviewGap(ref.id, task.handle::havePiece)
+        val previous = owner.previewPlanWait
+        if (missing != previous?.report?.piece) {
+            val now = System.nanoTime()
+            if (previous != null) task.lastPieceWait = previous.at(now).copy(result = PieceWaitResult.READY)
+            owner.previewPlanWait = missing?.let {
+                TimedPieceWait(PieceWaitReport(ref.file.fileIndex, it, 0, PieceWaitResult.WAITING), now)
+            }
+        }
         PreviewBufferState(
             task.pieceLength.toLong(),
             file.offset % task.pieceLength,
             offsets.filterTo(mutableSetOf()) { task.handle.havePiece(pieceAt(task, file, it)) },
-            previewBookends(task, file, ref.sizeBytes).all(task.handle::havePiece),
+            !owner.indexProbePending && owner.startupPieces.all { range -> range.all(task.handle::havePiece) },
             scheduler.previewWaitingForPlan(ref.id),
             scheduler.previewBudgetExhausted(ref.id),
             task.status?.totalPayloadDownload() ?: 0L,
             task.status?.downloadPayloadRate()?.toLong() ?: 0L,
             scheduler.previewChargedBytes(ref.id),
+            missing,
+            owner.expandedStartupBytes,
         )
     }
 
@@ -805,24 +834,109 @@ class TorrentCoordinator internal constructor(
 
     private fun previewTask(ref: TorrentReadRef): Task = activeTask(ref.file.torrentId)?.takeIf {
         ref.lifetime.isActive && it.generation == ref.generation && refs[ref.id]?.preview == true
-    } ?: throw PieceUnavailable("Preview reference was closed")
+    } ?: throw PieceUnavailable("Preview reference was closed", PieceFailure.CANCELLED)
 
     private fun pieceAt(task: Task, file: NativeFile, offset: Long) =
         PieceLocation.map(file.offset, offset, task.pieceLength).index
 
-    private fun previewBookends(task: Task, file: NativeFile, size: Long): List<Int> =
-        videoBookends(file.offset, size, task.pieceLength).flatMap { it.toList() }
+    private class MissingIndexHeader(val bytes: LongRange) : IOException()
+
+    private fun startIndexProbe(task: Task, file: NativeFile, ref: TorrentReadRef, use: PieceUse) {
+        val extension = extension(file.layout)
+        val hint = IndexedContainer.fromExtension(extension)
+        val initial = videoStartupRanges(file.offset, ref.sizeBytes, task.pieceLength)
+        val owner = refs.getValue(ref.id)
+        DiagnosticLog.i("BtIndex", "Opening use=$use container=${hint ?: "UNKNOWN"} index=unknown pieces=$initial")
+        owner.startupPieces = initial
+        if (owner.playback) task.scheduler?.updatePlaybackStartup(ref.id, initial)
+        if (ref.sizeBytes < 8) return
+        owner.indexProbePending = true
+        val job = scope.launch(Dispatchers.IO) {
+            val stopNs = ref.previewDeadlineNs ?: (System.nanoTime() + PREVIEW_TIMEOUT_MS * 1_000_000)
+            val probes = mutableSetOf<LongRange>()
+            var container = hint
+            suspend fun read(offset: Long, count: Int): ByteArray {
+                val available = call {
+                    val live = activeTask(ref.file.torrentId)
+                    if (live !== task || ref.id !in refs || !ref.lifetime.isActive) throw CancellationException()
+                    val pieces = pieceAt(task, file, offset)..pieceAt(task, file, offset + count - 1)
+                    pieces.all(task.handle::havePiece)
+                }
+                if (!available) throw MissingIndexHeader(offset until offset + count)
+                return verifiedBytes(ref, offset, count)
+            }
+            try {
+                val parser = ContainerSeekIndex(ref.sizeBytes, ::read)
+                var headerRead = false
+                while (currentCoroutineContext().isActive && System.nanoTime() - stopNs < 0) {
+                    try {
+                        if (!headerRead) {
+                            container = IndexedContainer.fromHeader(read(0, 8)) ?: hint
+                            headerRead = true
+                        }
+                        val index = container?.let { parser.locate(it) }
+                        updateStartupPieces(task, file, ref, use, container, index, null)
+                        break
+                    } catch (missing: MissingIndexHeader) {
+                        if (probes.add(missing.bytes)) {
+                            if (probes.size > 16) break
+                            updateStartupPieces(task, file, ref, use, container, null, missing.bytes)
+                        }
+                        delay(500)
+                    } catch (error: Exception) {
+                        if (error is CancellationException) throw error
+                        DiagnosticLog.d("BtIndex", "Index unavailable use=$use container=${container ?: "UNKNOWN"}")
+                        break
+                    }
+                }
+            } finally {
+                post { refs[ref.id]?.indexProbePending = false }
+            }
+        }
+        val stop = ref.lifetime.invokeOnCompletion { job.cancel() }
+        job.invokeOnCompletion { stop.dispose() }
+        ref.indexProbe = job
+    }
+
+    private suspend fun updateStartupPieces(
+        task: Task, file: NativeFile, ref: TorrentReadRef, use: PieceUse,
+        container: IndexedContainer?, index: LongRange?, probe: LongRange?,
+    ) = call {
+        val owner = refs[ref.id] ?: return@call
+        if (activeTask(ref.file.torrentId) !== task || !ref.lifetime.isActive) return@call
+        val ranges = videoStartupRanges(file.offset, ref.sizeBytes, task.pieceLength, index, probe)
+        val position = when {
+            index == null -> "unknown"
+            index.first < ref.sizeBytes / 2 -> "head"
+            else -> "tail"
+        }
+        DiagnosticLog.i("BtIndex", "Index use=$use container=${container ?: "UNKNOWN"} type=${container?.indexName ?: "-"} " +
+            "location=$position bytes=${index ?: "-"} pieces=$ranges")
+        owner.startupPieces = ranges
+        if (owner.playback) task.scheduler?.updatePlaybackStartup(ref.id, ranges)
+        if (owner.primingPreview) {
+            val missing = ranges.flatMap { it.filterNot(task.handle::havePiece) }
+            val expanded = task.scheduler?.planPreview(ref.id, missing.associateWith { pieceSize(task, it) }, headTail = true)
+            owner.expandedStartupBytes = maxOf(owner.expandedStartupBytes ?: 0, expanded ?: 0).takeIf { it > 0 }
+        }
+        applyTask(task)
+    }
+
+    internal fun recordPreviewTimeout(ref: TorrentReadRef, piece: Int, waitedMs: Long) = post {
+        tasks[ref.file.torrentId]?.takeIf { it.generation == ref.generation }?.lastPieceWait =
+            PieceWaitReport(ref.file.fileIndex, piece, waitedMs, PieceWaitResult.TIMEOUT)
+    }
 
     internal suspend fun advanceSeek(
         ref: TorrentReadRef, generation: Long, byteOffset: Long, use: PieceUse, bitrate: Long?,
     ) = call {
-        val reference = refs[ref.id] ?: throw PieceUnavailable("Read reference was closed")
+        val reference = refs[ref.id] ?: throw PieceUnavailable("Read reference was closed", PieceFailure.CANCELLED)
         require(generation >= reference.seek)
         reference.seek = generation
         for (waiter in pending.filter {
             it.ref.probeBudgetId == ref.probeBudgetId && it.use == PieceUse.PLAYBACK &&
                 it.seekGeneration < generation
-        }) abortWaiter(waiter, "Seek superseded")
+        }) abortWaiter(waiter, "Seek superseded", PieceFailure.CANCELLED)
         val task = tasks[ref.file.torrentId]?.takeIf { it.generation == ref.generation } ?: return@call
         val piece = pieceAt(task, task.files[ref.file.fileIndex], byteOffset)
         refs[ref.probeBudgetId]?.seekTrace?.takeIf { it.generation == generation && it.remainingRanges > 0 }?.let {
@@ -836,19 +950,19 @@ class TorrentCoordinator internal constructor(
 
     internal suspend fun registerRead(waiter: PieceWaiter) = call {
         val task = tasks[waiter.ref.file.torrentId] ?: throw PieceUnavailable("Torrent is not active")
-        val reference = refs[waiter.ref.id] ?: throw PieceUnavailable("Read reference was closed")
+        val reference = refs[waiter.ref.id] ?: throw PieceUnavailable("Read reference was closed", PieceFailure.CANCELLED)
         require(task.generation == waiter.ref.generation)
-        if (task.deleteRequested || !waiter.ref.lifetime.isActive) throw PieceUnavailable("Torrent is closing")
-        if (pending.size >= 48) throw PieceUnavailable("Too many Piece requests")
-        NativePieceCopy.requireAvailable()
+        if (task.deleteRequested || !waiter.ref.lifetime.isActive) throw PieceUnavailable("Torrent is closing", PieceFailure.CANCELLED)
         if (waiter.use == PieceUse.PLAYBACK && waiter.seekGeneration != reference.seek) {
-            throw PieceUnavailable("Seek superseded")
+            throw PieceUnavailable("Seek superseded", PieceFailure.CANCELLED)
         }
         val file = task.files[waiter.ref.file.fileIndex]
         val scheduler = requireNotNull(task.scheduler)
         val location = PieceLocation.map(file.offset, waiter.localOffset, task.pieceLength)
         waiter.location = location
         waiter.key = PieceKey(task.record.torrentId, task.generation, location.index)
+        if (pending.size >= 48) throw PieceUnavailable("Too many Piece requests")
+        NativePieceCopy.requireAvailable()
         val alreadyVerified = task.handle.havePiece(location.index)
         if (waiter.use == PieceUse.VERIFIED_ONLY && !alreadyVerified) {
             throw PieceUnavailable("Cover read requires a verified piece")
@@ -865,6 +979,16 @@ class TorrentCoordinator internal constructor(
         applyTask(task)
         pumpReads()
         location.index.takeUnless { alreadyVerified }
+    }
+
+    internal fun recordPieceWait(waiter: PieceWaiter, report: PieceWaitReport) = post {
+        val task = tasks[waiter.ref.file.torrentId]?.takeIf { it.generation == waiter.ref.generation } ?: return@post
+        if (report.result == PieceWaitResult.WAITING) {
+            task.pieceWaits[waiter] = TimedPieceWait(report, System.nanoTime())
+        } else {
+            task.pieceWaits.remove(waiter)
+            task.lastPieceWait = report
+        }
     }
 
     internal suspend fun isReadPieceUnverified(ref: TorrentReadRef, piece: Int): Boolean = call {
@@ -919,7 +1043,7 @@ class TorrentCoordinator internal constructor(
                 ensureInitialized()
                 if (preview != null && refs.values.any { it.preview }) throw PieceUnavailable("Preview already active")
                 if (session != null && (!session.lifetime.isActive || session.id !in refs)) {
-                    throw PieceUnavailable("Playback ticket expired")
+                    throw PieceUnavailable("Playback ticket expired", PieceFailure.CANCELLED)
                 }
                 val task = readyTask(file.torrentId, reopen = true)
                 if (task.deleteRequested) throw PieceUnavailable("Torrent is closing")
@@ -928,10 +1052,11 @@ class TorrentCoordinator internal constructor(
                 if (session != null && session.generation != task.generation) throw PieceUnavailable("Playback generation changed")
                 val deadline = preview?.let { System.nanoTime() + it.second * 1_000_000 } ?: session?.previewDeadlineNs
                 val ref = TorrentReadRef(file, layout.sizeBytes, id, task.generation, Job(),
-                    session?.probeBudgetId ?: id, deadline, ::releaseRef)
+                    session?.probeBudgetId ?: id, deadline, task.files[file.fileIndex].offset, task.pieceLength, ::releaseRef)
                 registerRef(task, ref, preview != null, onRevoke, playback)
                 if (preview != null) {
                     task.scheduler?.registerPreview(id, preview.first, requireNotNull(deadline))
+                    startIndexProbe(task, task.files[file.fileIndex], ref, PieceUse.PREVIEW)
                 }
                 if (playback && layout.sizeBytes > 0) {
                     pinOnPlayback(task, file.fileIndex)
@@ -940,6 +1065,7 @@ class TorrentCoordinator internal constructor(
                         id, pieceAt(task, nativeFile, 0), pieceAt(task, nativeFile, layout.sizeBytes - 1),
                         videoBookends(nativeFile.offset, layout.sizeBytes, task.pieceLength),
                     )
+                    startIndexProbe(task, nativeFile, ref, PieceUse.PLAYBACK)
                     applyTask(task)
                 }
                 ref
@@ -981,10 +1107,19 @@ class TorrentCoordinator internal constructor(
     }
 
     private fun releaseRef(id: Long) = post {
-        val ref = refs.remove(id)?.ref ?: return@post
+        val owner = refs.remove(id) ?: return@post
+        val ref = owner.ref
+        ref.lifetime.cancel()
         val task = tasks[ref.file.torrentId] ?: return@post
+        owner.previewPlanWait?.let {
+            val report = it.at(System.nanoTime())
+            val recent = task.lastPieceWait
+            if (recent?.result != PieceWaitResult.TIMEOUT || recent.piece != report.piece) {
+                task.lastPieceWait = report.copy(result = PieceWaitResult.CANCELLED)
+            }
+        }
         task.scheduler?.closeRef(id)
-        pending.filter { it.ref.id == id }.forEach { abortWaiter(it, "Read reference closed") }
+        pending.filter { it.ref.id == id }.forEach { abortWaiter(it, "Read reference closed", PieceFailure.CANCELLED) }
         applyTask(task)
         advanceCleanup(task.record.torrentId)
     }
@@ -2145,8 +2280,8 @@ class TorrentCoordinator internal constructor(
         }
     }
 
-    private fun abortWaiter(waiter: PieceWaiter, message: String) {
-        if (waiter.result.completeExceptionally(PieceUnavailable(message))) {
+    private fun abortWaiter(waiter: PieceWaiter, message: String, reason: PieceFailure = PieceFailure.UNAVAILABLE) {
+        if (waiter.result.completeExceptionally(PieceUnavailable(message, reason))) {
             tasks[waiter.ref.file.torrentId]?.scheduler?.remove(waiter)
         }
     }
@@ -2370,7 +2505,7 @@ class TorrentCoordinator internal constructor(
                 runCatching { reference.revoke() }
             }
             pending.filter { waiter -> waiter.ref.file.torrentId == id }.forEach { waiter ->
-                abortWaiter(waiter, "Torrent is closing")
+                abortWaiter(waiter, "Torrent is closing", PieceFailure.CANCELLED)
             }
             applyTask(it)
         }
@@ -2515,6 +2650,8 @@ class TorrentCoordinator internal constructor(
         for (task in tasks.values.toList()) {
             if (task.deleteRequested || task.removalPosted || !task.handle.isValid) continue
             task.status = task.handle.status(NativeTorrentSession.STATUS_FLAGS)
+            task.zeroSpeedSinceNs = if ((task.status?.downloadPayloadRate() ?: 0) > 0) null
+                else task.zeroSpeedSinceNs ?: nowNs
             if (task.files.isEmpty() && task.wantsMetadata() && task.parse.state.value is TorrentParseState.Resolving) {
                 if (task.status?.hasMetadata() == true && task.deferredMetadata == null) obtainMetadata(task)
                 if (task.parse.state.value is TorrentParseState.Resolving) updateParse(task)
@@ -2534,11 +2671,39 @@ class TorrentCoordinator internal constructor(
             lastSnapshot = now
             if (binding?.allowed == true) saveDht()
         }
-        publishDiagnostics()
+        val measurable = tasks.values.filter { it.pieceCount > 0 && !it.deleteRequested && !it.removalPosted &&
+            it.handle.isValid && (it.running || it.pieceWaits.isNotEmpty()) }
+        downloadLog.next(measurable, nowNs)?.let { task ->
+            val status = task.status
+            val snapshot = downloadDiagnostics(task, nowNs)
+            val selected = snapshot.requested.take(16).joinToString(",").ifEmpty { "-" }
+            DiagnosticLog.i("BtTorrent", "Download handle=${task.nativeId} downBps=${status?.downloadPayloadRate() ?: 0} " +
+                "upBps=${status?.uploadPayloadRate() ?: 0} peer=${status?.numPeers() ?: 0} seed=${status?.numSeeds() ?: 0} " +
+                "verifiedBytes=${snapshot.verifiedBytes} totalBytes=${snapshot.totalBytes} " +
+                "pieces=${snapshot.verifiedPieces}/${snapshot.totalPieces} requested=$selected ranges=${snapshot.requested.size}")
+        }
+        publishDiagnostics(nowNs)
         publishCards()
     }
 
-    private fun publishDiagnostics() {
+    private fun downloadDiagnostics(task: Task, nowNs: Long): DownloadDiagnostics {
+        val plannedWait = refs.values.firstNotNullOfOrNull {
+            it.previewPlanWait?.takeIf { _ -> it.ref.file.torrentId == task.record.torrentId }
+        }
+        val activeWait = task.pieceWaits.values.lastOrNull() ?: plannedWait
+        return DownloadDiagnostics(
+            verifiedBytes = task.fileProgress.sum(),
+            totalBytes = task.totalEngineBytes,
+            verifiedPieces = task.status?.numPieces() ?: 0,
+            totalPieces = task.pieceCount,
+            requested = task.scheduler?.requestedRanges().orEmpty(),
+            recentWait = activeWait?.at(nowNs) ?: task.lastPieceWait,
+            waitingFiles = task.pieceWaits.keys.mapTo(mutableSetOf()) { it.ref.file.fileIndex },
+            zeroSpeedMs = task.zeroSpeedSinceNs?.let { (nowNs - it) / 1_000_000 } ?: 0,
+        )
+    }
+
+    private fun publishDiagnostics(nowNs: Long) {
         if (!started || mutableDiagnostics.subscriptionCount.value == 0) return
         val waiting = pending.filterNot { it.result.isCompleted }.groupingBy { it.key.torrentId }.eachCount()
         val live = tasks.values.filter { !it.deleteRequested && !it.removalPosted && it.handle.isValid }.map { task ->
@@ -2585,6 +2750,7 @@ class TorrentCoordinator internal constructor(
                 networkBlock = networkBlock,
                 pendingPieceReads = waiting[id] ?: 0,
                 webSeedCount = task.handle.urlSeeds().size,
+                download = downloadDiagnostics(task, nowNs),
             )
         }
         mutableDiagnostics.value = TorrentEngineDiagnostics(
@@ -2748,8 +2914,16 @@ class TorrentCoordinator internal constructor(
         val playback: Boolean,
         var seek: Long = 0,
         var seekTrace: PlaybackSeekTrace? = null,
+        var startupPieces: List<IntRange> = emptyList(),
+        var primingPreview: Boolean = false,
+        var indexProbePending: Boolean = false,
+        var expandedStartupBytes: Long? = null,
+        var previewPlanWait: TimedPieceWait? = null,
     )
     private data class PlaybackSeekTrace(val generation: Long, val targetMs: Long, var remainingRanges: Int = 4)
+    private data class TimedPieceWait(val report: PieceWaitReport, val recordedNs: Long) {
+        fun at(nowNs: Long) = report.copy(waitedMs = report.waitedMs + (nowNs - recordedNs).coerceAtLeast(0) / 1_000_000)
+    }
     /** V7-34 A1: records that belong to the download list. Grow-only until the record itself is gone. */
     private val downloadListIds = mutableSetOf<String>()
 
@@ -2789,6 +2963,9 @@ class TorrentCoordinator internal constructor(
         var priorityPlan: PiecePriorityPlan? = null
         var scheduler: PieceScheduler? = null
         var status: TorrentStatus? = null
+        var zeroSpeedSinceNs: Long? = null
+        val pieceWaits = linkedMapOf<PieceWaiter, TimedPieceWait>()
+        var lastPieceWait: PieceWaitReport? = null
         var running = false
         var parse = ParseWatch()
         val watchers = mutableSetOf<Long>()

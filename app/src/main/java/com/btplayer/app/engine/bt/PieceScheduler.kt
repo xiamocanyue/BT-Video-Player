@@ -1,8 +1,12 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.PieceRequestRange
+import org.libtorrent4j.Priority
+
 /** Coordinator-owned demand state for one native handle. */
 internal class PieceScheduler(private val pieceLength: Int) {
     private data class PlaybackWindow(val first: Int, val last: Int, val bookends: List<IntRange>) {
+        var startup: List<IntRange>? = null
         var generation = 0L
         var hint: Int? = null
         var keyframe: Int? = null
@@ -77,6 +81,10 @@ internal class PieceScheduler(private val pieceLength: Int) {
 
     fun openPlayback(ref: Long, first: Int, last: Int, bookends: List<IntRange>) {
         playbackWindows[ref] = PlaybackWindow(first, last, bookends)
+    }
+
+    fun updatePlaybackStartup(ref: Long, ranges: List<IntRange>) {
+        playbackWindows[ref]?.startup = ranges
     }
 
     fun hintPlayback(ref: Long, seek: Int, generation: Long, indexedKeyframe: Boolean = false) {
@@ -154,6 +162,24 @@ internal class PieceScheduler(private val pieceLength: Int) {
     }
 
     val hasMissingDemand: Boolean get() = prioritized.isNotEmpty()
+    fun firstPreviewGap(ref: Long, isVerified: (Int) -> Boolean): Int? =
+        previewJobs[ref]?.planned?.keys?.firstOrNull { !isVerified(it) }
+    fun requestedRanges(): List<PieceRequestRange> = buildList {
+        for (piece in prioritized.sorted()) {
+            val deadline = active[piece]
+            val previous = lastOrNull()
+            val previousDeadline = previous?.deadlineMs
+            val priority = Priority.TOP_PRIORITY.swig().toInt()
+            if (previous != null && piece.toLong() == previous.pieces.last.toLong() + 1 &&
+                (previousDeadline == null) == (deadline == null)
+            ) {
+                removeAt(lastIndex)
+                add(PieceRequestRange(previous.pieces.first..piece, priority, deadline?.let {
+                    minOf(previousDeadline!!.first, it)..maxOf(previousDeadline.last, it)
+                }))
+            } else add(PieceRequestRange(piece..piece, priority, deadline?.let { it..it }))
+        }
+    }
     fun focusGraceExpired(nowNs: Long) = focusUntilNs?.let { nowNs - it >= 0 } == true
     fun previewChargedBytes(id: Long): Long = previewJobs[id]?.used ?: 0L
     fun previewBudgetExhausted(id: Long): Boolean = previewJobs[id]?.let { it.exhausted || it.rejectedRead } == true
@@ -186,7 +212,12 @@ internal class PieceScheduler(private val pieceLength: Int) {
         if (allowNetwork) {
             for (window in playbackWindows.values) {
                 val last = minOf(window.last, lastMissingPiece)
-                for (range in window.bookends) for (piece in range) prefer(piece)
+                for (range in window.startup ?: window.bookends) {
+                    for (piece in range) prefer(piece)
+                    if (window.startup != null && window.head == null && window.hint == null) {
+                        range.firstOrNull(::missing)?.let { add(it, 0, PieceUse.PROBE) }
+                    }
+                }
                 window.keyframe?.let {
                     if (missing(it)) add(it, 0, PieceUse.PLAYBACK) else window.keyframe = null
                 }

@@ -80,6 +80,10 @@ class PlayerActivity : ComponentActivity() {
             val cards by container.coordinator.cards.collectAsState()
 
             val torrentTarget = target as? PlaybackTarget.Torrent
+            val downloadDiagnostics = if (torrentTarget != null) {
+                val diagnostics by container.coordinator.engineDiagnostics.collectAsState()
+                diagnostics.torrents.firstOrNull { it.torrentId == torrentTarget.file.torrentId }
+            } else null
             val torrentCard = torrentTarget?.let { t -> cards.firstOrNull { it.torrentId == t.file.torrentId } }
             val isPinned = torrentTarget == null || torrentCard?.retention == RetentionIntent.PINNED
             val isDownloadPausedWhileStreaming =
@@ -162,6 +166,8 @@ class PlayerActivity : ComponentActivity() {
                 PlayerScreen(
                     title = title,
                     state = playbackState,
+                    torrentPlayback = torrentTarget != null,
+                    downloadDiagnostics = downloadDiagnostics,
                     subtitleTracks = subtitleTracks,
                     isPinnedToBookshelf = isPinned,
                     isDownloadPausedWhileStreaming = isDownloadPausedWhileStreaming,

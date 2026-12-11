@@ -1,20 +1,84 @@
 package com.btplayer.app.engine.bt
 
 import com.btplayer.app.core.model.TorrentFileRef
+import com.btplayer.app.core.model.PieceWaitReport
+import com.btplayer.app.core.model.PieceWaitResult
+import android.util.Log
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 
 enum class PieceUse { PLAYBACK, PROBE, PREVIEW, VERIFIED_ONLY }
 
-enum class PieceFailure { UNAVAILABLE, BUDGET, DEADLINE }
+enum class PieceFailure { UNAVAILABLE, BUDGET, DEADLINE, CANCELLED }
 
-class PieceUnavailable(message: String, val reason: PieceFailure = PieceFailure.UNAVAILABLE) : IOException(message)
+open class PieceUnavailable(message: String, val reason: PieceFailure = PieceFailure.UNAVAILABLE) : IOException(message)
+
+internal fun isReadCancellation(error: Throwable, closing: Boolean = false): Boolean =
+    closing || (error is CancellationException && error !is TimeoutCancellationException) ||
+        (error is PieceUnavailable && error.reason == PieceFailure.CANCELLED)
+
+internal class PieceReadWait(
+    private val fileIndex: Int,
+    private val use: PieceUse,
+    private val publish: (PieceWaitReport) -> Unit,
+    private val log: (Int, String) -> Unit,
+    private val nowNs: () -> Long = System::nanoTime,
+) {
+    private val startedNs = nowNs()
+    private var piece: Int? = null
+
+    fun waiting(index: Int) {
+        piece = index
+        publish(PieceWaitReport(fileIndex, index, elapsedMs(), PieceWaitResult.WAITING))
+    }
+
+    fun ready() { piece?.let { finish(it, PieceWaitResult.READY, Log.DEBUG) } }
+
+    suspend fun <T : Any> await(
+        timeoutMs: Long, affectedPiece: () -> Int?, closing: () -> Boolean, read: suspend () -> T,
+    ): T {
+        try {
+            val result = withTimeoutOrNull(timeoutMs) { read() }
+                ?: throw PieceUnavailable("Piece wait timed out", PieceFailure.DEADLINE)
+            ready()
+            return result
+        } catch (error: Exception) {
+            failed(affectedPiece(), error, closing())
+            throw error
+        }
+    }
+
+    fun failed(index: Int?, error: Throwable, closing: Boolean) {
+        val affected = piece ?: index ?: return
+        val (result, level) = when {
+            isReadCancellation(error, closing) -> PieceWaitResult.CANCELLED to Log.DEBUG
+            error is TimeoutCancellationException ||
+                (error is PieceUnavailable && error.reason == PieceFailure.DEADLINE) -> PieceWaitResult.TIMEOUT to Log.WARN
+            error is PieceUnavailable && error.reason == PieceFailure.BUDGET -> PieceWaitResult.BUDGET to Log.DEBUG
+            else -> PieceWaitResult.MISSING to Log.WARN
+        }
+        finish(affected, result, level)
+    }
+
+    private fun finish(index: Int, result: PieceWaitResult, level: Int) {
+        val report = PieceWaitReport(fileIndex, index, elapsedMs(), result)
+        publish(report)
+        if (result != PieceWaitResult.READY) {
+            log(level, "Piece read use=$use piece=$index waitedMs=${report.waitedMs} result=$result")
+        }
+    }
+
+    private fun elapsedMs() = (nowNs() - startedNs) / 1_000_000
+}
 
 data class PieceLocation(val index: Int, val offset: Int) {
     companion object {
@@ -40,9 +104,14 @@ class TorrentReadRef internal constructor(
     internal val lifetime: Job,
     internal val probeBudgetId: Long = id,
     internal val previewDeadlineNs: Long? = null,
+    private val fileOffset: Long = 0,
+    private val pieceLength: Int = 0,
     private val release: (Long) -> Unit,
 ) : AutoCloseable {
     private val closed = AtomicBoolean()
+    internal var indexProbe: Job? = null
+    internal fun pieceAt(offset: Long): Int? =
+        if (pieceLength > 0) PieceLocation.map(fileOffset, offset, pieceLength).index else null
     override fun close() {
         if (closed.compareAndSet(false, true)) {
             lifetime.cancel()
@@ -90,6 +159,13 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
         require(localOffset in 0..ref.sizeBytes && length > 0)
         if (localOffset == ref.sizeBytes) return 0
         val waiter = PieceWaiter(ref, use, seekGeneration, bitrateBitsPerSecond, localOffset, length)
+        val wait = PieceReadWait(ref.file.fileIndex, use, { report ->
+            if (use != PieceUse.VERIFIED_ONLY) coordinator.recordPieceWait(waiter, report)
+        }, { level, message ->
+            if (use != PieceUse.VERIFIED_ONLY) {
+                if (level == Log.WARN) DiagnosticLog.w("BtRange", message) else DiagnosticLog.d("BtRange", message)
+            }
+        })
         return try {
             val timeLeft = if (use == PieceUse.PREVIEW) {
                 val deadline = ref.previewDeadlineNs ?: throw PieceUnavailable("Preview reference required")
@@ -98,9 +174,10 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
                 minOf(25_000, leftMs)
             } else if (use == PieceUse.PLAYBACK) 30_000L else 12_000L
             onWaiting?.invoke(waiter.result)
-            val slice = withTimeout(timeLeft) {
+            val slice = wait.await(timeLeft, { ref.pieceAt(localOffset) ?: waiter.pieceIndex }, { !ref.lifetime.isActive }) {
                 val missingPiece = coordinator.registerRead(waiter)
                 if (missingPiece != null && !waiter.result.isCompleted) {
+                    wait.waiting(missingPiece)
                     onWaitingForUnverifiedPiece?.invoke(missingPiece, waiter.result)
                 }
                 waiter.result.await()
@@ -124,6 +201,7 @@ internal class PieceWaiter(
     val result = CompletableDeferred<PieceSlice>()
     lateinit var key: PieceKey
     lateinit var location: PieceLocation
+    val pieceIndex: Int? get() = if (::key.isInitialized) key.index else null
 }
 
 /** Coordinator-owned reservations. The alert thread can only take a preallocated destination. */

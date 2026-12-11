@@ -60,6 +60,22 @@
 >
 > **【待验证】** · ADB 无设备。真机首次安装打开源管理，核对四条规则可见、点「检查更新」不退出、番号搜索和无源跳转。用故障构建验证被拒提示、其余源可用和重试恢复。核对 `BtSource` 日志、崩溃后系统原有处理与重启后的「复制诊断信息」。
 
+> [实现·Codex 12-11] **P2-00 补丁 D：下载/预览/播放可诊断性与调度。断点：补丁 D 待 Claude 审查。**
+>
+> - 下载与等待 · `DownloadLogSampler.kt`、`TorrentCoordinator.kt`、`TorrentModels.kt`、`DiagnosticLog.kt`、`PieceReader.kt`、`LocalRangeServer.kt`。周期 `BtTorrent` 日志全局每 5 秒最多一条，记录 payload 速率、连接 peer/seed、校验进度、优先级和 deadline。等待记录统计分片和耗时。主动关闭和被替代的读取为 D，真实分片超时或不可用为 W。新增诊断只使用计数、分片范围、固定状态和本地句柄编号。
+> - 索引与调度 · `ContainerSeekIndex.kt`、`PlaybackPieceWindow.kt`、`PieceScheduler.kt`。回退窗口覆盖头尾；从已校验的容器索引头确认 moov/Cues 后，把头部和完整索引范围一起升优先级。码率决定前向播放窗口，窗口内前三个缺口滚动设 deadline。关闭会话撤销会话请求并保留实际下载进度及已有下载意图。
+> - 预览 · `FramePreviewEngine.kt`、`PreviewSampling.kt`、`PreviewModels.kt`。拆出准备、解码就绪、取帧、释放和结果收尾。关闭取消 HTTP 与索引探测，等待它们退出并保留已写入的帧。JVM 夹具对照拆分前的抽样流程，验证本地、无时长、渐进取帧及预算结束时的请求顺序、去重帧、排序和完成状态。
+> - 界面与回归 · `WaitingForData.kt`、`PlayerActivity.kt`、`PlayerScreen.kt`、`BtPlayerRoot.kt`、`PreviewFramesScreen.kt`、`TorrentDetailScreen.kt`。等待时展示速度与 peer 数，增加无节点、持续零速说明及详情页「复制下载诊断」。`DownloadDiagnosticsTest.kt`、`PreviewSamplingTest.kt` 登记到 `EngineJvmChecks.kt`，覆盖实等超时、取消和缺片日志级别、诊断限频与脱敏、跨出旧尾窗的 MP4 moov 调度及抽样等价。
+>
+> **验证**
+>
+> - JDK 17、Gradle 8.14.3、Android SDK Build Tools 35.0.0。设置 `GRADLE_OPTS=-Dorg.gradle.workers.max=1`，执行 `.\gradlew.bat :app:compileDebugKotlin :app:compileReleaseKotlin :app:mergeDebugNativeLibs :app:compileDebugUnitTestKotlin --no-daemon`，通过。
+> - `D:\JDK17\bin\java.exe -Dfile.encoding=UTF-8 -cp $classpath com.btplayer.app.engine.EngineJvmChecks`，**120 项全绿**，原 116 项断言保留。JVM 使用 Debug 和 DebugUnitTest 编译产物、测试资源、Android stub 及已有运行库。
+> - `.\gradlew.bat :app:assembleDebug --no-daemon`、`EngineJvmChecks --apk app/build/outputs/apk/debug/app-debug.apk`、`zipalign -c -P 16 4` 和 `apksigner verify --verbose` 通过。四条内置规则及许可和 schema 资产与源码一致，14 个原生库均为 `arm64-v8a`，APK v2 签名有效。交付 `D:\Antifravity_download\BTPlayer-patch-D-debug.apk`，131940791 字节，SHA-256 `471E09D41A7059B6E78BC2986EC00DC72FCBDC2C7CAF89BB1CABF9B7260E137C`。APK 沿用工作区已有的两处规则正则转义修正，这两处仍在原未提交状态。
+> - 比对新旧 APK 的 DEX `code_item.insns_size`，`FramePreviewEngine.run` 从 **28,986** 降至 **270** 个代码单元。准备、解码就绪、抽样、清理中最大的已拆分实现为清理协程体，共 1,456 个代码单元。JVM 验证了抽帧流程的等价输出，Android 解码与 ART 实际编译状态留待实测。
+>
+> **【待验证】** · 同一 1.68 GB 视频记录首帧耗时、moov 所在分片与实际请求范围，核对等待时的速率与节点显示、零速提示和复制诊断。测试正常退出、快速进出、拖动、持续下载、真实超时及 Android 原生解码器日志，复核 ART/JIT 日志。本次保留设备上的现有安装。速度由 swarm 与网络共同决定。
+
 ### 共享契约（PHASE2_PLAN.md §3.4）
 > [分工调整·用户 12-10] Antigravity 额度不足，批次 1 的 P2-06 / P2-11 / P2-12 UI 骨架改由 Codex 做；1a 与 V7-39 同一次在主力会话里执行。
 >

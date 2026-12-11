@@ -3,6 +3,7 @@ package com.btplayer.app.engine.stream
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.engine.bt.PieceUnavailable
+import com.btplayer.app.engine.bt.isReadCancellation
 import com.btplayer.app.engine.bt.PieceFailure
 import com.btplayer.app.engine.bt.PieceSlice
 import com.btplayer.app.engine.bt.PieceUse
@@ -221,7 +222,7 @@ class LocalRangeServer internal constructor(
                     // completeExceptionally returns false when the piece already arrived (or the wait already ended):
                     // then the response is left alone, so a slice that is being written is never cut short.
                     if (shouldCancelStaleBlockedRead(demand.generation, blocked.sinceNs, generation, publishedNs, now) &&
-                        blocked.result.completeExceptionally(PieceUnavailable("Superseded by seek generation $generation"))
+                        blocked.result.completeExceptionally(StaleBlockedReadCut())
                     ) {
                         DiagnosticLog.i("BtRange", "Cancelled stale blocked response generation=${demand.generation} → $generation")
                     }
@@ -386,12 +387,12 @@ class LocalRangeServer internal constructor(
                     else -> PieceUse.PLAYBACK
                 }
                 val keepAlive = parsed.keepAlive && use != PieceUse.PLAYBACK
-                try {
-                    stream(output, ref, parsed, session, demand, use, keepAlive)
-                    keepAlive
-                } catch (_: StaleCommittedReadCut) {
-                    false
-                }
+                stream(output, ref, parsed, session, demand, use, keepAlive)
+                keepAlive
+            } catch (error: Exception) {
+                if (!isReadCancellation(error, !session.ref.lifetime.isActive || !job.isActive)) throw error
+                DiagnosticLog.d("BtRange", "Range response cancelled")
+                false
             } finally {
                 ref?.close()
             }
@@ -488,18 +489,24 @@ class LocalRangeServer internal constructor(
                 offset += count
             }
         } catch (error: Exception) {
-            if (!committed && (error is PieceUnavailable || error is TimeoutCancellationException)) {
-                DiagnosticLog.w("BtRange", "Range read unavailable use=$use · ${DiagnosticLog.errorSummary(error)}")
+            val closing = !ref.lifetime.isActive || !session.ref.lifetime.isActive || !currentCoroutineContext().job.isActive
+            if (error !is StaleBlockedReadCut && isReadCancellation(error, closing)) {
+                throw CancellationException("Range response cancelled", error)
+            }
+            if (!committed && error is PieceUnavailable) {
                 val previewHeader = when {
                     use != PieceUse.PREVIEW -> ""
-                    (error as? PieceUnavailable)?.reason == PieceFailure.BUDGET -> "X-Bt-Preview-Result: budget\r\n"
-                    error is TimeoutCancellationException -> "X-Bt-Preview-Result: wait\r\n"
+                    error.reason == PieceFailure.BUDGET -> "X-Bt-Preview-Result: budget\r\n"
+                    error.reason == PieceFailure.DEADLINE -> "X-Bt-Preview-Result: wait\r\n"
                     else -> ""
                 }
                 reply(output, 503, "Service Unavailable", extras = "Retry-After: 1\r\n$previewHeader", keepAlive = keepAlive)
             } else if (!committed && error !is CancellationException) {
                 logServeFailure(error)
                 reply(output, 500, "Internal Server Error", keepAlive = keepAlive)
+            } else if (error is PieceUnavailable) {
+                // PieceReader already recorded the piece and elapsed time. Close a partial response.
+                throw RangeReadFailed(error)
             } else throw error
         }
     }
@@ -518,6 +525,11 @@ class LocalRangeServer internal constructor(
     }
 
     private fun logServeFailure(error: Throwable) {
+        if (error is RangeReadFailed) return
+        if (isReadCancellation(error)) {
+            DiagnosticLog.d("BtRange", "Range response cancelled")
+            return
+        }
         val reset = generateSequence(error) { it.cause?.takeUnless { cause -> cause === it } }
             .take(8).any {
                 it.message?.contains("Broken pipe", ignoreCase = true) == true ||
@@ -546,7 +558,9 @@ class LocalRangeServer internal constructor(
         val method: HttpMethod, val target: String, val range: String?, val keepAlive: Boolean, val hasBody: Boolean,
     )
     private data class Demand(val generation: Long = 0, val bitrate: Long? = null, val probing: Boolean = true)
-    private class StaleCommittedReadCut : IOException("Superseded committed range read")
+    private class RangeReadFailed(cause: PieceUnavailable) : IOException(cause)
+    private class StaleBlockedReadCut : PieceUnavailable("Superseded blocked range read", PieceFailure.CANCELLED)
+    private class StaleCommittedReadCut : PieceUnavailable("Superseded committed range read", PieceFailure.CANCELLED)
     private class CommittedRead(
         val piece: Int, val offset: Long, val generation: Long, val sinceNs: Long,
         val result: CompletableDeferred<PieceSlice>,

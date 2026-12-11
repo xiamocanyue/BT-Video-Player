@@ -14,6 +14,15 @@ internal class ContainerSeekIndex(
         else -> emptyList()
     }
 
+    /** Locate the index without reading its payload or decoding keyframe tables. */
+    suspend fun locate(container: IndexedContainer): LongRange? = when (container) {
+        IndexedContainer.MP4 -> mp4Index()?.let { it.offset until it.end }
+        IndexedContainer.MATROSKA -> matroskaSegment()?.let { segment ->
+            val entries = segmentEntries(segment, setOf(CUES))
+            entries.find(CUES, segment.end)?.let { it.offset until it.end }
+        }
+    }
+
     private suspend fun bytes(offset: Long, count: Int): ByteBuffer {
         if (count < 0 || count > MAX_METADATA || offset < 0 || offset > size - count) {
             throw IOException("Seek index exceeds file bounds")
@@ -22,9 +31,15 @@ internal class ContainerSeekIndex(
     }
 
     private suspend fun mp4(): List<ByteTimePoint> {
+        val index = mp4Index() ?: return emptyList()
+        if (index.end - index.start > MAX_METADATA) return emptyList()
+        return mp4Tracks(content(index))
+    }
+
+    private suspend fun mp4Index(): Element? {
         var offset = 0L
         repeat(128) {
-            if (size - offset < 8) return emptyList()
+            if (size - offset < 8) return null
             val header = bytes(offset, 8)
             val length = header.uint(0)
             val extended = length == 1L
@@ -34,15 +49,13 @@ internal class ContainerSeekIndex(
                 1L -> bytes(offset + 8, 8).getLong(0)
                 else -> length
             }
-            if (boxLength < data - offset || boxLength > size - offset) return emptyList()
+            if (boxLength < data - offset || boxLength > size - offset) return null
             if (header.id(4) == "moov") {
-                val contentLength = offset + boxLength - data
-                if (contentLength > MAX_METADATA) return emptyList()
-                return mp4Tracks(bytes(data, contentLength.toInt()))
+                return Element(0, offset, data, offset + boxLength)
             }
             offset += boxLength
         }
-        return emptyList()
+        return null
     }
 
     private fun mp4Tracks(moov: ByteBuffer): List<ByteTimePoint> {
@@ -137,23 +150,29 @@ internal class ContainerSeekIndex(
         }
     }
 
-    private suspend fun matroska(): List<ByteTimePoint> {
+    private suspend fun matroska(): List<ByteTimePoint> = matroskaSegment()?.let { cues(it) }.orEmpty()
+
+    private suspend fun matroskaSegment(): Element? {
         val header = elementAt(0, size)
-        if (header.id != 0x1a45dfa3L) return emptyList()
+        if (header.id != 0x1a45dfa3L) return null
         var offset = header.end
         repeat(16) {
-            if (offset >= size) return emptyList()
+            if (offset >= size) return null
             val element = elementAt(offset, size)
-            if (element.id == 0x18538067L) return cues(element)
+            if (element.id == 0x18538067L) return element
             offset = element.end
         }
-        return emptyList()
+        return null
     }
 
-    private suspend fun cues(segment: Element): List<ByteTimePoint> {
+    private data class SegmentEntries(val elements: Map<Long, Element>, val advertised: Map<Long, Long>)
+
+    private suspend fun SegmentEntries.find(id: Long, end: Long): Element? =
+        (elements[id] ?: advertised[id]?.let { elementAt(it, end) })?.takeIf { it.id == id }
+
+    private suspend fun segmentEntries(segment: Element, wanted: Set<Long>): SegmentEntries {
         val found = mutableMapOf<Long, Element>()
         val advertised = mutableMapOf<Long, Long>()
-        val wanted = setOf(0x1549a966L, 0x1654ae6bL, 0x1c53bb6bL)
         var offset = segment.start
         for (index in 0 until 128) {
             if (offset >= segment.end || wanted.all { it in found || it in advertised }) break
@@ -169,10 +188,12 @@ internal class ContainerSeekIndex(
             }
             offset = element.end
         }
-        suspend fun find(id: Long): ByteBuffer? {
-            val element = found[id] ?: advertised[id]?.let { elementAt(it, segment.end) } ?: return null
-            return content(element).takeIf { element.id == id }
-        }
+        return SegmentEntries(found, advertised)
+    }
+
+    private suspend fun cues(segment: Element): List<ByteTimePoint> {
+        val entries = segmentEntries(segment, setOf(0x1549a966L, 0x1654ae6bL, CUES))
+        suspend fun find(id: Long): ByteBuffer? = entries.find(id, segment.end)?.let { content(it) }
         val info = find(0x1549a966L) ?: return emptyList()
         val scale = children(info).firstOrNull { it.id == 0x2ad7b1L }?.contents?.number() ?: 1_000_000L
         val tracks = find(0x1654ae6bL) ?: return emptyList()
@@ -181,7 +202,7 @@ internal class ContainerSeekIndex(
             if (fields.firstOrNull { it.id == 0x83L }?.contents?.number() != 1L) null
             else fields.firstOrNull { it.id == 0xd7L }?.contents?.number()
         } ?: return emptyList()
-        val data = find(0x1c53bb6bL) ?: return emptyList()
+        val data = find(CUES) ?: return emptyList()
         return children(data).filter { it.id == 0xbbL }.mapNotNull { cue ->
             val fields = children(cue.contents)
             val ticks = fields.firstOrNull { it.id == 0xb3L }?.contents?.number() ?: return@mapNotNull null
@@ -201,7 +222,7 @@ internal class ContainerSeekIndex(
         return bytes(element.start, length.toInt())
     }
 
-    private data class Element(val id: Long, val start: Long, val end: Long)
+    private data class Element(val id: Long, val offset: Long, val start: Long, val end: Long)
 
     private suspend fun elementAt(offset: Long, limit: Long): Element {
         val header = bytes(offset, minOf(12L, limit - offset).toInt())
@@ -210,7 +231,7 @@ internal class ContainerSeekIndex(
         val start = offset + header.position()
         val end = if (length == UNKNOWN) limit else Math.addExact(start, length)
         require(end in start..limit)
-        return Element(id, start, end)
+        return Element(id, offset, start, end)
     }
 
     private data class Child(val id: Long, val contents: ByteBuffer)
@@ -231,6 +252,7 @@ internal class ContainerSeekIndex(
         const val MAX_POINTS = 24_000
         const val MAX_SAMPLES = 2_000_000
         const val UNKNOWN = -1L
+        const val CUES = 0x1c53bb6bL
 
         /** Evenly thins points down to at most MAX_POINTS, always keeping the first and the last one. */
         fun thin(points: List<ByteTimePoint>): List<ByteTimePoint> {
@@ -287,5 +309,27 @@ internal class ContainerSeekIndex(
             }
         }
         fun ByteBuffer.box(id: String): ByteBuffer? = boxes(this).firstOrNull { it.first == id }?.second
+    }
+}
+
+internal enum class IndexedContainer(val indexName: String) {
+    MP4("moov"), MATROSKA("Cues");
+
+    companion object {
+        fun fromExtension(extension: String): IndexedContainer? = when (extension) {
+            "mp4", "m4v", "mov" -> MP4
+            "mkv", "webm" -> MATROSKA
+            else -> null
+        }
+
+        fun fromHeader(bytes: ByteArray): IndexedContainer? {
+            if (bytes.size < 8) return null
+            val header = ByteBuffer.wrap(bytes)
+            if (header.getInt(0) == 0x1a45dfa3) return MATROSKA
+            return when (header.getInt(4)) {
+                0x66747970, 0x6d6f6f76, 0x6d646174, 0x77696465 -> MP4 // ftyp, moov, mdat, wide
+                else -> null
+            }
+        }
     }
 }

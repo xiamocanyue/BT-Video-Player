@@ -113,7 +113,65 @@ data class TorrentRuntimeDiagnostics(
     val networkBlock: RunBlockReason?,
     val pendingPieceReads: Int,
     val webSeedCount: Int,
+    val download: DownloadDiagnostics = DownloadDiagnostics(),
 )
+
+data class PieceRequestRange(
+    val pieces: IntRange,
+    val priority: Int,
+    val deadlineMs: IntRange?,
+) {
+    override fun toString(): String {
+        val range = if (pieces.first == pieces.last) "${pieces.first}" else "${pieces.first}-${pieces.last}"
+        val deadline = deadlineMs?.let { if (it.first == it.last) "${it.first}ms" else "${it.first}-${it.last}ms" }
+        return "$range:p$priority@${deadline ?: "-"}"
+    }
+}
+
+enum class PieceWaitResult { WAITING, READY, CANCELLED, TIMEOUT, MISSING, BUDGET }
+
+data class PieceWaitReport(
+    val fileIndex: Int,
+    val piece: Int,
+    val waitedMs: Long,
+    val result: PieceWaitResult,
+)
+
+data class DownloadDiagnostics(
+    val verifiedBytes: Long = 0,
+    val totalBytes: Long = 0,
+    val verifiedPieces: Int = 0,
+    val totalPieces: Int = 0,
+    val requested: List<PieceRequestRange> = emptyList(),
+    val recentWait: PieceWaitReport? = null,
+    val waitingFiles: Set<Int> = emptySet(),
+    val zeroSpeedMs: Long = 0,
+)
+
+fun TorrentRuntimeDiagnostics?.downloadReport(): String {
+    val snapshot = this ?: return "下载诊断\n暂无活动种子数据"
+    val transfer = snapshot.transfer
+    val download = snapshot.download
+    return buildString {
+        appendLine("下载诊断")
+        appendLine("下载 ${transfer.downloadBytesPerSecond} B/s · 上传 ${transfer.uploadBytesPerSecond} B/s")
+        appendLine("peer ${transfer.connectedPeers} · seed ${snapshot.connectedSeeds}")
+        appendLine("已校验 ${download.verifiedBytes}/${download.totalBytes} 字节 · 分片 ${download.verifiedPieces}/${download.totalPieces}")
+        appendLine("请求分片 ${download.requested.joinToString().ifEmpty { "无" }}")
+        val wait = download.recentWait
+        if (wait == null) append("最近等待 无") else {
+            val result = when (wait.result) {
+                PieceWaitResult.WAITING -> "等待中"
+                PieceWaitResult.READY -> "已就绪"
+                PieceWaitResult.CANCELLED -> "已取消"
+                PieceWaitResult.TIMEOUT -> "超时"
+                PieceWaitResult.MISSING -> "分片不可用"
+                PieceWaitResult.BUDGET -> "预算耗尽"
+            }
+            append("最近等待 文件 ${wait.fileIndex} · 分片 ${wait.piece} · ${wait.waitedMs} ms · $result")
+        }
+    }
+}
 
 enum class TorrentFocusReason { PLAYBACK, PROBE, PREVIEW, SETTLING }
 

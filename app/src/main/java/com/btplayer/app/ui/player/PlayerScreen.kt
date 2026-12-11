@@ -81,6 +81,9 @@ import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
+import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
+import com.btplayer.app.ui.waitingForDataHint
+import com.btplayer.app.ui.waitingForDataText
 import com.btplayer.app.ui.components.CompactPillButton
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatDuration
@@ -130,6 +133,8 @@ fun PlayerScreen(
     onSubtitleScaleChange: (Float) -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
     modifier: Modifier = Modifier,
+    torrentPlayback: Boolean = false,
+    downloadDiagnostics: TorrentRuntimeDiagnostics? = null,
 ) {
     val palette = LocalBtPalette.current
     val density = LocalDensity.current
@@ -349,10 +354,14 @@ fun PlayerScreen(
             ) {
                 CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp)
                 Text(
-                    text = if (state.phase == PlaybackPhase.OPENING) "正在缓冲起播…" else "缓冲分片中…",
+                    text = if (torrentPlayback) waitingForDataText(downloadDiagnostics)
+                    else if (state.phase == PlaybackPhase.OPENING) "正在缓冲起播…" else "缓冲分片中…",
                     color = Color.White,
                     fontSize = 12.sp,
                 )
+                if (torrentPlayback) waitingForDataHint(downloadDiagnostics)?.let {
+                    Text(it, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                }
             }
         } else if (state.phase == PlaybackPhase.FAILED && state.error != null) {
             Column(

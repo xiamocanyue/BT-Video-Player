@@ -30,6 +30,9 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
+import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
+import com.btplayer.app.ui.waitingForDataHint
+import com.btplayer.app.ui.waitingForDataText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -79,6 +82,7 @@ fun PreviewFramesScreen(
     onPinDownload: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
+    downloadDiagnostics: TorrentRuntimeDiagnostics? = null,
 ) {
     val palette = LocalBtPalette.current
     var zoomFrame by remember { mutableStateOf<PreviewFrameItem?>(null) }
@@ -91,6 +95,8 @@ fun PreviewFramesScreen(
     val frames = job?.frames.orEmpty()
     val targetCount = job?.targetCount ?: 10
     val isRunning = previewState is PreviewState.Running
+    val waitingForData = isRunning && job != null && (job.waitingForData ||
+        downloadDiagnostics?.download?.waitingFiles?.contains(job.file.fileIndex) == true)
 
     Column(
         modifier = modifier
@@ -147,7 +153,8 @@ fun PreviewFramesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = statusText(previewState, frames.size, targetCount),
+                        text = if (waitingForData) waitingForDataText(downloadDiagnostics, speed)
+                        else statusText(previewState, frames.size, targetCount),
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
                         color = if (previewState is PreviewState.Failed) palette.danger else palette.inkPrimary,
@@ -165,6 +172,9 @@ fun PreviewFramesScreen(
                                 .padding(horizontal = 8.dp, vertical = 2.dp),
                         )
                     }
+                }
+                if (waitingForData) waitingForDataHint(downloadDiagnostics)?.let {
+                    Text(it, color = palette.inkMuted, fontSize = 11.sp)
                 }
                 Spacer(Modifier.height(6.dp))
                 LinearProgressIndicator(

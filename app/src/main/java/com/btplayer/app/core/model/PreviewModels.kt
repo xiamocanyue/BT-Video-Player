@@ -25,4 +25,5 @@ data class PreviewJobState(
     val unlimitedBudget: Boolean = false,
     val downloadBytesPerSecond: Long = 0L,
     val expandedHeadTailBudgetBytes: Long? = null,
+    val waitingForData: Boolean = false,
 )

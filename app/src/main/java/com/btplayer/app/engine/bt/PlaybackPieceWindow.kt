@@ -9,6 +9,25 @@ internal fun videoBookends(fileOffset: Long, size: Long, pieceLength: Int): List
     return if (head.last.toLong() + 1 >= tail.first) listOf(head.first..tail.last) else listOf(head, tail)
 }
 
+internal fun videoStartupRanges(
+    fileOffset: Long, size: Long, pieceLength: Int, index: LongRange? = null, probe: LongRange? = null,
+): List<IntRange> {
+    val fallback = videoBookends(fileOffset, size, pieceLength)
+    if (fallback.isEmpty()) return fallback
+    val bytes = index ?: probe
+    if (bytes == null) return fallback
+    val required = PieceLocation.map(fileOffset, bytes.first, pieceLength).index..
+        PieceLocation.map(fileOffset, bytes.last, pieceLength).index
+    val base = if (index == null) fallback else listOf(fallback.first())
+    return (base + listOf(required)).sortedBy { it.first }.fold(mutableListOf()) { ranges, range ->
+        val last = ranges.lastOrNull()
+        if (last != null && range.first.toLong() <= last.last.toLong() + 1) {
+            ranges[ranges.lastIndex] = last.first..maxOf(last.last, range.last)
+        } else ranges.add(range)
+        ranges
+    }
+}
+
 internal fun playbackWindowPieces(pieceLength: Int, bitrateBitsPerSecond: Long?): Int {
     val mebibyte = 1024L * 1024
     val bytes = bitrateBitsPerSecond?.takeIf { it > 0 }?.let {

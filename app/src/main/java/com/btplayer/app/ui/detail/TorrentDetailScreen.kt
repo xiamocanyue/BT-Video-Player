@@ -98,6 +98,7 @@ fun TorrentDetailScreen(
     onAddFileToDownload: (fileIndex: Int) -> Unit = {},
     onRemoveFileFromDownload: (fileIndex: Int) -> Unit = {},
     modifier: Modifier = Modifier,
+    onCopyDownloadDiagnostics: () -> Unit = {},
 ) {
     val palette = LocalBtPalette.current
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -186,6 +187,11 @@ fun TorrentDetailScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = navBottom + 36.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            item {
+                TextButton(onClick = onCopyDownloadDiagnostics) {
+                    Text("复制下载诊断")
+                }
+            }
             // Summary & Progress Header
             if (card != null) {
                 item {

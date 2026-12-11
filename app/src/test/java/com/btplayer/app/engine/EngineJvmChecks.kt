@@ -21,12 +21,16 @@ import com.btplayer.app.engine.source.RuleImportTest
 import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
 import com.btplayer.app.engine.bt.PiecePoolTest
+import com.btplayer.app.engine.bt.cancelledReadLogsDebugAndTimeoutLogsWarning
+import com.btplayer.app.engine.bt.periodicDownloadSamplesAreRateLimitedAndReportIsNumeric
+import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
 import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
 import com.btplayer.app.engine.bt.ProbeBudgetTest
 import com.btplayer.app.engine.bt.TrackerTiersTest
 import com.btplayer.app.engine.preview.PreviewBlockCacheTest
 import com.btplayer.app.engine.preview.PreviewFrameCacheTest
+import com.btplayer.app.engine.preview.splitPreviewSamplingPreservesPreviousOutput
 import com.btplayer.app.engine.preview.coverLuminanceHasPicture
 import com.btplayer.app.engine.player.offsetAtInvertsTimeInterpolation
 import com.btplayer.app.engine.player.playbackInterpolationIsMonotonic
@@ -48,6 +52,10 @@ object EngineJvmChecks {
         }
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
+            ::cancelledReadLogsDebugAndTimeoutLogsWarning,
+            ::periodicDownloadSamplesAreRateLimitedAndReportIsNumeric,
+            ::tailMoovSchedulesHeadAndActualIndexTogether,
+            ::splitPreviewSamplingPreservesPreviousOutput,
             PlaybackPieceWindowTest()::bookendsCoverFourMiBEvenWhenFileIsUnaligned,
             PlaybackPieceWindowTest()::previewExpandsOnlyForMissingBookends,
             PlaybackPieceWindowTest()::playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces,
