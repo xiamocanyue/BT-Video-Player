@@ -36,18 +36,17 @@ internal fun MediaDetailScreen(
     onMagnetError: (String, SourceError) -> Unit = { _, error -> onSourceError(error) },
     retryAt: Map<String, Long> = emptyMap(),
     retrying: Set<String> = emptySet(),
+    code: String? = null,
 ) {
     val media = (result as? DetailResult.Success)?.media
     val candidates = magnetPage?.magnets ?: media?.magnets.orEmpty()
     val sorted = remember(candidates) { sortedMagnets(candidates) }
-    val firstShort = remember(sorted) { sorted.firstNotNullOfOrNull { shortMagnet(it.uri) } }
+    val shareText = remember(sorted, code, media) {
+        sorted.firstNotNullOfOrNull { numberResultShareText(code ?: media?.code, media?.title, it.uri) }
+    }
     Column(Modifier.fillMaxSize().background(LocalBtPalette.current.windowBg).statusBarsPadding()) {
-        SourcePageHeader("作品详情", onBack) {
-            if (media != null && firstShort != null) {
-                TextButton(onClick = {
-                    onShare(listOfNotNull(media.code, media.title, firstShort).joinToString("\n"))
-                }) { Text("分享") }
-            }
+        SourcePageHeader(code?.let { "番号结果 · $it" } ?: "作品详情", onBack) {
+            if (shareText != null) TextButton(onClick = { onShare(shareText) }) { Text("分享") }
         }
         LazyColumn(
             Modifier.fillMaxSize().navigationBarsPadding(),
@@ -55,55 +54,59 @@ internal fun MediaDetailScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             when (result) {
-                null -> item { Text("正在加载作品详情…") }
+                null -> item {
+                    if (code == null) Text("正在加载作品详情…") else BtSectionCard {
+                        Text("正在加载资料…")
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                }
                 is DetailResult.NoResources -> item {
                     BtSectionCard {
                         Text(result.reason)
-                        TextButton(onClick = onBack) { Text("返回选择其他作品") }
+                        if (code == null) TextButton(onClick = onBack) { Text("返回选择其他作品") }
                     }
                 }
                 is DetailResult.Failed -> item {
                     SourceErrorRow(null, result.error) { onSourceError(result.error) }
                 }
-                is DetailResult.Success -> {
-                    val detail = result.media
-                    item { MediaHeader(detail, sourceName, onOpenActor) }
-                    item {
-                        Text("磁力资源", style = MaterialTheme.typography.titleMedium)
-                        if (magnetPage == null || !magnetPage.complete) {
-                            val progress = if (magnetPage != null && magnetPage.totalSources > 0) {
-                                "（已完成 ${magnetPage.completedSources}/${magnetPage.totalSources} 个源）"
-                            } else ""
-                            Text("正在查找更多磁力$progress", style = MaterialTheme.typography.bodySmall)
-                        } else if (sorted.isEmpty()) {
-                            Text("暂无磁力，可试试其他来源或返回搜索", style = MaterialTheme.typography.bodySmall)
+                is DetailResult.Success -> item { MediaHeader(result.media, sourceName, onOpenActor) }
+            }
+            if (code != null || result is DetailResult.Success) {
+                item {
+                    Text("磁力资源", style = MaterialTheme.typography.titleMedium)
+                    if (magnetPage == null || !magnetPage.complete) {
+                        val progress = if (magnetPage != null && magnetPage.totalSources > 0) {
+                            "（已完成 ${magnetPage.completedSources}/${magnetPage.totalSources} 个源）"
+                        } else ""
+                        Text("正在查找更多磁力$progress", style = MaterialTheme.typography.bodySmall)
+                    } else if (sorted.isEmpty()) {
+                        Text("暂无磁力，可试试其他来源或返回搜索", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                magnetPage?.errors?.forEach { (id, error) ->
+                    item(key = "magnet-error:$id") {
+                        val deadline = retryAt[id]
+                        var ready by remember(deadline) {
+                            mutableStateOf(canRetryMagnetSource(SystemClock.elapsedRealtime(), deadline, false))
                         }
-                    }
-                    magnetPage?.errors?.forEach { (id, error) ->
-                        item(key = "magnet-error:$id") {
-                            val deadline = retryAt[id]
-                            var ready by remember(deadline) {
-                                mutableStateOf(canRetryMagnetSource(SystemClock.elapsedRealtime(), deadline, false))
-                            }
-                            LaunchedEffect(deadline) {
-                                if (deadline != null) delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
-                                ready = true
-                            }
-                            val isRetry = error.action == SourceAction.RETRY_LATER
-                            val inProgress = id in retrying
-                            val label = when {
-                                inProgress -> "重试中…"
-                                isRetry && !ready -> "等待限流结束"
-                                else -> error.action.label()
-                            }
-                            SourceErrorRow(sourceName(id), error,
-                                enabled = !isRetry || (magnetPage.complete && ready && !inProgress), label = label,
-                            ) { onMagnetError(id, error) }
+                        LaunchedEffect(deadline) {
+                            if (deadline != null) delay((deadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
+                            ready = true
                         }
+                        val isRetry = error.action == SourceAction.RETRY_LATER
+                        val inProgress = id in retrying
+                        val label = when {
+                            inProgress -> "重试中…"
+                            isRetry && !ready -> "等待限流结束"
+                            else -> error.action.label()
+                        }
+                        SourceErrorRow(sourceName(id), error,
+                            enabled = !isRetry || (magnetPage.complete && ready && !inProgress), label = label,
+                        ) { onMagnetError(id, error) }
                     }
-                    items(sorted) { magnet ->
-                        MagnetRow(magnet, detail.sourceId, sourceName, onCopy, onParseMagnet)
-                    }
+                }
+                items(sorted) { magnet ->
+                    MagnetRow(magnet, media?.sourceId.orEmpty(), sourceName, onCopy, onParseMagnet)
                 }
             }
         }

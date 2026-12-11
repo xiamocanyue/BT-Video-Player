@@ -11,6 +11,8 @@ import com.btplayer.app.engine.source.sortSourceMagnets
 import com.btplayer.app.ui.search.DiscoverPager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -60,6 +62,7 @@ internal data class SourceDetailState(
     val magnets: MagnetPage? = null,
     val retryAt: Map<String, Long> = emptyMap(),
     val retrying: Set<String> = emptySet(),
+    val code: String? = null,
 )
 
 internal class MediaLookup(val ref: MediaRef?, val code: String?)
@@ -76,12 +79,15 @@ internal class MediaRouteViewModel(
 
     fun load() {
         if (job?.isActive == true) return
-        mutableState.value = SourceDetailState()
+        val code = lookup?.code
+        mutableState.value = SourceDetailState(code = code)
         job = viewModelScope.launch {
-            val code = lookup?.code
+            if (code != null) {
+                loadNumberResult(code)
+                return@launch
+            }
             val ref = lookup?.ref
-            val detail = if (code != null) DetailResult.Success(MediaDetail("", "", code, code = code))
-                else if (ref == null) DetailResult.NoResources("作品入口已失效") else try {
+            val detail = if (ref == null) DetailResult.NoResources("作品入口已失效") else try {
                 api.detail(ref.sourceId, ref.stableMediaId)
             } catch (error: CancellationException) {
                 throw error
@@ -91,31 +97,55 @@ internal class MediaRouteViewModel(
             mutableState.value = SourceDetailState(detail)
             if (detail !is DetailResult.Success) return@launch
             val media = detail.media
+            collectMagnets(api.magnetsFor(media), media.sourceId, media.magnets)
+        }
+    }
+
+    private suspend fun loadNumberResult(code: String) = coroutineScope {
+        launch {
             try {
-                (if (code == null) api.magnetsFor(media) else api.magnetsForCode(code)).collect { page ->
-                    val old = mutableState.value
-                    val now = SystemClock.elapsedRealtime()
-                    val deadlines = page.errors.mapValues { (id, error) ->
-                        old.retryAt[id]?.takeIf { old.magnets?.errors?.get(id) == error }
-                            ?: retryDeadline(error, now)
+                api.profileFor(code).collect { profile ->
+                    val detail = when (profile) {
+                        is ProfileResult.Found -> DetailResult.Success(profile.media)
+                        ProfileResult.Missing -> DetailResult.NoResources("未找到资料")
                     }
-                    mutableState.value = old.copy(magnets = page, retryAt = deadlines)
+                    mutableState.value = mutableState.value.copy(detail = detail)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: Exception) {
-                val old = mutableState.value
-                val page = old.magnets ?: MagnetPage(media.magnets)
-                mutableState.value = old.copy(magnets = page.copy(
-                    errors = page.errors + (media.sourceId to SourceError.Network), complete = true,
-                ))
+                mutableState.value = mutableState.value.copy(detail = DetailResult.NoResources("未找到资料"))
             }
+        }
+        collectMagnets(api.magnetsForCode(code), "", emptyList())
+    }
+
+    private suspend fun collectMagnets(flow: Flow<MagnetPage>, sourceId: String, initial: List<MagnetCandidate>) {
+        try {
+            flow.collect { page ->
+                val old = mutableState.value
+                val now = SystemClock.elapsedRealtime()
+                val deadlines = page.errors.mapValues { (id, error) ->
+                    old.retryAt[id]?.takeIf { old.magnets?.errors?.get(id) == error } ?: retryDeadline(error, now)
+                }
+                mutableState.value = old.copy(magnets = page, retryAt = deadlines)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            val old = mutableState.value
+            val page = old.magnets ?: MagnetPage(initial)
+            mutableState.value = old.copy(magnets = page.copy(
+                errors = page.errors + (sourceId to SourceError.Network), complete = true,
+            ))
         }
     }
 
     fun retrySource(source: String) {
         val old = mutableState.value
-        val media = (old.detail as? DetailResult.Success)?.media ?: return
+        val media = (old.detail as? DetailResult.Success)?.media
+            ?: old.code?.let { MediaDetail("", "", it, code = it) }
+            ?: return
         val page = old.magnets?.takeIf { it.complete } ?: return
         if (page.errors[source]?.action != SourceAction.RETRY_LATER ||
             !canRetryMagnetSource(SystemClock.elapsedRealtime(), old.retryAt[source], source in old.retrying)) return
@@ -155,3 +185,7 @@ internal class ActorRouteViewModel(val actor: ActorCandidate?, api: DiscoverApi)
             .also { it.refresh() }
     }
 }
+
+
+internal fun numberResultShareText(code: String?, title: String?, uri: String): String? =
+    shortMagnet(uri)?.let { listOfNotNull(code, title?.takeIf { name -> name.isNotBlank() }, it).distinct().joinToString("\n") }

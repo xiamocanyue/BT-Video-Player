@@ -92,6 +92,7 @@ object EngineJvmChecks {
             SourceReviewTest()::pagerRefreshCancelsOldRequest,
             SourceReviewTest()::routeHandoffsAreBoundedAndConsumedOnce,
             SourceReviewTest()::recentSearchesKeepNewestAndDropDuplicates,
+            SourceReviewTest()::numberResultSharesShortMagnetWithoutNeedingProfile,
             SourceReviewTest()::retryAfterExpiryIsSourceLocal,
             SourceReviewTest()::sourceRetryPreservesSuccessfulMagnets,
             SourceNetworkTest()::sourceIpv4RejectsNonPublicRanges,

@@ -153,6 +153,11 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
         else SourceResult.Failure(SourceError.Blocked("此示例源无可重试的结果"))
     }
 
+    override fun profileFor(code: String) = flowOf(
+        if (code == film.code) ProfileResult.Found(filmDetail(BUILTIN), setOf(BUILTIN), complete = true)
+        else ProfileResult.Missing,
+    )
+
     override fun magnetsForCode(code: String): kotlinx.coroutines.flow.Flow<MagnetPage> =
         if (code == film.code) magnetsFor(filmDetail(BUILTIN)) else flowOf(MagnetPage(emptyList()))
 

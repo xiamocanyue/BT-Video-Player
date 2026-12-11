@@ -264,6 +264,7 @@ fun BtPlayerRoot(
                     onMagnetError = { source, error -> handleSourceError(error) { model.retrySource(source) } },
                     retryAt = state.retryAt,
                     retrying = state.retrying,
+                    code = state.code,
                 )
             }
 

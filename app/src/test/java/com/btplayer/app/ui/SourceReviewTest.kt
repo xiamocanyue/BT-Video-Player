@@ -1,6 +1,7 @@
 package com.btplayer.app.ui
 
 import com.btplayer.app.data.settings.addRecentSourceSearch
+import com.btplayer.app.ui.detail.numberResultShareText
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.assertEquals
@@ -114,6 +115,12 @@ class SourceReviewTest {
         cancelled.await()
         yield()
         check(pager.state.value.items.isEmpty() && !pager.state.value.interrupted)
+    }
+
+    fun numberResultSharesShortMagnetWithoutNeedingProfile() {
+        val hash = "a".repeat(40)
+        val link = "magnet:?xt=urn:btih:$hash&tr=https%3A%2F%2Ftracker.example%2Fprivate&dn=title"
+        assertEquals("ABC-123\nmagnet:?xt=urn:btih:$hash", numberResultShareText("ABC-123", null, link))
     }
 
     fun recentSearchesKeepNewestAndDropDuplicates() {
