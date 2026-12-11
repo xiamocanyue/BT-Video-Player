@@ -118,11 +118,28 @@ data class PlaybackHistoryEntity(
 data class SourceRuleEntity(
     @PrimaryKey val sourceId: String,
     val enabled: Boolean,
-    val originKind: SourceOriginKind,
+    val preferredOrigin: SourceOriginKind?,
+    val builtinRevision: String?,
+    val builtinRuleJson: String?,
     val subscriptionRef: String?,
-    val activeRevision: String,
-    val activeRuleJson: String,
-    val previousRevision: String?,
-    val previousRuleJson: String?,
+    val subscriptionRevision: String?,
+    val subscriptionRuleJson: String?,
+    val rollbackRevision: String?,
+    val rollbackRuleJson: String?,
     val updatedAt: Long,
-)
+) {
+    val originKind: SourceOriginKind
+        get() = when {
+            builtinRevision == null -> SourceOriginKind.SUBSCRIPTION
+            subscriptionRevision == null -> SourceOriginKind.BUILTIN
+            else -> preferredOrigin ?: SourceOriginKind.SUBSCRIPTION
+        }
+
+    val activeRevision: String
+        get() = checkNotNull(if (originKind == SourceOriginKind.BUILTIN) builtinRevision else subscriptionRevision)
+
+    val activeRuleJson: String
+        get() = checkNotNull(if (originKind == SourceOriginKind.BUILTIN) builtinRuleJson else subscriptionRuleJson)
+
+    override fun toString() = "SourceRuleEntity(origin=$originKind, enabled=$enabled)"
+}

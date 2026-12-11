@@ -133,6 +133,7 @@ dependencies {
     implementation(libs.ktor.server.cio)
     implementation(libs.okhttp)
     implementation(libs.okhttpDoh)
+    implementation("org.bouncycastle:bcprov-jdk18on:1.79")
     testImplementation(libs.snakeYamlEngine)
     implementation(libs.jsoup)
     implementation(libs.zxing.core)

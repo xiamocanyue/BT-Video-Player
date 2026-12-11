@@ -4,5 +4,5 @@ import android.content.Context
 
 internal object SourceServicesProvider {
     @Suppress("UNUSED_PARAMETER")
-    fun create(context: Context): SourceServices = SourceServices.noOp
+    fun create(context: Context, production: () -> SourceServices): SourceServices = production()
 }

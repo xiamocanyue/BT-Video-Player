@@ -5,7 +5,7 @@ import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWind
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 
 import com.btplayer.app.core.model.ShortMagnetTest
-import com.btplayer.app.data.db.Migration2To3Test
+import com.btplayer.app.engine.source.RuleSubscriptionTest
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
@@ -125,8 +125,10 @@ object EngineJvmChecks {
             WorkCodeTest()::normalizesCommonNumberForms,
             WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
-            Migration2To3Test()::rebuildsHistoryAndPreservesOfflineData,
-            Migration2To3Test()::upgradesFromOneThroughThree,
+            RuleSubscriptionTest()::verifiesSignedCanonicalManifestAndRejectsTampering,
+            RuleSubscriptionTest()::switchesOriginsAndRollsBackWithoutReplacingTheBuiltin,
+            RuleSubscriptionTest()::catalogPinsSignedUpdatesAndPreservesPreviousOnFailure,
+            RuleSubscriptionTest()::catalogRequiresConfirmationForUnsignedUpdates,
         )
         tests.forEach { test ->
             test()

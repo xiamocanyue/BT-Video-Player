@@ -28,6 +28,11 @@ import com.btplayer.app.engine.player.MpvPlayerController
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.engine.preview.FramePreviewEngine
 import com.btplayer.app.engine.stream.LocalRangeServer
+import com.btplayer.app.engine.source.BuiltinRulesLoader
+import com.btplayer.app.engine.source.DataStoreSubscriptionPins
+import com.btplayer.app.engine.source.NoOpSourceServices
+import com.btplayer.app.engine.source.SourceCatalog
+import com.btplayer.app.engine.source.SourceServices
 import com.btplayer.app.engine.source.SourceServicesProvider
 import java.io.File
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -70,10 +75,17 @@ class AppContainer(context: Context) {
 
     val torrents by lazy { TorrentRepository(database) }
     val sourceRules by lazy { SourceRuleRepository(database) }
-    private val sourceServices = SourceServicesProvider.create(app)
-    val sourceCatalog: SourceCatalogApi = sourceServices.catalog
-    val discover: DiscoverApi = sourceServices.discover
-    val subtitleSearch: SubtitleSearchApi = sourceServices.subtitles
+    private val sourceServices by lazy {
+        SourceServicesProvider.create(app) {
+            val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope) {
+                BuiltinRulesLoader.load(app.assets)
+            }
+            SourceServices(catalog, NoOpSourceServices, NoOpSourceServices)
+        }
+    }
+    val sourceCatalog: SourceCatalogApi get() = sourceServices.catalog
+    val discover: DiscoverApi get() = sourceServices.discover
+    val subtitleSearch: SubtitleSearchApi get() = sourceServices.subtitles
     val settings = AppSettingsStore(app)
     internal val sourceNetwork by lazy {
         NetworkStack(settings.settings.map { config ->
@@ -113,6 +125,7 @@ class AppContainer(context: Context) {
     }
 
     internal fun startup() {
+        sourceCatalog
         engineScope.launch {
             try {
                 torrentEngine.reconcileOnStartup()

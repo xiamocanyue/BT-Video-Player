@@ -3,6 +3,7 @@ package com.btplayer.app.domain
 import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.CoverRef
 import com.btplayer.app.core.model.DiscoverFeedItem
+import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.model.SourceRuleSummary
 import java.io.File
 import kotlinx.coroutines.flow.Flow
@@ -14,6 +15,8 @@ interface SourceCatalogApi {
     suspend fun confirmSubscription(preview: SubscriptionPreview): SourceResult<Unit>
     suspend fun checkUpdates(): List<UpdateResult>
     suspend fun rollback(sourceId: String): SourceResult<Unit>
+    suspend fun selectRuleOrigin(sourceId: String, origin: SourceOriginKind): SourceResult<Unit> =
+        SourceResult.Failure(SourceError.Blocked("此规则来源不可切换"))
     suspend fun setEnabled(sourceId: String, enabled: Boolean): SourceResult<Unit>
     suspend fun probeMirrors(sourceId: String): SourceResult<List<MirrorProbe>>
     suspend fun overrideOrigin(sourceId: String, origin: String?): SourceResult<Unit>
@@ -134,6 +137,7 @@ data class SourceSummary(
     val lastError: SourceError? = null,
     val provenance: SourceProvenance? = null,
     val subscriptionTrust: SubscriptionTrust? = null,
+    val availableRuleOrigins: Set<SourceOriginKind> = setOf(rule.originKind),
 ) {
     override fun toString(): String = "SourceSummary(origin=${rule.originKind}, health=$health)"
 }
@@ -144,6 +148,7 @@ data class SubscriptionPreview(
     val url: String,
     val trust: SubscriptionTrust,
     val rules: List<SubscriptionRule>,
+    val confirmationId: String? = null,
 ) {
     override fun toString(): String = "SubscriptionPreview(rules=${rules.size})"
 }

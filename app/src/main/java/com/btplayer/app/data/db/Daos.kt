@@ -79,9 +79,12 @@ interface SourceRuleDao {
     @Query("SELECT * FROM source_rules WHERE sourceId = :sourceId")
     suspend fun find(sourceId: String): SourceRuleEntity?
 
-    @Insert
-    suspend fun insert(rule: SourceRuleEntity)
+    @Query("SELECT * FROM source_rules ORDER BY sourceId")
+    suspend fun all(): List<SourceRuleEntity>
 
-    @Update
-    suspend fun update(rule: SourceRuleEntity)
+    @Upsert
+    suspend fun upsert(rule: SourceRuleEntity)
+
+    @Query("DELETE FROM source_rules WHERE sourceId = :sourceId")
+    suspend fun delete(sourceId: String)
 }
