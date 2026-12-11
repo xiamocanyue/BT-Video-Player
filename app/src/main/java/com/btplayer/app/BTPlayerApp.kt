@@ -31,6 +31,7 @@ import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.source.BuiltinRulesLoader
 import com.btplayer.app.engine.source.DataStoreMirrors
 import com.btplayer.app.engine.source.DataStoreSubscriptionPins
+import com.btplayer.app.engine.source.DiscoverService
 import com.btplayer.app.engine.source.NoOpSourceServices
 import com.btplayer.app.engine.source.SourceCatalog
 import com.btplayer.app.engine.source.SourceServices
@@ -82,7 +83,7 @@ class AppContainer(context: Context) {
             val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope, mirrors) {
                 BuiltinRulesLoader.load(app.assets)
             }
-            SourceServices(catalog, NoOpSourceServices, NoOpSourceServices)
+            SourceServices(catalog, DiscoverService(catalog, sourceNetwork, mirrors), NoOpSourceServices)
         }
     }
     val sourceCatalog: SourceCatalogApi get() = sourceServices.catalog
