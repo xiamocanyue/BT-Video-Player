@@ -26,7 +26,12 @@ internal const val IMPORT_CODE_CAPTURE = """(?i)\b([a-z]{2,12}(?:-[a-z]{2,10})?-
 private val yamlSettings = LoadSettings.builder().setAllowDuplicateKeys(false).setMaxAliasesForCollections(0)
     .setCodePointLimit(MAX_RULE_BYTES).build()
 
-internal fun importCardigann(file: String, bytes: ByteArray, origin: RuleOrigin): ImportResult {
+internal fun importCardigann(
+    file: String,
+    bytes: ByteArray,
+    origin: RuleOrigin,
+    verifiedMirrors: Set<String>? = null,
+): ImportResult {
     if (bytes.size > MAX_RULE_BYTES) return ImportResult(file, skipped = "规则文件超限")
     val input = runCatching { Load(yamlSettings).loadFromString(bytes.toString(Charsets.UTF_8)).asMap() }.getOrNull()
         ?: return ImportResult(file, skipped = "安全 YAML 解析失败")
@@ -82,7 +87,8 @@ internal fun importCardigann(file: String, bytes: ByteArray, origin: RuleOrigin)
     val code = selector("code") ?: selector("title", IMPORT_CODE_CAPTURE)?.also { manual += "番号由标题提取，等待实页验证" }
         ?: return ImportResult(file, skipped = "缺少番号")
     val originHosts = (input["links"] as? List<*>).orEmpty().mapNotNull { it?.toString()?.toHttpUrlOrNull() }
-        .filter { it.isHttps && it.encodedPath == "/" }.take(12).map { it.toString() }
+        .filter { it.isHttps && it.encodedPath == "/" && (verifiedMirrors == null || it.host in verifiedMirrors) }
+        .take(12).map { it.toString() }
     if (originHosts.isEmpty()) return ImportResult(file, skipped = "缺少 HTTPS 镜像")
     val mapped = buildMap {
         put("title", title)

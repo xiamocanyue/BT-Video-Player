@@ -12,7 +12,8 @@ private val metatubeOrigin = RuleOrigin("https://github.com/metatube-community/m
 
 private val publicIndexers = listOf("sukebeinyaasi", "onejav", "torrentkitty", "1337x", "thepiratebay", "xxxclub", "u3c3")
 
-private val builtinIndexers = setOf("sukebeinyaasi", "thepiratebay", "u3c3")
+private val builtinIndexers = setOf("sukebeinyaasi", "thepiratebay", "torrentkitty", "u3c3")
+private val verifiedMirrors = mapOf("torrentkitty" to setOf("www.torrentkitty.cam", "www.torrentkitty.ink"))
 
 /** Development entry point. Archives are opened as data without checking files out or executing their contents. */
 object RuleImportTool {
@@ -28,7 +29,7 @@ object RuleImportTool {
             for (id in publicIndexers) {
                 val file = "$id.yml"
                 val bytes = readPinned(zip, root, "src/Jackett.Common/Definitions/$file")
-                var result = importCardigann(file, bytes, jackettOrigin)
+                var result = importCardigann(file, bytes, jackettOrigin, verifiedMirrors[id])
                 if (id == "thepiratebay" && result.rule == null) result = translatePirateBay(bytes, result.manual)
                 val published = if (id !in builtinIndexers && result.rule != null) {
                     ImportResult(file, converted = result.converted, manual = result.manual,

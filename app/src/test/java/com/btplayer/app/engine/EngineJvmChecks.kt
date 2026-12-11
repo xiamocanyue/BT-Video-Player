@@ -134,6 +134,7 @@ object EngineJvmChecks {
             WorkCodeTest()::normalizesCommonNumberForms,
             WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
+            RuleImportTest()::torrentKittyExtractsExactWorkFromCapturedSearch,
             RuleSubscriptionTest()::verifiesSignedCanonicalManifestAndRejectsTampering,
             RuleSubscriptionTest()::switchesOriginsAndRollsBackWithoutReplacingTheBuiltin,
             RuleSubscriptionTest()::catalogPinsSignedUpdatesAndPreservesPreviousOnFailure,

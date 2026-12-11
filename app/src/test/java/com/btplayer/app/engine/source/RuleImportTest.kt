@@ -1,6 +1,8 @@
 package com.btplayer.app.engine.source
 
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.domain.SourceResult
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonArray
@@ -65,6 +67,20 @@ class RuleImportTest {
             }
             check(root.resolve("licenses").resolve(license.getValue("asset").jsonPrimitive.content).isFile)
         }
+    }
+
+    fun torrentKittyExtractsExactWorkFromCapturedSearch() {
+        val path = "src/main/assets/rules/builtin/jackett-torrentkitty.json"
+        val rule = RuleCodec.decode(listOf(File("app/$path"), File(path)).first { it.isFile }.readBytes())
+        assertEquals(listOf("https://www.torrentkitty.cam/", "https://www.torrentkitty.ink/"), rule.domains.candidates)
+        assertEquals(setOf("search"), rule.endpoints.keys)
+        val href = RuleEngine().endpointUrl(rule, "search", rule.domains.candidates.first().toHttpUrl(),
+            mapOf("query" to "SSIS-531", "page" to "1"))
+        val html = fixture("torrentkitty-cam-search.html").decodeToString()
+        val page = (RuleEngine().extractList(html, rule, "search", href) as SourceResult.Success).value
+        assertEquals(3, page.magnets.size)
+        assertEquals(2, page.magnets.count { it.matchesWorkCode("SSIS-531") })
+        check(page.magnets.all { it.uri.startsWith("magnet:?xt=urn:btih:") })
     }
 
     private fun fixture(name: String): ByteArray =

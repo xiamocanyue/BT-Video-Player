@@ -68,3 +68,19 @@
 - 用保存的 HTTPS 响应喂给同一个 JVM 规则引擎。7sefun 搜索读出 7 条作品，DM84 读出 3 条作品，U3C3 搜索读出 37 条候选磁力，sukebei.nyaa.si 的样例搜索读出 2 条候选磁力，TPB 的 recent 接口读出 50 条候选磁力。这些计数验证了对应页面能产生结构化记录，精确番号匹配留到 P2-09 / P2-26。
 - AGE 的搜索请求返回 HTTP 403，xzh 返回 HTTP 200 但没有抽出作品，JavBus 返回 HTTP 302。AGE 与 xzh 的可用性、已生成规则的详情分集和实际播放均【待验证】。
 - U8 未生成条目为 JavBus、OneJAV、TorrentKitty、AIRAV、NJAV、JavDB、1337x、XXXClub。OneJAV 的公开规则只给种子下载地址，1337x 和 XXXClub 的磁力在第二层详情页，TorrentKitty 的每日分支引用运行日期。其余站点的缺口见上表。
+
+## P2-27 实页复核（12-11）
+
+沿用报告中的固定快照。公开页面以普通 HTTPS GET 采集，逐站检查状态、重定向与实际结果行。以下结论仅适用于这次采集。
+
+| 站点 | 实测或固定快照证据 | 本次处理 |
+|---|---|---|
+| TorrentKitty | `www.torrentkitty.cam` 与 `www.torrentkitty.ink` 的 `/search/SSIS-531/` 均返回 HTTP 200 和 20 条含磁力的结果，标题里有精确番号与相近番号。另测 `SSIS-001` 也返回了近似结果。 | 只转关键词分支并只启用实测的两个镜像。保存在 `app/src/test/resources/rule-import/torrentkitty-cam-search.html` 的精简实页夹具包含两条准确结果和一条近似结果。输出沿用 Jackett 的 GPL-2.0 与现有许可索引。 |
+| JavBus | 公开搜索返回 HTTP 302，目标为同域 `/doc/driver-verify`。 | 跳过。资料、演员和二次磁力表选择器等待可用实页。 |
+| JavDB | 返回 HTTP 200 的约 1.4 KB 挑战提示页，未观察到作品列表。 | 跳过。 |
+| OneJAV | 公开搜索返回 HTTP 403。固定快照的下载字段指向 `.torrent`。 | 跳过。先取得可用搜索及种子响应，再评估经 NetworkStack 限大小读取、计算 infohash 的方式。 |
+| 1337x | 公开搜索返回 HTTP 403。固定快照在详情页提取磁力。 | 跳过。逐行详情请求的格式提案已记入 WORK。 |
+| XXXClub | 返回 HTTP 200，含挑战标记且没有磁力结果行。固定快照将下载提取放在第二层。 | 跳过。逐行详情请求的格式提案已记入 WORK。 |
+| NJAV | 首页 HTTP 302 到同站 `/en`，英文搜索 HTTP 200。响应含挑战标记，未见磁力或 `.torrent` 链接。 | 跳过。磁力能力待实页确认。 |
+
+三个原有内置 JSON 与用同一快照重新生成的版本逐字节相同。TorrentKitty 本次增加的夹具单测核验规则解码及校验、结果抽取、全标题精确番号筛选与裸 infohash 格式。
