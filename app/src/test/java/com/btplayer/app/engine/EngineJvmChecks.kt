@@ -10,6 +10,7 @@ import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
 import com.btplayer.app.engine.source.RuleImportTest
+import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
 import com.btplayer.app.engine.bt.PiecePoolTest
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
@@ -121,6 +122,8 @@ object EngineJvmChecks {
             RuleImportTest()::cardigannUsesPinnedProwlarrDefaults,
             RuleImportTest()::conversionReportListsUnsupportedTemplatesWithoutOutput,
             RuleImportTest()::convertedRevisionIncludesRuleContent,
+            WorkCodeTest()::normalizesCommonNumberForms,
+            WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
             Migration2To3Test()::rebuildsHistoryAndPreservesOfflineData,
             Migration2To3Test()::upgradesFromOneThroughThree,
