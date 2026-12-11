@@ -9,6 +9,10 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 internal val Context.userSettings by preferencesDataStore(name = "app_settings")
@@ -41,6 +45,18 @@ class AppSettingsStore(context: Context) {
     private val store = context.applicationContext.userSettings
 
     val settings: Flow<AppSettings> = store.data.map(::decode)
+    internal val recentSourceSearches: Flow<List<String>> = store.data.map { readRecentSourceSearches(it[recentSearchKey]) }
+
+    internal suspend fun rememberSourceSearch(query: String) {
+        store.edit { prefs ->
+            val recent = addRecentSourceSearch(readRecentSourceSearches(prefs[recentSearchKey]), query)
+            prefs[recentSearchKey] = Json.encodeToString(searchHistorySerializer, recent)
+        }
+    }
+
+    internal suspend fun clearSourceSearchHistory() {
+        store.edit { it.remove(recentSearchKey) }
+    }
 
     /**
      * One-time v7 migration: upgrades legacy untouched default upload limit (512 kbps) to 16_000 kbps (2 MB/s),
@@ -160,4 +176,21 @@ class AppSettingsStore(context: Context) {
         const val DEFAULT_UPLOAD_LIMIT_KBPS = 16_000
         const val DEFAULT_PREVIEW_BUDGET_MB = 32
     }
+}
+
+
+private val recentSearchKey = stringPreferencesKey("recent_source_searches")
+private val searchHistorySerializer = ListSerializer(String.serializer())
+
+private fun readRecentSourceSearches(value: String?): List<String> =
+    if (value == null) emptyList() else try {
+        Json.decodeFromString(searchHistorySerializer, value)
+    } catch (_: SerializationException) {
+        emptyList()
+    }
+
+internal fun addRecentSourceSearch(previous: List<String>, query: String): List<String> {
+    val value = query.trim().take(160)
+    if (value.isBlank() || value.startsWith("magnet:?", ignoreCase = true)) return previous
+    return (listOf(value) + previous.filterNot { it.equals(value, ignoreCase = true) }).take(20)
 }

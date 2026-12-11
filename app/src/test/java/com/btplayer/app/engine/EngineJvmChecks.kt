@@ -91,6 +91,7 @@ object EngineJvmChecks {
             SourceReviewTest()::pagerStopsAutomaticPagingOnEmptyOrDuplicatePage,
             SourceReviewTest()::pagerRefreshCancelsOldRequest,
             SourceReviewTest()::routeHandoffsAreBoundedAndConsumedOnce,
+            SourceReviewTest()::recentSearchesKeepNewestAndDropDuplicates,
             SourceReviewTest()::retryAfterExpiryIsSourceLocal,
             SourceReviewTest()::sourceRetryPreservesSuccessfulMagnets,
             SourceNetworkTest()::sourceIpv4RejectsNonPublicRanges,

@@ -111,6 +111,9 @@ fun BtPlayerRoot(
     val openMedia: (DiscoverFeedItem) -> Unit = { item ->
         navController.navigate(SecondaryRoutes.sourceMedia(viewModel.mediaRouteKey(item))) { launchSingleTop = true }
     }
+    val openCode: (String) -> Unit = { code ->
+        navController.navigate(SecondaryRoutes.sourceMedia(viewModel.codeRouteKey(code))) { launchSingleTop = true }
+    }
     val openActor: (ActorCandidate) -> Unit = { actor ->
         navController.navigate(SecondaryRoutes.actorWorks(viewModel.actorRouteKey(actor))) { launchSingleTop = true }
     }
@@ -211,6 +214,7 @@ fun BtPlayerRoot(
 
             composable(MainTab.SEARCH.route) {
                 val query by viewModel.discoverQuery.collectAsState()
+                val recent by viewModel.recentSourceSearches.collectAsState(initial = emptyList())
                 val page by viewModel.discoverPager.state.collectAsState()
                 val activeSources = sources.filter { it.rule.enabled }
                 val sourceVersions = activeSources.map { it.rule.sourceId to it.rule.activeRevision }
@@ -220,7 +224,9 @@ fun BtPlayerRoot(
                     activeSourceCount = activeSources.count { it.capabilities.search || it.capabilities.magnetSearch },
                     submittedQuery = query,
                     sourceName = sourceName,
-                    onSearchSubmit = viewModel::submitDiscoverSearch,
+                    onSearchSubmit = { viewModel.submitDiscoverSearch(it)?.let(openCode) },
+                    recentSearches = recent,
+                    onClearRecent = viewModel::clearSourceSearchHistory,
                     onRefresh = viewModel::refreshSearch,
                     onLoadMore = viewModel.discoverPager::loadMore,
                     onOpenItem = openMedia,

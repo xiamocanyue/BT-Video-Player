@@ -23,6 +23,8 @@ import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.domain.FeedPage
 import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.SubscriptionPreview
+import com.btplayer.app.engine.source.normalizeWorkCode
+import com.btplayer.app.ui.detail.MediaLookup
 import com.btplayer.app.ui.detail.MediaRouteViewModel
 import com.btplayer.app.ui.detail.ActorRouteViewModel
 import com.btplayer.app.ui.detail.RouteHandoffs
@@ -99,7 +101,8 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         val query = _discoverQuery.value
         if (query == null) flowOf(FeedPage(emptyList())) else container.discover.search(query, page)
     }
-    private val mediaRoutes = RouteHandoffs<MediaRef>()
+    internal val recentSourceSearches = container.settings.recentSourceSearches
+    private val mediaRoutes = RouteHandoffs<MediaLookup>()
     private val actorRoutes = RouteHandoffs<ActorCandidate>()
     private var lastSourceVersions: List<Pair<String, String>>? = null
 
@@ -455,14 +458,20 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         return if (header.isNotBlank()) "$header\n$shortMagnet" else shortMagnet
     }
 
-    fun submitDiscoverSearch(query: String) {
+    fun submitDiscoverSearch(query: String): String? {
         val trimmed = query.trim()
         if (trimmed.startsWith("magnet:?", ignoreCase = true)) {
             receiveTorrent(TorrentInput.Magnet(Uri.parse(trimmed)))
-            return
+            return null
         }
         _discoverQuery.value = trimmed.takeIf { it.isNotEmpty() }
+        if (trimmed.isNotBlank()) viewModelScope.launch { container.settings.rememberSourceSearch(trimmed) }
         refreshSearch()
+        return normalizeWorkCode(trimmed)
+    }
+
+    internal fun clearSourceSearchHistory() {
+        viewModelScope.launch { container.settings.clearSourceSearchHistory() }
     }
 
     fun refreshSearch() {
@@ -477,9 +486,12 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     // Keep source-specific references in memory and pass only an opaque key to Navigation.
     internal fun mediaRouteKey(item: DiscoverFeedItem): String {
-        val ref = MediaRef(item.sourceId, item.stableMediaId)
-        return UUID.randomUUID().toString().also { mediaRoutes.put(it, ref) }
+        val lookup = MediaLookup(MediaRef(item.sourceId, item.stableMediaId), item.code?.let(::normalizeWorkCode))
+        return UUID.randomUUID().toString().also { mediaRoutes.put(it, lookup) }
     }
+
+    internal fun codeRouteKey(code: String): String =
+        UUID.randomUUID().toString().also { mediaRoutes.put(it, MediaLookup(null, code)) }
 
     internal fun actorRouteKey(actor: ActorCandidate): String =
         UUID.randomUUID().toString().also { actorRoutes.put(it, actor) }

@@ -62,8 +62,10 @@ internal data class SourceDetailState(
     val retrying: Set<String> = emptySet(),
 )
 
+internal class MediaLookup(val ref: MediaRef?, val code: String?)
+
 internal class MediaRouteViewModel(
-    private val ref: MediaRef?,
+    private val lookup: MediaLookup?,
     private val api: DiscoverApi,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(SourceDetailState())
@@ -76,7 +78,10 @@ internal class MediaRouteViewModel(
         if (job?.isActive == true) return
         mutableState.value = SourceDetailState()
         job = viewModelScope.launch {
-            val detail = if (ref == null) DetailResult.NoResources("作品入口已失效") else try {
+            val code = lookup?.code
+            val ref = lookup?.ref
+            val detail = if (code != null) DetailResult.Success(MediaDetail("", "", code, code = code))
+                else if (ref == null) DetailResult.NoResources("作品入口已失效") else try {
                 api.detail(ref.sourceId, ref.stableMediaId)
             } catch (error: CancellationException) {
                 throw error
@@ -87,7 +92,7 @@ internal class MediaRouteViewModel(
             if (detail !is DetailResult.Success) return@launch
             val media = detail.media
             try {
-                api.magnetsFor(media).collect { page ->
+                (if (code == null) api.magnetsFor(media) else api.magnetsForCode(code)).collect { page ->
                     val old = mutableState.value
                     val now = SystemClock.elapsedRealtime()
                     val deadlines = page.errors.mapValues { (id, error) ->

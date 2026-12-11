@@ -153,6 +153,9 @@ class FakeSourceServices : SourceCatalogApi, DiscoverApi, SubtitleSearchApi, Sou
         else SourceResult.Failure(SourceError.Blocked("此示例源无可重试的结果"))
     }
 
+    override fun magnetsForCode(code: String): kotlinx.coroutines.flow.Flow<MagnetPage> =
+        if (code == film.code) magnetsFor(filmDetail(BUILTIN)) else flowOf(MagnetPage(emptyList()))
+
     override fun magnetsFor(detail: MediaDetail) = flow {
         val lookup = detail.code == "ABC-123"
         val addMagnets = lookup && enabled(MAGNET_SITE)

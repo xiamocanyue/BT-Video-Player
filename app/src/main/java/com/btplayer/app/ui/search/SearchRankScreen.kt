@@ -52,6 +52,8 @@ internal fun SearchRankScreen(
     onSourceError: (SourceError) -> Unit,
     onDirectParse: ((String, ParseAction) -> Unit)? = null,
     onDirectShare: ((DiscoverFeedItem) -> Unit)? = null,
+    recentSearches: List<String> = emptyList(),
+    onClearRecent: () -> Unit = {},
 ) {
     val focus = LocalFocusManager.current
     var query by rememberSaveable(submittedQuery) { mutableStateOf(submittedQuery.orEmpty()) }
@@ -91,7 +93,7 @@ internal fun SearchRankScreen(
             key(submittedQuery) {
                 DiscoverResults(page, isGrid, navBottom + 124.dp, sourceName, onOpenItem, onLoadMore,
                     onRefresh, onSourceError,
-                    emptyText = if (activeSourceCount > 0 && submittedQuery != null) "暂无作品，试试其他关键词" else null,
+                    emptyText = if (activeSourceCount > 0 && submittedQuery != null && page.interpretedCode == null) "暂无作品，试试其他关键词" else null,
                     onDirectParse = onDirectParse, onDirectShare = onDirectShare) {
                     if (activeSourceCount == 0 && !page.loading) {
                         EmptyStatePanel(
@@ -103,6 +105,20 @@ internal fun SearchRankScreen(
                     }
                     page.interpretedCode?.let {
                         Text("识别番号 $it", style = MaterialTheme.typography.labelLarge)
+                    }
+                    if (submittedQuery == null && recentSearches.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("最近搜索", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                            TextButton(onClick = onClearRecent) { Text("清空") }
+                        }
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            items(recentSearches) { recent ->
+                                FilterChipPill(recent, selected = false, onClick = {
+                                    query = recent
+                                    onSearchSubmit(recent)
+                                })
+                            }
+                        }
                     }
                     if (page.actors.isNotEmpty()) {
                         Text("演员候选", style = MaterialTheme.typography.titleSmall)

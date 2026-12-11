@@ -1,5 +1,6 @@
 package com.btplayer.app.ui
 
+import com.btplayer.app.data.settings.addRecentSourceSearch
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.assertEquals
@@ -113,6 +114,16 @@ class SourceReviewTest {
         cancelled.await()
         yield()
         check(pager.state.value.items.isEmpty() && !pager.state.value.interrupted)
+    }
+
+    fun recentSearchesKeepNewestAndDropDuplicates() {
+        val original = listOf("old") + (1..30).map { "query $it" }
+        val recent = addRecentSourceSearch(original, " OLD ")
+        assertEquals("OLD", recent.first())
+        assertEquals(20, recent.size)
+        check("old" !in recent)
+        assertEquals(original, addRecentSourceSearch(original, " "))
+        assertEquals(original, addRecentSourceSearch(original, "magnet:?xt=urn:btih:hidden"))
     }
 
     fun routeHandoffsAreBoundedAndConsumedOnce() {
