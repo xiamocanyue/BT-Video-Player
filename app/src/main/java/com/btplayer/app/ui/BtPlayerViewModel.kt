@@ -30,6 +30,10 @@ import com.btplayer.app.ui.detail.MediaRouteViewModel
 import com.btplayer.app.ui.detail.ActorRouteViewModel
 import com.btplayer.app.ui.detail.RouteHandoffs
 import com.btplayer.app.ui.home.ParseAction
+import com.btplayer.app.ui.home.BatchMagnetRow
+import com.btplayer.app.ui.home.MagnetInput
+import com.btplayer.app.ui.home.defaultSelectFiles
+import com.btplayer.app.ui.home.extractMagnetInputs
 import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.domain.StorageCleanupSummary
 import com.btplayer.app.domain.TorrentCardUiModel
@@ -87,6 +91,10 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     private val _parseState = MutableStateFlow<TorrentParseState?>(null)
     val parseState: StateFlow<TorrentParseState?> = _parseState.asStateFlow()
+    private val _batchMagnets = MutableStateFlow<List<BatchMagnetRow>>(emptyList())
+    internal val batchMagnets = _batchMagnets.asStateFlow()
+    private val _parseTemporaryTitle = MutableStateFlow<String?>(null)
+    internal val parseTemporaryTitle = _parseTemporaryTitle.asStateFlow()
 
     private val _pendingParse = MutableStateFlow<PendingParse?>(null)
     internal val pendingParse = _pendingParse.asStateFlow()
@@ -154,18 +162,74 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         parseJob?.cancel()
         parseJob = null
         _parseState.value = null
+        _batchMagnets.value = emptyList()
+        _parseTemporaryTitle.value = null
     }
 
     fun startParseMagnet(rawText: String) {
-        val trimmed = rawText.trim()
-        if (trimmed.isEmpty()) {
+        if (rawText.isBlank()) {
             emitMessage("请输入磁力链接")
             return
         }
-        val uri = Uri.parse(trimmed)
+        val inputs = extractMagnetInputs(rawText)
+        if (inputs.isEmpty()) {
+            emitMessage("未识别到有效磁力")
+            return
+        }
         _requestedParseAction.value = null
-        startParse(TorrentInput.Magnet(uri))
+        if (inputs.size > 1) {
+            _initialMagnetText.value = rawText
+            startBatchParse(inputs)
+        } else {
+            val input = inputs.single()
+            startParse(TorrentInput.Magnet(Uri.parse(input.uri)), input.temporaryTitle)
+        }
     }
+
+    private fun startBatchParse(inputs: List<MagnetInput>) {
+        resetParse()
+        lastParseInput = null
+        _batchMagnets.value = inputs.map { BatchMagnetRow(it) }
+        parseJob = viewModelScope.launch {
+            for ((index, input) in inputs.withIndex()) {
+                fun publish(row: BatchMagnetRow) {
+                    val rows = _batchMagnets.value
+                    if (rows.getOrNull(index)?.input === input) {
+                        _batchMagnets.value = rows.toMutableList().apply { this[index] = row }
+                    }
+                }
+                var terminal = false
+                try {
+                    container.coordinator.parse(TorrentInput.Magnet(Uri.parse(input.uri))).collect { state ->
+                        terminal = state is TorrentParseState.Ready || state is TorrentParseState.Failed
+                        publish(BatchMagnetRow(input, state))
+                    }
+                    if (!terminal) publish(BatchMagnetRow(input, failed = true))
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    publish(BatchMagnetRow(input, failed = true))
+                }
+            }
+            val verified = hashSetOf<String>()
+            _batchMagnets.value = _batchMagnets.value.filter {
+                val ready = it.state as? TorrentParseState.Ready
+                ready == null || verified.add(ready.torrentId)
+            }
+        }
+    }
+
+    internal suspend fun pinBatch(ready: List<TorrentParseState.Ready>): Boolean = viewModelScope.async {
+        val pending = _batchMagnets.value
+        val added = hashSetOf<String>()
+        for (entry in ready) {
+            if (pinSelectedFiles(entry.torrentId, defaultSelectFiles(entry.files))) added += entry.torrentId
+        }
+        if (_batchMagnets.value === pending) {
+            _batchMagnets.value = pending.filterNot { (it.state as? TorrentParseState.Ready)?.torrentId in added }
+        }
+        added.size == ready.size
+    }.await()
 
     fun startParseTorrentDocument(uri: Uri) {
         _requestedParseAction.value = null
@@ -178,7 +242,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             emitMessage("请先输入磁力链接或选择 .torrent 文件")
             return
         }
-        startParse(input)
+        startParse(input, _parseTemporaryTitle.value)
     }
 
     fun stopCurrentParse() {
@@ -193,9 +257,11 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    private fun startParse(input: TorrentInput) {
+    private fun startParse(input: TorrentInput, temporaryTitle: String? = null) {
         lastParseInput = input
         parseJob?.cancel()
+        _batchMagnets.value = emptyList()
+        _parseTemporaryTitle.value = temporaryTitle
         _parseState.value = null
         parseJob = viewModelScope.launch {
             try {

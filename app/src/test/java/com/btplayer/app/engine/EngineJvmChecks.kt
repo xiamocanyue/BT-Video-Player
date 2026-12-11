@@ -12,6 +12,7 @@ import com.btplayer.app.engine.source.CodeMagnetTest
 import com.btplayer.app.engine.source.WorkProfileTest
 import com.btplayer.app.engine.source.SourceCoverTest
 import com.btplayer.app.ui.SourceReviewTest
+import com.btplayer.app.ui.MagnetTextTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
 import com.btplayer.app.engine.source.RuleImportTest
@@ -95,6 +96,8 @@ object EngineJvmChecks {
             SourceReviewTest()::recentSearchesKeepNewestAndDropDuplicates,
             SourceReviewTest()::numberResultSharesShortMagnetWithoutNeedingProfile,
             SourceReviewTest()::sourceActionsUseAvailableOriginsAndCategories,
+            MagnetTextTest()::extractsMixedNamesAndDeduplicatesEquivalentHashes,
+            MagnetTextTest()::keepsOriginalMagnetOptionsAndAcceptsV2Topics,
             SourceReviewTest()::retryAfterExpiryIsSourceLocal,
             SourceReviewTest()::sourceRetryPreservesSuccessfulMagnets,
             SourceNetworkTest()::sourceIpv4RejectsNonPublicRanges,

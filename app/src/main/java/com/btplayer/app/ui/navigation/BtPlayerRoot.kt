@@ -60,10 +60,10 @@ import com.btplayer.app.ui.detail.MediaDetailScreen
 import com.btplayer.app.ui.detail.TorrentDetailScreen
 import com.btplayer.app.ui.detail.ViewerImageItem
 import com.btplayer.app.ui.detail.isDetailImage
-import com.btplayer.app.ui.detail.isDetailVideo
 import com.btplayer.app.ui.history.HistoryScreen
 import com.btplayer.app.ui.home.HomeDownloadsScreen
 import com.btplayer.app.ui.home.ParseTorrentScreen
+import com.btplayer.app.ui.home.BatchMagnetScreen
 import com.btplayer.app.ui.preview.PreviewFramesScreen
 import com.btplayer.app.ui.search.SearchRankScreen
 import com.btplayer.app.ui.search.ActorWorksScreen
@@ -166,24 +166,8 @@ fun BtPlayerRoot(
                     cards = cards,
                     onOpenParseScreen = openParse,
                     onOpenTorrentDetail = { navController.navigate(SecondaryRoutes.detail(it.torrentId)) },
-                    onTorrentCardClick = { card ->
-                        homeScope.launch {
-                            val files = try {
-                                viewModel.listFiles(card.torrentId)
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                viewModel.emitMessage("暂时无法读取任务文件")
-                                return@launch
-                            }
-                            if (navController.currentBackStackEntry != entry) return@launch
-                            val video = files.filter { isDetailVideo(it.relativePath) }.singleOrNull()
-                            if (video != null && files.none { isDetailImage(it.relativePath) }) {
-                                playTorrentVideo(entry, card.torrentId, video.fileIndex, card.title.ifBlank { card.torrentId })
-                            } else {
-                                navController.navigate(SecondaryRoutes.detail(card.torrentId)) { launchSingleTop = true }
-                            }
-                        }
+                    onTorrentCardClick = {
+                        navController.navigate(SecondaryRoutes.detail(it.torrentId)) { launchSingleTop = true }
                     },
                     onPlayTorrent = { card ->
                         homeScope.launch {
@@ -378,8 +362,17 @@ fun BtPlayerRoot(
                         viewModel.startParseTorrentDocument(uri)
                     }
                 }
+                val batch by viewModel.batchMagnets.collectAsState()
+                val temporaryTitle by viewModel.parseTemporaryTitle.collectAsState()
+                if (batch.isNotEmpty()) {
+                    BatchMagnetScreen(batch, onBack = { navController.popBackStack() }, onChangeLink = viewModel::resetParse) {
+                        if (viewModel.pinBatch(it) && navController.currentBackStackEntry == entry) navController.popBackStack()
+                    }
+                    return@composable
+                }
                 ParseTorrentScreen(
                     initialMagnetText = initialMagnetText,
+                    temporaryTitle = temporaryTitle,
                     parseState = parseState,
                     onBack = { navController.popBackStack() },
                     onChangeLink = viewModel::resetParse,

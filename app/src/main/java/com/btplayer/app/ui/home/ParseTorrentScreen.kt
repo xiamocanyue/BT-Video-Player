@@ -98,6 +98,7 @@ fun ParseTorrentScreen(
     modifier: Modifier = Modifier,
     requestedAction: ParseAction? = null,
     onConsumeRequestedAction: () -> Boolean = { false },
+    temporaryTitle: String? = null,
 ) {
     val palette = LocalBtPalette.current
     val clipboard = LocalClipboard.current
@@ -144,6 +145,9 @@ fun ParseTorrentScreen(
                     color = palette.inkPrimary,
                     maxLines = 1,
                 )
+                if (parseState is TorrentParseState.Resolving && temporaryTitle != null) {
+                    Text(temporaryTitle, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+                }
                 if (parseState is TorrentParseState.Ready) {
                     val selectable = parseState.files.count { !it.isPadding }
                     Text(
@@ -192,6 +196,7 @@ fun ParseTorrentScreen(
                             val text = clipboard.getClipEntry()?.clipData?.getItemAt(0)?.coerceToText(context)
                             text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
                                 magnetInput = it
+                                if (extractMagnetInputs(it).size > 1) onStartParseMagnet(it)
                             }
                         } },
                     )
@@ -639,7 +644,7 @@ private fun isVideo(path: String): Boolean = path.substringAfterLast('.', "").lo
 private fun isImage(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in imageExts
 private fun isSubtitle(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in subtitleExts
 
-private fun defaultSelectFiles(files: List<TorrentFileLayout>): Set<Int> {
+internal fun defaultSelectFiles(files: List<TorrentFileLayout>): Set<Int> {
     val nonPadding = files.filterNot { it.isPadding }
     val largeVideos = nonPadding.filter { isVideo(it.relativePath) && it.sizeBytes >= AD_MIN_VIDEO_BYTES }
     val images = nonPadding.filter { isImage(it.relativePath) }
