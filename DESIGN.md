@@ -1,19 +1,8 @@
 # BT Player — 总体设计与改进计划
 
-> **文档地图**（12-10 整理）
+> 本文保留产品决策、工程约束与协作规则。阶段进度见 [Phase 1](PHASE1_PLAN.md) 和 [Phase 2](PHASE2_PLAN.md)。
 >
-> | 文件 | 放什么 |
-> | --- | --- |
-> | 本文件 `DESIGN.md` | 长期有效的内容：产品与架构设计（第一部分）、工程流程与踩坑规避（第二部分）、改进计划、用户约定与三方协作规则（第三部分） |
-> | [PHASE1_PLAN.md](PHASE1_PLAN.md) | Phase 1（v7 收口）：当前断点、条目与状态、门禁与验收标准 |
-> | [PHASE1_WORK.md](PHASE1_WORK.md) | Phase 1 的实现留言、三方审查、测速记录与日志分析 |
-> | [PHASE2_PLAN.md](PHASE2_PLAN.md) | Phase 2：用户决定、范围、总体设计、规则格式、批次条目与验收清单 |
-> | [PHASE2_WORK.md](PHASE2_WORK.md) | Phase 2 未结项实现摘要、待验证要点与阻塞项 |
-> | [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md) | 下载慢 / 预览出不来 / 播放无画面的专项排查结论与修复计划 |
->
-> **压缩上下文（`/compact`）或新开会话后**：先读本文件，再读当前阶段的 PLAN / WORK 及 `PHASE2_DOWNLOAD_PREVIEW_FIX.md`。
->
-> **整理说明**：原 `PITFALLS_AND_FLOWS.md` 并入本文件第二部分（Day 1–3 门禁与端到端验收闭环移到 PHASE1_PLAN.md §2、§3）；原 `PROGRESS.md` 拆到本文件第三部分与 PHASE1_PLAN.md；原 `REVIEW_PLAN.md` 拆到 PHASE1_PLAN.md 与 PHASE1_WORK.md，互审规则移到本文件第三部分 §3。整理前的版本见 git。
+> 新会话或压缩上下文后，先读本文，再读当前阶段的计划、[工作记录](PHASE2_WORK.md)及[专项复测清单](PHASE2_DOWNLOAD_PREVIEW_FIX.md)。
 
 ---
 
@@ -32,7 +21,7 @@
   * 本地流桥接：**Ktor CIO**（`127.0.0.1` 随机端口 + 会话票据鉴权 + HTTP Range 206 流服务）
   * 播放器：内嵌 `libmpv`（优先验证 `io.github.midasvo:libmpv:1.2.0`，支持全格式软/硬解、BT 边下边播、本地文件播放、内封/外挂/在线字幕热加载；不播网站在线流）
   * 抽帧引擎：**当前 Phase 1 实际实现为 `PlatformPreviewBackend`（系统 `MediaMetadataRetriever` 经本地 Ktor HTTP Range 206 流抽帧）**；与 `libmpv` 共享 FFmpeg 动态库（`libavformat/libavcodec/libswscale/libavutil`）+ 薄 JNI 自定义 `AVIOContext` 留待后续 PoC/v8 评估（用于覆盖系统解码器不支持的 AVI/FLV/RMVB/部分 10-bit HEVC）
-  * 搜源与抓取（磁力站 / 资料站 / 字幕源）：OkHttp + Jsoup + 内置 WebView（浏览器会话过盾/DOM 提取）+ DoH / 自定义代理
+  * 搜索引擎使用 OkHttp、Jsoup、DoH 与自定义代理。用户主动浏览另用 WebView 或系统浏览器，网页识别只交接已选链接。
   * 本地存储：Room（5 张核心表，当前 schema 4 / `btplayer-v4.db`）+ DataStore（设置）+ App 专属真实文件系统目录（SAF 仅用于导入 `.torrent`/字幕与完成后导出）
 
 ---
@@ -76,20 +65,10 @@
 
 ---
 
-### 5. 分阶段实施路线（严格控节奏，避免范围失控）
+### 5. 分阶段实施路线
 
-> 各阶段的条目、状态与执行计划见 [PHASE1_PLAN.md](PHASE1_PLAN.md)、[PHASE2_PLAN.md](PHASE2_PLAN.md)；用户 12-11 调整方向：不做网站在线播放、每日更新 / 榜单与关注演员（PHASE2_PLAN.md §0.1 U10–U15）。
-
-* **Phase 1（核心垂直闭环与原生门禁 — 优先跑通最贵的状态、存储与原生边界）**
-  * **Day 1–3 原生与环境门禁**：锁定 `libtorrent4j 2.1.0-39` + `libmpv 1.2.0` 制品 -> 验证 16KB ELF/APK 对齐与 Android 15 16KB AVD 运行 -> 验证 16 MiB Piece 跨文件读流与同套 libav 薄 JNI 自定义 AVIO 解码。
-  * **核心 BT 与下载 MVP**：建工程 + 底部 Tab 骨架 + Room 核心表 + `TorrentCoordinator` 前台服务（IPv6、Tracker 补全、DHT 持久化、周期 `.fastresume` 原子快照、Android 15 6h 超时停服、**仅 Wi-Fi / 上传限速 / 下完停种**）+ 磁力/种子解析与实时诊断。
-  * **边下边播与 10 帧预览**：Ktor CIO HTTP Range 206 流（会话票据 + 需求驱动窗口 + `seekGeneration` + 32 MiB 2 槽读回池）+ `libmpv` 播放（硬软解降级、手机手势、音频焦点、内封/本地 UTF-8 字幕）+ `PlatformPreviewBackend` 渐进抽帧（临时试看默认 32 MiB 预算、已固定下载不限预算、5 分钟安全总时限 + 25 秒无进展停滞检测、部分成功与复用切播）。
-  * **首页与清理闭环**：首页下载书架 + `.nomedia` 隔离 + 存储清理（区分「清理数据」与「忘记任务」）+ 端到端强杀恢复验收路径（导入跨 Piece 多文件种子 -> 预览 -> 播放 -> 播放中转永久下载 -> 快速拖动后暂停 -> 杀进程重启恢复 -> 删除确认无残留）。
-* **Phase 2（规则引擎、番号搜磁力、演员搜索与在线字幕）**
-  * P2-00 方向清理：删除已有的网站在线播放、每日更新 / 榜单与关注演员代码，底部改 4 Tab，Room 升 version 3
-  * 规则化多源引擎（远程 JSON 规则订阅与回滚、多候选域名内容签名测速、SSRF 防护、DoH、代理、WebView 过盾与访问模式降级、Coil 共用网络栈与 Referer）
-  * 番号搜磁力：番号结果页（资料头 + 多站磁力汇总、按 infohash 去重、标来源），条目可预览、BT 边下边播、下载、分享；演员搜索 → 作品列表 → 按番号搜磁力
-  * 在线字幕搜索与一键热加载（给本地与 BT 播放用；编码自动转 UTF-8 + `libass` 中文字体）
+* **Phase 1** 已验收 BT 解析与下载、边下边播、渐进预览、存储清理与冷启动恢复。详见[核心回归路径](PHASE1_PLAN.md)。
+* **Phase 2** 当前批次与待验收项见 [Phase 2 计划](PHASE2_PLAN.md)。
 * **Phase 3（历史、分享生态与发布打磨）**
   * 观看历史（BT / 本地）续播打磨
   * 紧凑短磁力/口令二维码海报分享与多入口接收（`FileProvider` 只读分享、聊天压缩复扫验证、分享返回停留在原页）
@@ -263,10 +242,9 @@ flowchart TD
 
 ## 第三部分 改进计划、长期约定与三方协作
 
-### 1. 当前进度（12-11）
-- **Phase 1（v1–v7）**：**已完成真机验收**（批次 1–3 均已结项并清理）；仅保留 `V7-27` / `V7-22` / `V7-18` / `V7-40` 等低优先/可选暂缓项，见 [PHASE1_PLAN.md](PHASE1_PLAN.md)。
-- **Phase 2**：**批次 1 已实现部分全部真机验收通过**（`EngineJvmChecks` 120 项全绿）；遗留 `P2-29`（搜索可能搜不到，待排查改进）、`P2-13`（WebView 过盾阻塞待裁决）、`P2-27` 缺失资料站与部分磁力站规则，以及 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md)（下载慢/预览/播放无画面专项修复）。批次 2（在线字幕）与批次 3（收尾）未开始，见 [PHASE2_PLAN.md](PHASE2_PLAN.md)。
-- **Phase 3**：历史、分享生态与发布打磨（第一部分 §5）；关注演员已取消。
+### 1. 当前进度
+
+本轮由用户指定 Gemini 负责 [P2-32 下载调度与智能预览](PHASE2_DOWNLOAD_PREVIEW_FIX.md) 全部六项。状态见 [Phase 2 计划](PHASE2_PLAN.md)，实施断点见[工作记录](PHASE2_WORK.md#p2-32)。
 
 ### 2. 必须长期记住的用户偏好与硬性约定
 1. **分工方式**：**Codex (`gpt-6.2-sol`, `reasoningEffort=high`)** 负责后端引擎、原生 C/C++ 与底层存储/网络逻辑；**Antigravity** 负责前端 UI/ViewModel/Activity、进度调控、文档同步、资源处理与 APK 构建交付校验。**注意：当前用户 Codex 额度偏紧，每次下发 Codex 任务需精炼集中；若任一方额度耗尽，立刻暂停，把精确断点写在当前阶段 WORK 文件对应条目下，并更新当前阶段 PLAN 的「当前断点」（见本部分 §3 第 8 条）。**
@@ -292,27 +270,28 @@ flowchart TD
    - **磁力输入容错与单视频打开方式（用户 12-11，U16 / U17）**：磁力输入框支持无前缀裸哈希自动补全、名称+磁力混排提取、多条磁力批量解析；单视频任务同样统一以文件树/详情页打开，不再跳过文件树直接进播放器。
 
 ### 3. 三方协作与审查规则（各阶段通用）
+
+P2-32 的引擎、UI、测试与交付由 Gemini 统一执行。其他批次按各阶段计划分工。
+
 1. **文件分工**：每个阶段两份文件。`PHASEn_PLAN.md` 是条目的唯一事实来源（内容、负责人、依赖、状态、当前断点、验收标准）；`PHASEn_WORK.md` 放该阶段的全部三方往来（实现留言、审查意见、回复、断点、测速记录与日志分析），按条目分节，**三方审查只在各阶段的 WORK 文件里进行**。本文件只放跨阶段长期有效的设计、约定与路线。
 2. **角色**：Codex = 引擎/原生/存储/网络实现；Antigravity = UI/ViewModel/设置/文档/打包交付；Claude = 计划与代码审查（每批合入前审 diff），经用户同意后可分担小的引擎改动以节省 Codex 额度。
 3. **状态流转**：`待评审` → `已同意` → `进行中` → `待审查` → `待真机` → `完成`；决定不做的标 `搁置` 并写原因；需要用户决定的标 `待用户`。条目到「完成」后，从该阶段的 PLAN 和 WORK 里都删除（历史查 git）。
 4. **留言格式**：写在该阶段 WORK 文件对应条目的小节下，例如 `> [审查·Claude 12-09] …`、`> [回复·Antigravity 12-09] …`、`> [实现·Codex 12-09] 改了哪些文件 / 怎么验证 / 结果`。不删别人的留言；结论变了就追加一条；状态变化同步改 PLAN 里的状态列。
 5. **硬规则**：只改 `app/` 正式源码，不碰 `build/m2-isolated-gfffrx8y/` 副本；每批结束必须编译通过并写明验证方式；标【待验证】的改动必须带开关或回退路径。
-6. **文件归属**（防止并行改同一文件）：Phase 1 如下；Phase 2 见 [PHASE2_PLAN.md](PHASE2_PLAN.md) §3.2。
+6. **文件归属**　Phase 2 见 [PHASE2_PLAN.md](PHASE2_PLAN.md) §1.1。Phase 1 分工如下。
    - Codex：`engine/**`、`app/src/main/cpp/**`、`Android.mk`。
    - Antigravity：`ui/**`、`PlayerActivity`、设置仓库（AppSettingsStore）、文档、gradle、打包。
    - 共享契约（`domain/**`、`core/model/**`）：谁改谁在条目下留言写明新增了什么字段，另一方再接。
 7. **每批流程**：两边都标「待审查」后，用户叫 Claude 审 diff，意见写在 WORK 对应条目下；修完后 Antigravity 编译、打 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk`；用户真机验收 → 「完成」。
 8. **额度规则**：任一方额度耗尽，立刻停手，在 WORK 里正在做的条目下写明断点（改到哪个文件、哪一步、是否能编译），并更新该阶段 PLAN 的「当前断点」。
 
-### 4. Codex 会话记录
-- 架构与避坑两轮评审：`01a253d3-fdd5-7ae1-852f-b0fbf8ce9cc7`（已完成）
-- Batch 1 工程与数据层：`01a25400-992f-72a1-8e3e-b8110f10a5eb`（已完成）
-- **主力修复会话（v3 / v4 / v5 / v6 底层与原生）**：`01a254bc-f0a3-7ae2-b6e8-dc11cf886278`（空闲、干净，已完成 v6 全部 4 项底层引擎修改并通过编译与调度/Range/预算 JVM 验证；下次恢复额度后可直接 `resume`。V7-39/40 用这个会话做）
-- Phase 2 批次 1 契约 / 1b / 步骤 2 会话：`01a25f82-707a-7281-92ff-0a4d1a363a3f`（已完成 1b 骨架、8 项返工及 P2-01/02/24）
-- **Phase 2 方向清理与引擎会话（12-11 新开）**：`01a26331-17f2-7b03-802c-410839b2735f`（已完成 P2-00 方向清理、补丁 C/D 及批次 1 其余引擎与 UI 条目，除 P2-13 外）。
+### 4. 可续接的会话
+
+- 播放与原生引擎（V7-39/40）　`01a254bc-f0a3-7ae2-b6e8-dc11cf886278`
+- Phase 2 批次 1 与补丁 C/D　`01a26331-17f2-7b03-802c-410839b2735f`
 
 ### 5. 跨阶段路线（v7 之后）与 v8 搁置
 1. v7 全部真机通过后：打最终 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk` 并推送 GitHub。
-2. 可选远期增强：如果大视频 VBR 本地抽帧仍然猜偏、多拉分片，补 **MP4 `moov/stss` + MKV `Cues` 精确关键帧字节偏移映射**（已列入 v8 搁置项）。
-3. **Phase 2**：制作计划、分工与验收清单见 [PHASE2_PLAN.md](PHASE2_PLAN.md)。共 3 批：批次 1 已实现部分均已真机验收通过（遗留 P2-29 搜索可能搜不到排查、P2-13 WebView 过盾阻塞、P2-27 缺失资料站）；批次 2 = 在线字幕（OpenSubtitles 官方 API + 规则型字幕源，只支持 zip，给本地与 BT 播放用）；批次 3 = 收尾（书架补封面可选等）。
-4. **搁置到 v8**（收益低或需单独评估）：B7 本地服务端口恢复、B11 mpv closed 标志、B13 R8 keep 规则、M6 Tracker 列表更新器、M8 备用 DHT 引导节点、MP4/MKV 关键帧索引、libmpv 预览解码 PoC、Android 14+ 用户发起的数据传输作业。
+2. MP4 关键帧定位与音视频分片映射、MKV Cues 可用时的采样定位已纳入 P2-32。
+3. **Phase 2** 制作计划、分工与验收清单见 [PHASE2_PLAN.md](PHASE2_PLAN.md)。批次 1 包括规则引擎、搜索与下载预览改进。批次 2 为在线字幕（OpenSubtitles 官方 API + 规则型字幕源，压缩包只支持 zip，给本地与 BT 播放用）。批次 3 收尾（书架补封面可选等）。
+4. **搁置到 v8**（收益低或需单独评估）：B7 本地服务端口恢复、B11 mpv closed 标志、B13 R8 keep 规则、M6 Tracker 列表更新器、M8 备用 DHT 引导节点、libmpv 预览解码 PoC、Android 14+ 用户发起的数据传输作业。

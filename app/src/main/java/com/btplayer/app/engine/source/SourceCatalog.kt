@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +50,13 @@ internal class SourceCatalog(
     private var initialized = false
     private val previews = linkedMapOf<String, PendingSubscription>()
     private val errors = MutableStateFlow<Map<String, SourceError>>(emptyMap())
+    private data class Lookup(val revision: String, val mirror: String?, val error: SourceError?)
+    private val lookups = MutableStateFlow<Map<String, Lookup>>(emptyMap())
+
+    internal suspend fun recordLookup(rule: RuleV1, error: SourceError?) {
+        val mirror = mirrors?.let { it.current(rule, it.states.first()) }
+        lookups.update { it + (rule.sourceId to Lookup(rule.revision, mirror, error)) }
+    }
     private val loadStatus = MutableStateFlow(BuiltinRuleLoadStatus(loading = true))
     override val builtinRuleLoadStatus = loadStatus.asStateFlow()
 
@@ -66,21 +74,23 @@ internal class SourceCatalog(
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val mirrorStates = mirrors?.states ?: kotlinx.coroutines.flow.flowOf(emptyMap())
-    override val sources = combine(observedRules, pins.values, errors, mirrorStates) { rows, trusted, failures, states ->
+    override val sources = combine(observedRules, pins.values, errors, mirrorStates, lookups) { rows, trusted, failures, states, searches ->
         rows.mapNotNull { row ->
             val rule = decodeStoredRule(row.activeRuleJson) ?: return@mapNotNull null
-            val failure = failures[row.sourceId]
+            val mirror = mirrors?.current(rule, states)
+            val lookup = searches[row.sourceId]?.takeIf { it.revision == row.activeRevision && it.mirror == mirror }
+            val failure = failures[row.sourceId] ?: lookup?.error
             val origin = row.originKind
             SourceSummary(
                 rule = SourceRuleSummary(row.sourceId, row.enabled, origin, row.activeRevision,
                     row.rollbackRevision.takeIf { origin == SourceOriginKind.SUBSCRIPTION }, row.updatedAt),
                 name = rule.name,
                 capabilities = rule.capabilities(),
-                currentMirror = mirrors?.current(rule, states),
+                currentMirror = mirror,
                 mirrorDegraded = mirrors?.degraded(rule, states) == true,
                 lastError = failure,
                 health = when (failure) {
-                    null -> SourceHealth.UNKNOWN
+                    null -> if (lookup == null) SourceHealth.UNKNOWN else SourceHealth.OK
                     is SourceError.Challenge -> SourceHealth.CHALLENGE
                     is SourceError.RuleBroken -> SourceHealth.RULE_BROKEN
                     else -> SourceHealth.ERROR

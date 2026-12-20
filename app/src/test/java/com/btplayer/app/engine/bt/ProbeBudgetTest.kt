@@ -6,6 +6,35 @@ import com.btplayer.app.engine.assertThrows
 import kotlinx.coroutines.Job
 
 class ProbeBudgetTest {
+    fun probeAllowsLocatedIndexButBoundsOtherReads() = kotlinx.coroutines.runBlocking {
+        val size = 256 * 1024
+        val fileSize = size * 256L
+        assertEquals(videoBookends(0, fileSize, size), videoStartupRanges(0, fileSize, size, 0L until fileSize))
+        for (indexBytes in listOf(5_946_010, 512 * 1024)) {
+            val index = com.btplayer.app.engine.player.ContainerSeekIndex(fileSize) { offset, count ->
+                check(count == 8)
+                java.nio.ByteBuffer.allocate(8).apply {
+                    if (offset == 0L) putInt(32).put("ftyp".encodeToByteArray())
+                    else putInt(indexBytes).put("moov".encodeToByteArray())
+                }.array()
+            }.locate(com.btplayer.app.engine.player.IndexedContainer.MP4)!!
+            val scheduler = PieceScheduler(size)
+            TorrentReadRef(TorrentFileRef("torrent", 0), fileSize, 1, 1, Job(), release = {}).use { ref ->
+                scheduler.openPlayback(1, 0, 255, videoBookends(0, fileSize, size))
+                scheduler.updatePlaybackStartup(1, videoStartupRanges(0, fileSize, size, index))
+                fun read(piece: Int) {
+                    val waiter = PieceWaiter(ref, PieceUse.PROBE, 0, null, piece.toLong() * size, 1)
+                    waiter.key = PieceKey("torrent", 1, piece)
+                    scheduler.demand(waiter, size, false)
+                    scheduler.remove(waiter)
+                }
+                for (piece in 0..(index.last / size).toInt()) read(piece)
+                val failure = assertThrows<PieceUnavailable> { for (piece in 100..116) read(piece) }
+                assertEquals(PieceFailure.BUDGET, failure.reason)
+            }
+        }
+    }
+
     fun headAndTailPiecesDoNotConsumeTheSamplingBudget() {
         val piece = 16 * 1024 * 1024
         val scheduler = PieceScheduler(piece)

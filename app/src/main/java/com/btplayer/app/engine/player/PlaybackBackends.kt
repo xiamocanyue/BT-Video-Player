@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
@@ -12,6 +14,7 @@ import java.io.File
 import java.io.IOException
 import kotlin.math.roundToLong
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
 internal sealed interface MediaInput {
@@ -31,6 +34,11 @@ internal data class BackendSnapshot(
     val streamPosition: Long? = null,
     val seekCompleted: Boolean = false,
     val reopening: Boolean = false,
+    val nativeError: Int? = null,
+    val selectedAudioTrackId: Int? = null,
+    val selectedAudioTrackOrdinal: Int = 0,
+    val audioTrackConfirmed: Boolean = false,
+    val demuxerCacheDurationMs: Long? = null,
 )
 
 internal interface PlaybackBackend {
@@ -55,6 +63,7 @@ internal class MpvBackend private constructor(
     private var seekingBeforeLoad = position
     private var paused = true
     private var failed = false
+    private var nativeError: Int? = null
     private var ended = false
     private var seekInProgress = false
     private var replacement: Replacement? = null
@@ -73,13 +82,18 @@ internal class MpvBackend private constructor(
             when (event) {
                 0 -> break
                 6 -> replacing?.started = true
-                -1, 1 -> {
-                    if (event == -1 && replacing?.started == false) continue
+                in Int.MIN_VALUE..-1, 1 -> {
+                    if (event < 0 && replacing?.started == false) continue
+                    loaded = false
+                    seekInProgress = false
                     failed = !ended
-                    if (failed) DiagnosticLog.w("BtMpv", "Native playback failed before end-of-stream")
+                    if (event < 0) nativeError = event
+                    if (failed) DiagnosticLog.w("BtMpv", "Playback failed event=$event")
                 }
                 7 -> {
                     if (replacing?.started == false) continue
+                    loaded = false
+                    seekInProgress = false
                     if (replacing != null) failed = true else ended = true
                 }
                 8 -> {
@@ -103,15 +117,36 @@ internal class MpvBackend private constructor(
                 }
             }
         }
-        if (replacement == null) position = readTime("time-pos") ?: position
+        if (replacement == null && !seekInProgress) position = readTime("time-pos") ?: position
+        val (audioId, audioOrdinal, audioConfirmed) = if (loaded) readSelectedAudioTrack() else Triple(null, 0, false)
         BackendSnapshot(
             position, readTime("duration"), loaded,
-            bridge.get(handle, "paused-for-cache") == "yes", ended, failed,
+            seekInProgress || bridge.get(handle, "paused-for-cache") == "yes", ended, failed,
             bridge.get(handle, "media-title")?.takeUnless { it.contains("://") || it.startsWith('/') },
             streamPosition = if (seekInProgress || seekCompleted) null else bridge.get(handle, "stream-pos")?.toLongOrNull(),
             seekCompleted = seekCompleted,
             reopening = replacement != null,
+            nativeError = nativeError,
+            selectedAudioTrackId = audioId,
+            selectedAudioTrackOrdinal = audioOrdinal,
+            audioTrackConfirmed = audioConfirmed,
+            demuxerCacheDurationMs = if (loaded) readTime("demuxer-cache-duration") else null,
         )
+    }
+
+    private fun readSelectedAudioTrack(): Triple<Int?, Int, Boolean> {
+        val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
+        var audioOrdinal = 0
+        for (index in 0 until count) {
+            val prefix = "track-list/$index/"
+            if (bridge.get(handle, prefix + "type") != "audio") continue
+            if (bridge.get(handle, prefix + "selected") == "yes") {
+                val demuxerId = bridge.get(handle, prefix + "demuxer-id")?.toIntOrNull()
+                return Triple(demuxerId, audioOrdinal, true)
+            }
+            audioOrdinal++
+        }
+        return Triple(null, 0, false)
     }
 
     override suspend fun pause(paused: Boolean) = withContext(Dispatchers.IO) {
@@ -120,21 +155,29 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun seek(positionMs: Long) = withContext(Dispatchers.IO) {
-        if (loaded) seekLoaded(positionMs)
-        else seekingBeforeLoad = positionMs
+        when {
+            ended || failed -> throw IOException("libmpv stream is not active for seek")
+            loaded -> seekLoaded(positionMs)
+            else -> seekingBeforeLoad = positionMs
+        }
         position = positionMs
         ended = false
     }
 
-    suspend fun reopenForSeek(url: String, positionMs: Long, externalSubtitles: List<File>) = withContext(Dispatchers.IO) {
-        check(isHttp && url.startsWith("http://127.0.0.1:") && replacement == null)
+    suspend fun reopenForSeek(
+        url: String, positionMs: Long, externalSubtitles: List<File>, retry: Boolean = false,
+    ) = withContext(Dispatchers.IO) {
+        if (!isHttp || !url.startsWith("http://127.0.0.1:") || (replacement != null && !retry)) {
+            throw IOException("libmpv stream cannot be reopened")
+        }
         val subtitle = trackChoice("sid")
         val selectedExternal = subtitle?.toLongOrNull()?.let { id ->
             subtitleTrackPrefix { bridge.get(handle, it + "id")?.toLongOrNull() == id }
                 ?.let { bridge.get(handle, it + "external-filename") }
         }
         val options = "start=${positionMs / 1000.0}"
-        val tracks = Replacement(trackChoice("aid"), subtitle, selectedExternal, externalSubtitles)
+        val tracks = Replacement(replacement?.audio ?: trackChoice("aid"), replacement?.subtitle ?: subtitle,
+            replacement?.external ?: selectedExternal, externalSubtitles)
         command("loadfile", url, "replace", "-1", options)
         replacement = tracks
         position = positionMs
@@ -143,6 +186,7 @@ internal class MpvBackend private constructor(
         loaded = false
         ended = false
         failed = false
+        nativeError = null
     }
 
     private fun trackChoice(property: String): String? = bridge.get(handle, property)
@@ -174,6 +218,7 @@ internal class MpvBackend private constructor(
         // V7-36: keyframe seeks over HTTP land 0.2-3.3 s before the target. EXACT_HTTP_SEEK=false restores them.
         val flags = if (isHttp && !EXACT_HTTP_SEEK) "absolute+keyframes" else "absolute+exact"
         command("seek", (positionMs / 1000.0).toString(), flags)
+        seekInProgress = true
     }
 
     private fun applyOptions() {
@@ -281,7 +326,7 @@ internal class MpvBackend private constructor(
     }
 }
 
-internal class PlatformPlaybackBackend(
+internal class PlatformPlaybackBackend private constructor(
     private val context: Context,
     input: MediaInput,
     surface: Surface,
@@ -300,6 +345,22 @@ internal class PlatformPlaybackBackend(
     private var position = resumeAtMs
     private var targetSpeed = 1f
     private val external = mutableSetOf<Int>()
+    private var released = false
+    private var trackCache: List<SubtitleTrackInfo>? = null
+
+    companion object {
+        // Construct on this Looper so framework callbacks also run here, serialized with release.
+        private val worker by lazy {
+            Handler(HandlerThread("BtMediaPlayer").apply { start() }.looper).asCoroutineDispatcher()
+        }
+
+        suspend fun open(
+            context: Context, input: MediaInput, surface: Surface, attributes: AudioAttributes,
+            resumeAtMs: Long, onSubtitle: (String?) -> Unit,
+        ) = withContext(worker) {
+            PlatformPlaybackBackend(context, input, surface, attributes, resumeAtMs, onSubtitle)
+        }
+    }
 
     init {
         try {
@@ -307,12 +368,14 @@ internal class PlatformPlaybackBackend(
             player.setAudioAttributes(attributes)
             player.setSurface(surface)
             player.setOnPreparedListener {
+                if (released) return@setOnPreparedListener
                 DiagnosticLog.i("BtPlatformPlayer", "Prepared")
                 prepared = true
                 if (seekPending > 0) player.seekTo(seekPending, MediaPlayer.SEEK_CLOSEST)
                 else playIfWanted()
             }
             player.setOnSeekCompleteListener {
+                if (released) return@setOnSeekCompleteListener
                 seekCompleted = true
                 playIfWanted()
             }
@@ -326,10 +389,11 @@ internal class PlatformPlaybackBackend(
                 when (what) {
                     MediaPlayer.MEDIA_INFO_BUFFERING_START -> { buffering = true; true }
                     MediaPlayer.MEDIA_INFO_BUFFERING_END -> { buffering = false; true }
+                    MediaPlayer.MEDIA_INFO_METADATA_UPDATE -> { trackCache = null; true }
                     else -> false
                 }
             }
-            player.setOnTimedTextListener { _, text -> onSubtitle(text?.text) }
+            player.setOnTimedTextListener { _, text -> if (!released) onSubtitle(text?.text) }
             when (input) {
                 is MediaInput.Local -> player.setDataSource(context, input.uri)
                 is MediaInput.LocalFile -> player.setDataSource(input.file.absolutePath)
@@ -343,17 +407,17 @@ internal class PlatformPlaybackBackend(
         }
     }
 
-    override suspend fun poll(): BackendSnapshot {
+    override suspend fun poll(): BackendSnapshot = withContext(worker) {
         if (prepared && !error) position = player.currentPosition.toLong().coerceAtLeast(0)
         val duration = if (prepared && !error) player.duration.toLong().takeIf { it >= 0 } else null
         val completed = seekCompleted
         seekCompleted = false
-        return BackendSnapshot(position, duration, prepared, buffering, ended, error, seekCompleted = completed)
+        BackendSnapshot(position, duration, prepared, buffering, ended, error, seekCompleted = completed)
     }
 
-    override suspend fun pause(paused: Boolean) {
-        this.paused = paused
-        if (!prepared || error) return
+    override suspend fun pause(paused: Boolean) = withContext(worker) {
+        this@PlatformPlaybackBackend.paused = paused
+        if (!prepared || error) return@withContext
         if (paused && player.isPlaying) player.pause()
         else playIfWanted()
     }
@@ -364,7 +428,7 @@ internal class PlatformPlaybackBackend(
         if (targetSpeed != 1f) player.playbackParams = player.playbackParams.setSpeed(targetSpeed)
     }
 
-    override suspend fun seek(positionMs: Long) {
+    override suspend fun seek(positionMs: Long) = withContext(worker) {
         seekCompleted = false
         seekPending = positionMs
         position = positionMs
@@ -372,7 +436,7 @@ internal class PlatformPlaybackBackend(
         if (prepared && !error) player.seekTo(positionMs, MediaPlayer.SEEK_CLOSEST)
     }
 
-    override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) {
+    override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) = withContext(worker) {
         targetSpeed = speed
         val mode = when (aspect) {
             AspectMode.FILL -> MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
@@ -383,37 +447,40 @@ internal class PlatformPlaybackBackend(
         if (prepared && !paused && !error) player.playbackParams = player.playbackParams.setSpeed(speed)
     }
 
-    override suspend fun subtitle(file: File) {
+    override suspend fun subtitle(file: File) = withContext(worker) {
         if (!prepared) throw IOException("Playback is still preparing")
         if (!file.extension.equals("srt", true)) throw IOException("Platform fallback accepts external SRT subtitles")
         val before = player.trackInfo.size
         player.addTimedTextSource(file.absolutePath, MediaPlayer.MEDIA_MIMETYPE_TEXT_SUBRIP)
         val track = player.trackInfo.indices.firstOrNull { it >= before } ?: throw IOException("No external subtitle track")
         external.add(track)
+        trackCache = null
         player.selectTrack(track)
     }
 
-    override suspend fun subtitleTracks(): List<SubtitleTrackInfo> {
-        if (!prepared || error) return emptyList()
-        return player.trackInfo.mapIndexedNotNull { index, track ->
+    override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(worker) {
+        if (!prepared || error) return@withContext emptyList()
+        trackCache ?: player.trackInfo.mapIndexedNotNull { index, track ->
             if (track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE &&
                 track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
             ) return@mapIndexedNotNull null
             SubtitleTrackInfo(index.toLong(), language = track.language, isExternal = index in external,
                 isSelected = player.getSelectedTrack(track.trackType) == index)
-        }
+        }.also { trackCache = it }
     }
 
-    override suspend fun selectSubtitle(id: Long?) {
-        if (!prepared) return
+    override suspend fun selectSubtitle(id: Long?) = withContext(worker) {
+        if (!prepared) return@withContext
         if (id != null) {
             player.selectTrack(Math.toIntExact(id))
         } else {
             for (track in subtitleTracks().filter { it.isSelected }) player.deselectTrack(track.trackId.toInt())
         }
+        trackCache = null
     }
 
-    override suspend fun close() {
+    override suspend fun close() = withContext(worker) {
+        released = true
         DiagnosticLog.i("BtPlatformPlayer", "Releasing MediaPlayer")
         player.release()
     }

@@ -29,6 +29,9 @@ internal object PreviewFrameCache {
 
     data class Entry(val complete: Boolean, val frames: List<PreviewFrameItem>)
 
+    private val PreviewFrameItem.cacheName: String
+        get() = File(requireNotNull(imageUri.path)).name
+
     fun read(directory: File): Entry? {
         val manifest = File(directory, MANIFEST)
         if (!manifest.isFile || manifest.length() !in 1..8192) return null
@@ -38,12 +41,17 @@ internal object PreviewFrameCache {
         val entries = lines.drop(1)
         if (entries.isEmpty() || entries.size > 10) return null
         val frames = entries.map { line ->
-            val (time, name) = line.split('\t', limit = 2).takeIf { it.size == 2 } ?: return null
+            val parts = line.split('\t', limit = 4)
+            if (parts.size != 2 && parts.size != 4) return null
+            val (time, name) = parts
+            // Older manifests contain only time and name. Their frames can still be shown.
+            val slot = if (parts.size == 4) parts[2].toIntOrNull()?.takeIf { it in 0..9 } ?: return null else null
+            val signature = if (parts.size == 4) parts[3].toLongOrNull() ?: return null else null
             val timestamp = time.toLongOrNull()?.takeIf { it >= 0 } ?: return null
             if (!frameName.matches(name)) return null
             val file = File(directory, name)
             if (!file.isFile || file.length() == 0L) return null
-            PreviewFrameItem(timestamp, Uri.fromFile(file))
+            PreviewFrameItem(timestamp, Uri.fromFile(file), slot, signature)
         }
         return Entry(complete, frames)
     }
@@ -55,13 +63,19 @@ internal object PreviewFrameCache {
         try {
             temp.bufferedWriter().use { writer ->
                 writer.appendLine(if (complete) "complete" else "partial")
-                for (frame in frames) writer.appendLine("${frame.timestampMs}\t${frame.imageUri.lastPathSegment}")
+                for (frame in frames) {
+                    writer.append("${frame.timestampMs}\t${frame.cacheName}")
+                    if (frame.sampleIndex != null && frame.contentSignature != null) {
+                        writer.append("\t${frame.sampleIndex}\t${frame.contentSignature}")
+                    }
+                    writer.appendLine()
+                }
             }
             Files.move(temp.toPath(), File(directory, MANIFEST).toPath(),
                 StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-            val installedNames = frames.mapTo(hashSetOf()) { it.imageUri.lastPathSegment }
-            previous?.frames?.filter { it.imageUri.lastPathSegment !in installedNames }?.forEach {
-                it.imageUri.path?.let { path -> File(path).delete() }
+            val installedNames = frames.mapTo(hashSetOf()) { it.cacheName }
+            previous?.frames?.filter { it.cacheName !in installedNames }?.forEach {
+                File(directory, it.cacheName).delete()
             }
         } finally {
             temp.delete()
@@ -70,7 +84,7 @@ internal object PreviewFrameCache {
 
     /** Deletes frame images in [directory] that the current valid manifest does not list. */
     fun pruneOrphanFrames(directory: File) {
-        val keep = read(directory)?.frames?.mapNotNullTo(hashSetOf<String>()) { it.imageUri.lastPathSegment }.orEmpty()
+        val keep = read(directory)?.frames?.mapTo(hashSetOf<String>()) { it.cacheName }.orEmpty()
         deleteOrphanFrames(directory, keep)
     }
 

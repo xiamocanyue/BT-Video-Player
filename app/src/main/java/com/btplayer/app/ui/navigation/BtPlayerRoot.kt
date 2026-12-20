@@ -55,6 +55,8 @@ import com.btplayer.app.domain.SourceAction
 import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.TorrentInput
 import com.btplayer.app.ui.BtPlayerViewModel
+import com.btplayer.app.ui.browser.BrowserActivity
+import com.btplayer.app.ui.home.extractMagnetInputs
 import com.btplayer.app.ui.components.SourcePageHeader
 import com.btplayer.app.ui.detail.ImageViewerScreen
 import com.btplayer.app.ui.detail.MediaDetailScreen
@@ -112,17 +114,31 @@ fun BtPlayerRoot(
     val openMedia: (DiscoverFeedItem) -> Unit = { item ->
         navController.navigate(SecondaryRoutes.sourceMedia(viewModel.mediaRouteKey(item))) { launchSingleTop = true }
     }
-    val openCode: (String) -> Unit = { code ->
-        navController.navigate(SecondaryRoutes.sourceMedia(viewModel.codeRouteKey(code))) { launchSingleTop = true }
+    val openCode: (String, String?) -> Unit = { code, rawQuery ->
+        navController.navigate(SecondaryRoutes.sourceMedia(viewModel.codeRouteKey(code, rawQuery))) { launchSingleTop = true }
     }
     val openActor: (ActorCandidate) -> Unit = { actor ->
         navController.navigate(SecondaryRoutes.actorWorks(viewModel.actorRouteKey(actor))) { launchSingleTop = true }
     }
     val goBack: () -> Unit = { navController.popBackStack() }
+    val copyMagnet: (String) -> Unit = copy@{ text ->
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+            ?: return@copy viewModel.emitMessage("剪贴板不可用")
+        clipboard.setPrimaryClip(ClipData.newPlainText("磁力链接", text))
+        if (Build.VERSION.SDK_INT < 33) viewModel.emitMessage("已复制磁力链接")
+    }
+    val browse: (String) -> Unit = { input ->
+        val trimmed = input.trim()
+        if (trimmed.contains("magnet:?", ignoreCase = true) || extractMagnetInputs(trimmed).isNotEmpty()) {
+            viewModel.emitMessage("请用搜索按钮直接解析磁力")
+        } else {
+            BrowserActivity.open(context, trimmed, autoOpen = trimmed.startsWith("https://", ignoreCase = true))
+        }
+    }
 
     fun handleSourceError(error: SourceError, retry: () -> Unit) {
         when (error.action) {
-            SourceAction.VERIFY_IN_BROWSER -> viewModel.emitMessage("浏览器验证将在 P2-13 接入")
+            SourceAction.VERIFY_IN_BROWSER -> if (error is SourceError.Challenge) browse(error.request.url)
             SourceAction.MANAGE_SOURCE -> openSources()
             SourceAction.RETRY_LATER -> retry()
         }
@@ -199,21 +215,38 @@ fun BtPlayerRoot(
 
             composable(MainTab.SEARCH.route) {
                 val query by viewModel.discoverQuery.collectAsState()
+                val literalKeyword by viewModel.literalKeywordSearch.collectAsState()
                 val recent by viewModel.recentSourceSearches.collectAsState(initial = emptyList())
                 val page by viewModel.discoverPager.state.collectAsState()
                 val builtinStatus by viewModel.sourceCatalog.builtinRuleLoadStatus.collectAsState()
                 val activeSources = sources.filter { it.rule.enabled }
-                val sourceVersions = activeSources.map { it.rule.sourceId to it.rule.activeRevision }
+                val sourceVersions = activeSources.map { it.rule.sourceId to "${it.rule.activeRevision}@${it.currentMirror}" }
                 LaunchedEffect(sourceVersions) { viewModel.ensureSearch(sourceVersions) }
                 SearchRankScreen(
                     page = page,
                     activeSourceCount = activeSources.count {
                         it.capabilities.search || it.capabilities.magnetSearch || it.capabilities.actorSearch
                     },
+                    mediaSearchAvailable = activeSources.any { it.capabilities.search || it.capabilities.actorSearch },
+                    magnetSearchAvailable = activeSources.any { it.capabilities.magnetSearch },
+                    keywordMagnets = viewModel.keywordMagnets,
+                    onBrowse = browse,
+                    onCopy = copyMagnet,
                     loadingSources = builtinStatus.loading,
                     submittedQuery = query,
+                    literalKeywordSearch = literalKeyword,
+                    onSearchLiteral = viewModel::searchLiteralKeyword,
                     sourceName = sourceName,
-                    onSearchSubmit = { viewModel.submitDiscoverSearch(it)?.let(openCode) },
+                    onSearchSubmit = { input ->
+                        val text = input.trim()
+                        when {
+                            text.startsWith("https://", true) || text.startsWith("http://", true) ->
+                                BrowserActivity.open(context, text, autoOpen = text.startsWith("https://", true))
+                            "://" in text && !text.contains("magnet:?", true) ->
+                                viewModel.emitMessage("仅支持 HTTP 或 HTTPS 网址")
+                            else -> viewModel.submitDiscoverSearch(text)?.let { openCode(it, text) }
+                        }
+                    },
                     recentSearches = recent,
                     onClearRecent = viewModel::clearSourceSearchHistory,
                     onRefresh = viewModel::refreshSearch,
@@ -239,21 +272,20 @@ fun BtPlayerRoot(
                 }
                 val state by model.state.collectAsState()
                 MediaDetailScreen(
-                    state.detail, state.magnets, sourceName, goBack, openActor,
-                    onCopy = { text ->
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("磁力链接", text))
-                        if (Build.VERSION.SDK_INT < 33) viewModel.emitMessage("已复制磁力链接")
-                    },
+                    state.detail, model.magnetPager, sourceName, goBack, openActor,
+                    onCopy = copyMagnet,
                     onShare = { sharePlainText(context, it) },
                     onParseMagnet = { magnet, action ->
                         viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
                     },
                     onSourceError = { error -> handleSourceError(error, model::load) },
-                    onMagnetError = { source, error -> handleSourceError(error) { model.retrySource(source) } },
-                    retryAt = state.retryAt,
-                    retrying = state.retrying,
+                    onBrowse = browse,
                     code = state.code,
+                    rawQuery = state.rawQuery,
+                    onSearchLiteral = { raw ->
+                        viewModel.searchLiteralKeyword(raw)
+                        goBack()
+                    },
                 )
             }
 
@@ -370,8 +402,26 @@ fun BtPlayerRoot(
                 val batch by viewModel.batchMagnets.collectAsState()
                 val temporaryTitle by viewModel.parseTemporaryTitle.collectAsState()
                 if (batch.isNotEmpty()) {
-                    BatchMagnetScreen(batch, onBack = { navController.popBackStack() }, onChangeLink = viewModel::resetParse) {
-                        if (viewModel.pinBatch(it) && navController.currentBackStackEntry == entry) navController.popBackStack()
+                    BatchMagnetScreen(
+                        rows = batch,
+                        onBack = { navController.popBackStack() },
+                        onChangeLink = viewModel::resetParse,
+                        onRetryItem = viewModel::retryBatchItem,
+                        onStopItem = viewModel::stopBatchItem,
+                        onPreviewFile = { torrentId, index ->
+                            navController.navigate(SecondaryRoutes.preview(torrentId, index))
+                        },
+                        onStreamFile = { torrentId, index ->
+                            val title = cards.firstOrNull { it.torrentId == torrentId }?.title.orEmpty()
+                            parseScope.launch {
+                                playTorrentVideo(entry, torrentId, index, title.ifBlank { torrentId })
+                            }
+                        },
+                    ) { selections ->
+                        val allAdded = viewModel.pinBatch(selections)
+                        if (allAdded && viewModel.batchMagnets.value.isEmpty() && navController.currentBackStackEntry == entry) {
+                            navController.popBackStack()
+                        }
                     }
                     return@composable
                 }
@@ -427,10 +477,11 @@ fun BtPlayerRoot(
                     files = files,
                     onBack = { navController.popBackStack() },
                     onRefresh = { refresh++ },
-                    onCopyDownloadDiagnostics = {
+                    onCopyDownloadDiagnostics = copy@{
                         val report = diagnostics.torrents.firstOrNull { it.torrentId == torrentId }.downloadReport()
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("下载诊断", report))
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            ?: return@copy viewModel.emitMessage("剪贴板不可用")
+                        clipboard.setPrimaryClip(ClipData.newPlainText("下载诊断", report))
                         if (Build.VERSION.SDK_INT < 33) viewModel.emitMessage("已复制下载诊断")
                     },
                     onToggleRunIntent = { card?.let(viewModel::toggleRunIntent) },

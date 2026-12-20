@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.core.diagnostics.CrashLog
 import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.domain.*
+import com.btplayer.app.ui.browser.BrowserActivity
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
@@ -92,7 +93,7 @@ internal fun SourceManagementScreen(
     fun checkUpdates() = run { updates = catalog.checkUpdates() }
     fun errorAction(error: SourceError, onRetry: () -> Unit) {
         when (error.action) {
-            SourceAction.VERIFY_IN_BROWSER -> onMessage("浏览器验证将在 P2-13 接入")
+            SourceAction.VERIFY_IN_BROWSER -> if (error is SourceError.Challenge) BrowserActivity.open(context, error.request.url)
             SourceAction.RETRY_LATER -> onRetry()
             SourceAction.MANAGE_SOURCE -> onMessage("可检查订阅、切换镜像或回滚到上一版本")
         }
@@ -127,8 +128,9 @@ internal fun SourceManagementScreen(
                         val report = withContext(Dispatchers.IO) {
                             sourceDiagnostics(context, catalog.builtinRuleLoadStatus.value)
                         }
-                        context.getSystemService(ClipboardManager::class.java)
-                            .setPrimaryClip(ClipData.newPlainText("规则源诊断信息", report))
+                        val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            ?: return@run onMessage("剪贴板不可用")
+                        clipboard.setPrimaryClip(ClipData.newPlainText("规则源诊断信息", report))
                         if (Build.VERSION.SDK_INT < 33) onMessage("已复制诊断信息")
                     } }) { Text("复制诊断信息") }
                     TextButton(onClick = onOpenLicenses) { Text("开源许可") }
@@ -178,7 +180,9 @@ internal fun SourceManagementScreen(
                     onSelectRuleOrigin = { origin -> run {
                         handle(catalog.selectRuleOrigin(id, origin)) { onMessage("已切换规则来源") }
                     } },
-                    onError = { error -> errorAction(error, ::checkUpdates) },
+                    onError = { error -> errorAction(error) { run {
+                        handle(catalog.probeMirrors(id)) { dialog = CatalogDialog.Probes(source.name, it) }
+                    } } },
                 )
             }
         }
@@ -303,7 +307,11 @@ private fun SourceCard(
         SourceHealth.OK -> "健康"
         SourceHealth.CHALLENGE -> "需要验证"
         SourceHealth.RULE_BROKEN -> "规则已失效"
-        SourceHealth.ERROR -> "异常"
+        SourceHealth.ERROR -> when (source.lastError) {
+            is SourceError.RateLimited -> "暂时限流"
+            is SourceError.Network -> "网络异常"
+            else -> "异常"
+        }
     }
     BtSectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -331,6 +339,10 @@ private fun SourceCard(
                 if (error != null) SourceErrorRow("最近错误", error) { onError(error) } else Text("最近错误  —")
                 source.provenance?.let { ProvenanceDetails(it) } ?: Text("暂无出处与许可证记录")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    val context = LocalContext.current
+                    source.currentMirror?.let { url ->
+                        TextButton(onClick = { BrowserActivity.open(context, url) }) { Text("浏览器打开") }
+                    }
                     alternativeRuleOrigin(source)?.let { target ->
                         TextButton(onClick = { onSelectRuleOrigin(target) }, enabled = !busy) {
                             Text(if (target == SourceOriginKind.BUILTIN) "切换到内置" else "切换到订阅")

@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "sourceId": "jackett/mikan",
+  "revision": "e4d2bd7f416f-p231",
+  "name": "蜜柑计划",
+  "kinds": [
+    "magnet"
+  ],
+  "origin": {
+    "repo": "https://github.com/Jackett/Jackett",
+    "commit": "e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5",
+    "license": "GPL-2.0"
+  },
+  "domains": {
+    "candidates": [
+      "https://mikanani.me/"
+    ]
+  },
+  "access": {
+    "html": [
+      "OKHTTP"
+    ]
+  },
+  "endpoints": {
+    "search": {
+      "list": "magnets",
+      "path": "/Home/Search?searchstr={query}"
+    }
+  },
+  "lists": {
+    "magnets": {
+      "item": "table.table-striped tbody tr",
+      "fields": {
+        "title": "a[href^=\"/Home/Episode/\"]",
+        "uri": {
+          "sel": "a[data-clipboard-text]",
+          "attr": "data-clipboard-text"
+        },
+        "size": "td:nth-of-type(4)",
+        "date": {
+          "sel": "td:nth-child(1)",
+          "regex": "^([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2})"
+        }
+      }
+    }
+  }
+}

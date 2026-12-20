@@ -1,5 +1,7 @@
 package com.btplayer.app.core.model
 
+import java.util.Locale
+
 enum class TorrentLifecycle { ADDING, METADATA_PENDING, READY, DELETING, DELETED }
 enum class RetentionIntent { EPHEMERAL, PINNED }
 enum class UserRunIntent { RUN, PAUSE }
@@ -128,6 +130,8 @@ data class PieceRequestRange(
     }
 }
 
+enum class PieceTrackRole { VIDEO, AUDIO, PREVIEW, PROBE, UNKNOWN }
+
 enum class PieceWaitResult { WAITING, READY, CANCELLED, TIMEOUT, MISSING, BUDGET }
 
 data class PieceWaitReport(
@@ -135,6 +139,27 @@ data class PieceWaitReport(
     val piece: Int,
     val waitedMs: Long,
     val result: PieceWaitResult,
+    val role: PieceTrackRole = PieceTrackRole.UNKNOWN,
+)
+
+data class TargetPieceDiagnostics(
+    val piece: Int,
+    val role: PieceTrackRole,
+    val priority: Int,
+    val deadlineMs: Int?,
+    val waitedMs: Long,
+    val receivedBlocks: Int,
+    val totalBlocks: Int,
+    val verified: Boolean,
+    /** From libtorrent pieceAvailability(); null means unknown and is never faked with peer/seed counts. */
+    val availablePeers: Int? = null,
+)
+
+data class DownloadCounters(
+    val localWaits: Long = 0,
+    val readFailures: Long = 0,
+    val slotFullCount: Long = 0,
+    val seekCancellations: Long = 0,
 )
 
 data class DownloadDiagnostics(
@@ -146,18 +171,52 @@ data class DownloadDiagnostics(
     val recentWait: PieceWaitReport? = null,
     val waitingFiles: Set<Int> = emptySet(),
     val zeroSpeedMs: Long = 0,
+    val targetPieces: List<TargetPieceDiagnostics> = emptyList(),
+    val newlyVerifiedTargetBytesPerSec: Long = 0,
+    val playableDeltaMsPerSec: Long? = null,
+    val counters: DownloadCounters = DownloadCounters(),
+    val backgroundThrottleActive: Boolean = false,
+    val backgroundThrottleLimitBps: Int? = null,
 )
 
 fun TorrentRuntimeDiagnostics?.downloadReport(): String {
     val snapshot = this ?: return "下载诊断\n暂无活动种子数据"
     val transfer = snapshot.transfer
     val download = snapshot.download
+    val downMb = String.format(Locale.ROOT, "%.2f", transfer.downloadBytesPerSecond / (1024.0 * 1024.0))
+    val targetMb = String.format(Locale.ROOT, "%.2f", download.newlyVerifiedTargetBytesPerSec / (1024.0 * 1024.0))
     return buildString {
         appendLine("下载诊断")
-        appendLine("下载 ${transfer.downloadBytesPerSecond} B/s · 上传 ${transfer.uploadBytesPerSecond} B/s")
+        appendLine("下载 ${transfer.downloadBytesPerSecond} B/s ($downMb MB/s) · 目标校验 $targetMb MB/s · 上传 ${transfer.uploadBytesPerSecond} B/s")
         appendLine("peer ${transfer.connectedPeers} · seed ${snapshot.connectedSeeds}")
         appendLine("已校验 ${download.verifiedBytes}/${download.totalBytes} 字节 · 分片 ${download.verifiedPieces}/${download.totalPieces}")
         appendLine("请求分片 ${download.requested.joinToString().ifEmpty { "无" }}")
+        if (download.targetPieces.isNotEmpty()) {
+            val summary = download.targetPieces.take(12).joinToString("; ") { t ->
+                val roleLabel = when (t.role) {
+                    PieceTrackRole.VIDEO -> "视频"
+                    PieceTrackRole.AUDIO -> "音频"
+                    PieceTrackRole.PREVIEW -> "预览"
+                    PieceTrackRole.PROBE -> "索引"
+                    PieceTrackRole.UNKNOWN -> "未知"
+                }
+                val avail = t.availablePeers?.toString() ?: "未知"
+                val dl = t.deadlineMs?.let { "${it}ms" } ?: "-"
+                val state = if (t.verified) "已校验" else "${t.receivedBlocks}/${t.totalBlocks}块"
+                "$roleLabel#${t.piece}:p${t.priority}@$dl($state,等${t.waitedMs}ms,可用$avail)"
+            }
+            appendLine("目标分片 $summary")
+        }
+        val c = download.counters
+        if (c.localWaits > 0 || c.readFailures > 0 || c.slotFullCount > 0 || c.seekCancellations > 0) {
+            appendLine("统计 等待=${c.localWaits} 失败=${c.readFailures} 槽满=${c.slotFullCount} 拖动取消=${c.seekCancellations}")
+        }
+        if (download.backgroundThrottleActive) {
+            val lim = download.backgroundThrottleLimitBps?.let {
+                String.format(Locale.ROOT, "%.2f MB/s", it / (1024.0 * 1024.0))
+            } ?: "-"
+            appendLine("后台协调 限速 $lim")
+        }
         val wait = download.recentWait
         if (wait == null) append("最近等待 无") else {
             val result = when (wait.result) {
@@ -168,7 +227,14 @@ fun TorrentRuntimeDiagnostics?.downloadReport(): String {
                 PieceWaitResult.MISSING -> "分片不可用"
                 PieceWaitResult.BUDGET -> "预算耗尽"
             }
-            append("最近等待 文件 ${wait.fileIndex} · 分片 ${wait.piece} · ${wait.waitedMs} ms · $result")
+            val rolePrefix = when (wait.role) {
+                PieceTrackRole.VIDEO -> "视频"
+                PieceTrackRole.AUDIO -> "音频"
+                PieceTrackRole.PREVIEW -> "预览"
+                PieceTrackRole.PROBE -> "索引"
+                PieceTrackRole.UNKNOWN -> ""
+            }
+            append("最近等待 文件 ${wait.fileIndex} · ${rolePrefix}分片 ${wait.piece} · ${wait.waitedMs} ms · $result")
         }
     }
 }

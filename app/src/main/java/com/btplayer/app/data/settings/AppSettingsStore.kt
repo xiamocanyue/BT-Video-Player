@@ -31,6 +31,7 @@ data class AppSettings(
     val downloadLimitKbps: Int = 0,
     val stopSeedingOnComplete: Boolean = true,
     val enablePublicTorrentCacheFallback: Boolean = false,
+    val enablePlaybackBandwidthCoordination: Boolean = true,
     val previewBudgetMb: Int = AppSettingsStore.DEFAULT_PREVIEW_BUDGET_MB,
     val proxyMode: ProxyMode = ProxyMode.DIRECT,
     val proxyHost: String = "",
@@ -112,6 +113,7 @@ class AppSettingsStore(context: Context) {
             prefs[Keys.downloadLimitKbps] = new.downloadLimitKbps
             prefs[Keys.stopSeedingOnComplete] = new.stopSeedingOnComplete
             prefs[Keys.enablePublicTorrentCacheFallback] = new.enablePublicTorrentCacheFallback
+            prefs[Keys.enablePlaybackBandwidthCoordination] = new.enablePlaybackBandwidthCoordination
             prefs[Keys.previewBudgetMb] = new.previewBudgetMb
             prefs[Keys.proxyMode] = new.proxyMode.name
             prefs[Keys.proxyHost] = new.proxyHost
@@ -141,6 +143,8 @@ class AppSettingsStore(context: Context) {
             stopSeedingOnComplete = prefs[Keys.stopSeedingOnComplete] ?: defaults.stopSeedingOnComplete,
             enablePublicTorrentCacheFallback =
                 prefs[Keys.enablePublicTorrentCacheFallback] ?: defaults.enablePublicTorrentCacheFallback,
+            enablePlaybackBandwidthCoordination =
+                prefs[Keys.enablePlaybackBandwidthCoordination] ?: defaults.enablePlaybackBandwidthCoordination,
             previewBudgetMb = prefs[Keys.previewBudgetMb]?.takeIf { it > 0 } ?: defaults.previewBudgetMb,
             proxyMode = ProxyMode.entries.firstOrNull { it.name == prefs[Keys.proxyMode] } ?: defaults.proxyMode,
             proxyHost = prefs[Keys.proxyHost] ?: defaults.proxyHost,
@@ -161,6 +165,7 @@ class AppSettingsStore(context: Context) {
         val downloadLimitKbps = intPreferencesKey("download_limit_kbps")
         val stopSeedingOnComplete = booleanPreferencesKey("stop_seeding_on_complete")
         val enablePublicTorrentCacheFallback = booleanPreferencesKey("enable_public_torrent_cache_fallback")
+        val enablePlaybackBandwidthCoordination = booleanPreferencesKey("enable_playback_bandwidth_coordination")
         val previewBudgetMb = intPreferencesKey("preview_budget_mb")
         val proxyMode = stringPreferencesKey("proxy_mode")
         val proxyHost = stringPreferencesKey("proxy_host")

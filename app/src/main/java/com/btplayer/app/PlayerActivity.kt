@@ -191,6 +191,13 @@ class PlayerActivity : ComponentActivity() {
                         container.dispatchPlayerHost { detachHostSurface(playbackHost, generation) }
                     },
                     onBack = { finish() },
+                    onRetry = {
+                        scope.launch {
+                            container.playerController.openForHost(playbackHost, target, playbackState.positionMs, paused = false)
+                            container.playerController.setSpeed(playbackSpeed)
+                            container.playerController.setAspectMode(aspectMode.toEngineMode())
+                        }
+                    },
                     onTogglePause = {
                         val shouldPause = playbackState.phase == PlaybackPhase.PLAYING ||
                             playbackState.phase == PlaybackPhase.BUFFERING
@@ -207,12 +214,7 @@ class PlayerActivity : ComponentActivity() {
                         val values = PlayerAspectMode.entries
                         val next = values[(values.indexOf(aspectMode) + 1) % values.size]
                         aspectMode = next
-                        val mapped = when (next) {
-                            PlayerAspectMode.FIT -> AspectMode.FIT
-                            PlayerAspectMode.CROP -> AspectMode.FILL
-                            PlayerAspectMode.STRETCH -> AspectMode.STRETCH
-                        }
-                        scope.launch { container.playerController.setAspectMode(mapped) }
+                        scope.launch { container.playerController.setAspectMode(next.toEngineMode()) }
                     },
                     onToggleOrientation = {
                         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -330,6 +332,12 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
+        private fun PlayerAspectMode.toEngineMode() = when (this) {
+            PlayerAspectMode.FIT -> AspectMode.FIT
+            PlayerAspectMode.CROP -> AspectMode.FILL
+            PlayerAspectMode.STRETCH -> AspectMode.STRETCH
+        }
+
         private const val EXTRA_KIND = "btplayer.kind"
         private const val EXTRA_TORRENT_ID = "btplayer.torrentId"
         private const val EXTRA_FILE_INDEX = "btplayer.fileIndex"

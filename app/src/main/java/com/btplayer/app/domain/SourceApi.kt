@@ -47,6 +47,15 @@ interface DiscoverApi {
     /** Emits the detail's magnets first, then cumulative snapshots through completion. */
     fun magnetsFor(detail: MediaDetail): Flow<MagnetPage>
     fun magnetsForCode(code: String): Flow<MagnetPage> = flowOf(MagnetPage(emptyList()))
+    /** Null cursors start a new search. Otherwise request only the named sources and their own page/variant. */
+    fun searchMagnets(
+        query: String,
+        cursors: Map<String, MagnetCursor>? = null,
+        literal: Boolean = false,
+    ): Flow<MagnetPage> = magnetsForCode(query)
+    suspend fun resolveMagnet(candidate: MagnetCandidate): SourceResult<MagnetCandidate> =
+        if (candidate.uri.isNotBlank()) SourceResult.Success(candidate)
+        else SourceResult.Failure(SourceError.Blocked("无法解析磁力详情"))
     suspend fun continueWithBrowserHtml(request: BrowserRequest, html: String): SourceResult<BrowserContinuation>
 }
 
@@ -74,12 +83,16 @@ data class FeedPage(
     val interpretedCode: String? = null,
 )
 
+data class MagnetCursor(val page: Int = 1, val variant: Int = 0)
+
 data class MagnetPage(
     val magnets: List<MagnetCandidate>,
     val errors: Map<String, SourceError> = emptyMap(),
     val complete: Boolean = true,
     val completedSources: Int = 0,
     val totalSources: Int = 0,
+    val next: Map<String, MagnetCursor> = emptyMap(),
+    val failed: Map<String, MagnetCursor> = emptyMap(),
 )
 
 enum class SourceAction { RETRY_LATER, VERIFY_IN_BROWSER, MANAGE_SOURCE }
@@ -226,6 +239,11 @@ data class MagnetCandidate(
     val title: String? = null,
     val epochDay: Long? = null,
     val code: String? = null,
+    /** When uri is empty, resolve this source-bound URL only on a user action. */
+    val detailUrl: String? = null,
+    val lastSeenDay: Long? = null,
+    /** Source named by an aggregator, separate from the rules that returned the item. */
+    val upstream: String? = null,
 ) {
     override fun toString(): String = "MagnetCandidate(<redacted>)"
 }

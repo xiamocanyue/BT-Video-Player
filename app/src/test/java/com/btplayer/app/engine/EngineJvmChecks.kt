@@ -3,9 +3,13 @@ package com.btplayer.app.engine
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
+import com.btplayer.app.engine.player.PlaybackRecoveryTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.BuiltinRulesTest
+import com.btplayer.app.engine.source.SearchRuleExtensionTest
+import com.btplayer.app.ui.AggregateSearchTest
+import com.btplayer.app.ui.BrowserLinksTest
 import com.btplayer.app.engine.source.RuleSubscriptionTest
 import com.btplayer.app.engine.source.SourceMirrorsTest
 import com.btplayer.app.engine.source.DiscoverAggregationTest
@@ -20,6 +24,7 @@ import com.btplayer.app.engine.source.RuleEngineTest
 import com.btplayer.app.engine.source.RuleImportTest
 import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
+import com.btplayer.app.engine.bt.BandwidthAndDiagnosticsTest
 import com.btplayer.app.engine.bt.PiecePoolTest
 import com.btplayer.app.engine.bt.cancelledReadLogsDebugAndTimeoutLogsWarning
 import com.btplayer.app.engine.bt.periodicDownloadSamplesAreRateLimitedAndReportIsNumeric
@@ -27,11 +32,17 @@ import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
 import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
 import com.btplayer.app.engine.bt.ProbeBudgetTest
+import com.btplayer.app.engine.bt.previewProgressCountsOnlyTargetBlocksAndVerification
+import com.btplayer.app.engine.preview.previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified
+import com.btplayer.app.engine.preview.previewSlotYieldRetryCapIndependentAndFixedSlotMapping
+import com.btplayer.app.engine.preview.restoredSamplesSkipDownloadsAndDuplicateFrames
 import com.btplayer.app.engine.bt.TrackerTiersTest
 import com.btplayer.app.engine.preview.PreviewBlockCacheTest
 import com.btplayer.app.engine.preview.PreviewFrameCacheTest
 import com.btplayer.app.engine.preview.splitPreviewSamplingPreservesPreviousOutput
 import com.btplayer.app.engine.preview.coverLuminanceHasPicture
+import com.btplayer.app.engine.player.containerIndexHandlesTwoEntryElstSampleAAndFallbacks
+import com.btplayer.app.engine.player.continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek
 import com.btplayer.app.engine.player.offsetAtInvertsTimeInterpolation
 import com.btplayer.app.engine.player.playbackInterpolationIsMonotonic
 import com.btplayer.app.engine.player.readsContainerKeyframePositions
@@ -52,6 +63,38 @@ object EngineJvmChecks {
         }
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
+            PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
+            PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
+            PlaybackRecoveryTest()::missingDataDoesNotChoosePlatform,
+            PlaybackRecoveryTest()::retriesTruncatedEofOnlyWithTransportEvidence,
+            PlaybackRecoveryTest()::prefetchDoesNotStallAnAdvancingClock,
+            PlaybackRecoveryTest()::retriesAreBoundedUntilPlaybackAdvances,
+            PlaybackRecoveryTest()::oldPathsCannotReattachToNewBackend,
+            PlaybackRecoveryTest()::missingPieceArrivalAutoResumesOnlyWhenUnpausedAndForbidsFallback,
+            ::containerIndexHandlesTwoEntryElstSampleAAndFallbacks,
+            ::continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek,
+            ::previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified,
+            ::previewSlotYieldRetryCapIndependentAndFixedSlotMapping,
+            PlaybackPieceWindowTest()::dualTrackSampleBKeepsVideo336AndAudio477WithoutPromotingGap,
+            PlaybackPieceWindowTest()::rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll,
+            BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,
+            BandwidthAndDiagnosticsTest()::diagnosticsNeverFabricatePeerAvailabilityAndKeepBackgroundIsolated,
+            PiecePoolTest()::recyclesOnlyEvictedMatchingIdleBuffer,
+            SearchRuleExtensionTest()::postBodiesAndPagingAreBounded,
+            SearchRuleExtensionTest()::xmlAndRssPreserveFieldStructure,
+            SearchRuleExtensionTest()::lazyDetailsStayOnOrigin,
+            SearchRuleExtensionTest()::newSearchSourcesExtractExpectedFields,
+            AggregateSearchTest()::pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts,
+            AggregateSearchTest()::retriesPreserveUnrelatedPageCursors,
+            BrowserLinksTest()::browserRejectsUnsafeRoutesAndEncodesTemplateQueries,
+            BrowserLinksTest()::browserLimitsAndCanonicalizesSharedLinks,
+            BrowserLinksTest()::browserAllowsVpnFakeIpAndBlocksLocalLanAddresses,
+            BuiltinRulesTest()::keywordAndVariantLookupsKeepPerSourcePagination,
+            ::previewProgressCountsOnlyTargetBlocksAndVerification,
+            ::restoredSamplesSkipDownloadsAndDuplicateFrames,
+            SourceNetworkTest()::wifiOnlyRequiresAnUnambiguousDefaultTransport,
+            WorkCodeTest()::searchAcceptsOneUniqueCodeAndKeepsMultipartNumbers,
+            HashNormalizerTest()::brokenDisplayNameDoesNotDiscardTrackersOrWeakenHashChecks,
             ::cancelledReadLogsDebugAndTimeoutLogsWarning,
             ::periodicDownloadSamplesAreRateLimitedAndReportIsNumeric,
             ::tailMoovSchedulesHeadAndActualIndexTogether,
@@ -64,6 +107,7 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::pinnedFocusUsesLowAndRestoresBookendsAndDefaultPriorities,
             PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,
             PiecePriorityPlanTest()::removingSelectionRetainsSharedBoundaryAndPausesLastFile,
+            PiecePriorityPlanTest()::singleVideoKeepsOnlyItsOwnCompanions,
             PiecePriorityPlanTest()::playbackFileOutranksOtherFilesAndRestoresAfterPlayback,
             PiecePriorityPlanTest()::legacyMigrationSelectsOnlyFilesOverlappingVerifiedPieces,
             PiecePriorityPlanTest()::focusLingersForTwoAndAHalfSecondsAfterPiecesAreVerified,
@@ -74,6 +118,7 @@ object EngineJvmChecks {
             PiecePoolTest()::evictsOnlyWhenNewBufferFitsWithinByteLimit,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
+            ProbeBudgetTest()::probeAllowsLocatedIndexButBoundsOtherReads,
             ProbeBudgetTest()::headAndTailPiecesDoNotConsumeTheSamplingBudget,
             PreviewBlockCacheTest()::alignsReadsAndServesNearbyDecoderReadsFromCache,
             PreviewBlockCacheTest()::honorsTorrentPieceBoundariesAndFileTail,
@@ -156,6 +201,7 @@ object EngineJvmChecks {
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
             RuleImportTest()::torrentKittyExtractsExactWorkFromCapturedSearch,
             BuiltinRulesTest()::everyBuiltinFilePassesRuntimeValidation,
+            BuiltinRulesTest()::emptyLookupsRetryAndMirrorChangesBypassTheOldCache,
             BuiltinRulesTest()::badBuiltinDoesNotPreventOtherRulesFromReachingCatalog,
             BuiltinRulesTest()::builtinLoadPropagatesCancellation,
             BuiltinRulesTest()::catalogRetriesFailedInitializationAndCanReload,

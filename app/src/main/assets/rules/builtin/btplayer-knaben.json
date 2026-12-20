@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "sourceId": "btplayer/knaben",
+  "revision": "5a178d14e931-p231",
+  "name": "Knaben v2",
+  "kinds": [
+    "magnet"
+  ],
+  "origin": {
+    "repo": "https://knaben.org/api/v2/",
+    "commit": "5a178d14e9311cfcd141fb56c3a64aa588624a3d554738f847596d03f9fd5cc4",
+    "license": "BT Player · 原创 API 规则"
+  },
+  "domains": {
+    "candidates": [
+      "https://api.knaben.org/"
+    ],
+    "probePath": "/v2/search?q=ubuntu&s=1"
+  },
+  "access": {
+    "html": [
+      "OKHTTP"
+    ]
+  },
+  "endpoints": {
+    "search": {
+      "list": "magnets",
+      "path": "/v2/search?q={query}&f={offset}&s={limit}",
+      "pageSize": 30,
+      "format": "json"
+    }
+  },
+  "lists": {
+    "magnets": {
+      "item": { "json": "$.hits[*]" },
+      "fields": {
+        "title": { "json": "$.title" },
+        "uri": { "json": "$.magnetUrl" },
+        "infoHash": { "json": "$.hash" },
+        "size": { "json": "$.bytes" },
+        "date": {
+          "json": "$.date",
+          "regex": "^([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2})"
+        },
+        "seeders": { "json": "$.seeders" },
+        "lastSeen": {
+          "json": "$.lastSeen",
+          "regex": "^([0-9]{4}-[0-9]{1,2}-[0-9]{1,2})"
+        },
+        "upstream": { "json": "$.trackerId" }
+      }
+    }
+  }
+}

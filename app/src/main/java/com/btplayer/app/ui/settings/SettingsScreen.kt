@@ -337,7 +337,7 @@ fun SettingsScreen(
             ) {
                 SettingsSwitchRow(
                     title = "仅 Wi-Fi 下载与流播",
-                    subtitle = "仅有蜂窝网络时，BT 引擎暂停下载与流播取片",
+                    subtitle = "仅在默认网络明确使用 Wi-Fi 时取片。蜂窝网络或 VPN 传输方式不明时暂停",
                     checked = settings.wifiOnlyDownload,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(wifiOnlyDownload = checked) } },
                 )
@@ -357,6 +357,16 @@ fun SettingsScreen(
                     checked = settings.enablePublicTorrentCacheFallback,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(enablePublicTorrentCacheFallback = checked) }
+                    },
+                )
+                HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 8.dp))
+
+                SettingsSwitchRow(
+                    title = "播放时自动协调后台任务带宽",
+                    subtitle = "边下边播缓冲紧张时临时限制其他运行任务的下载速率，暂停或退出播放后自动恢复",
+                    checked = settings.enablePlaybackBandwidthCoordination,
+                    onCheckedChange = { checked ->
+                        onUpdateSettings { it.copy(enablePlaybackBandwidthCoordination = checked) }
                     },
                 )
 

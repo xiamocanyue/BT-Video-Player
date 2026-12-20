@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "sourceId": "jackett/nyaasi",
+  "revision": "e4d2bd7f416f-p231",
+  "name": "Nyaa",
+  "kinds": [
+    "magnet"
+  ],
+  "origin": {
+    "repo": "https://github.com/Jackett/Jackett",
+    "commit": "e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5",
+    "license": "GPL-2.0"
+  },
+  "domains": {
+    "candidates": [
+      "https://nyaa.si/"
+    ]
+  },
+  "access": {
+    "html": [
+      "OKHTTP"
+    ]
+  },
+  "endpoints": {
+    "search": {
+      "list": "magnets",
+      "path": "/?q={query}&f=0&c=0_0&s=id&o=desc&p={page}"
+    }
+  },
+  "lists": {
+    "magnets": {
+      "item": "tr.default,tr.danger,tr.success",
+      "fields": {
+        "title": "td:nth-child(2) a:last-of-type",
+        "uri": {
+          "sel": "td:nth-child(3) a[href^=\"magnet:?\"]",
+          "attr": "href"
+        },
+        "size": "td:nth-child(4)",
+        "date": {
+          "sel": "td:nth-child(5)",
+          "regex": "^([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2})"
+        },
+        "seeders": "td:nth-child(6)"
+      },
+      "hasMore": ".pagination li.next:not(.disabled) a, .pagination a[rel=next]"
+    }
+  }
+}

@@ -1,6 +1,22 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.TorrentFileLayout
 import org.libtorrent4j.Priority
+
+internal val coverExtensions = setOf("jpg", "jpeg", "png", "webp")
+internal val companionExtensions = coverExtensions + setOf("gif", "bmp", "srt", "ass", "ssa", "vtt", "sub", "sup")
+
+/** Share exactly the same file selection between preview downloads and playback. */
+internal fun sameStemCompanions(files: List<TorrentFileLayout>, index: Int): List<Int> {
+    val video = files.getOrNull(index) ?: return emptyList()
+    val stem = video.relativePath.substringBeforeLast('.')
+    val directory = stem.substringBeforeLast('/', "")
+    return files.filter {
+        val name = it.relativePath.substringBeforeLast('.')
+        !it.isPadding && it.relativePath.substringAfterLast('.', "").lowercase() in companionExtensions &&
+            name.substringBeforeLast('/', "") == directory && (name == stem || name.startsWith("$stem."))
+    }.map { it.fileIndex }
+}
 
 /** A null selection means pause while preserving the last selected file. */
 internal fun changeFileSelection(current: Set<Int>, index: Int, selected: Boolean): Set<Int>? =

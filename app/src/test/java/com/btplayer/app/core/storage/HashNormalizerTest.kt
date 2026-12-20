@@ -3,6 +3,14 @@ package com.btplayer.app.core.storage
 import com.btplayer.app.engine.assertEquals
 
 class HashNormalizerTest {
+    fun brokenDisplayNameDoesNotDiscardTrackersOrWeakenHashChecks() {
+        val result = parse("dn=unfinished%", "tr=https%3A%2F%2Ftracker.example%2Fa")
+        assertEquals(MAGNET, result.shortMagnet)
+        assertEquals(null, result.displayName)
+        assertEquals(listOf("https://tracker.example/a"), result.trackers)
+        check(runCatching { parse("dn=unfinished%", "xt=urn:btih:broken") }.isFailure)
+    }
+
     fun decodesAndDeduplicatesHttpWebSeeds() {
         val parsed = parse(
             "ws=https%3A%2F%2Fcdn.example%2Fmovie%2520name%3Fa%3D1%26b%3Da%2Bb",

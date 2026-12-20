@@ -1,0 +1,82 @@
+package com.btplayer.app.engine.player
+
+import com.btplayer.app.engine.stream.matchesPlaybackPath
+
+class PlaybackRecoveryTest {
+    private val opening = BackendSnapshot(0L, null, false, false, false, false)
+
+    fun terminalEventsDoNotBecomeStartupTimeouts() {
+        for (elapsed in listOf(10_000L, 30_000L, 30_250L, 3_600_000L)) {
+            check(playbackProblem(opening.copy(ended = true), true, elapsed) == null)
+            check(playbackProblem(opening.copy(failed = true), true, elapsed) == PlaybackProblem.BACKEND_ERROR)
+            check(playbackProblem(opening.copy(loaded = true, buffering = true), true, elapsed) == null)
+        }
+    }
+
+    fun openAndReopenHaveIndependentTimeouts() {
+        check(playbackProblem(opening, false, 30_000L) == null)
+        check(playbackProblem(opening, false, 30_001L) == PlaybackProblem.OPEN_TIMEOUT)
+        check(playbackProblem(opening, true, 30_001L) == null)
+        val reopening = opening.copy(reopening = true)
+        check(playbackProblem(reopening, true, 5_000L) == null)
+        check(playbackProblem(reopening, true, 30_001L) == PlaybackProblem.REOPEN_TIMEOUT)
+    }
+
+    fun missingDataDoesNotChoosePlatform() {
+        check(shouldRetryStream(PlaybackProblem.BACKEND_ERROR, -17, false))
+        check(shouldRetryStream(PlaybackProblem.BACKEND_ERROR, -1, true))
+        check(shouldRetryStream(PlaybackProblem.OPEN_TIMEOUT, null, false))
+        check(!shouldRetryStream(PlaybackProblem.BACKEND_ERROR, -15, false))
+        check(fallbackEngine(PlaybackEngine.LIBMPV_HARDWARE, true) == PlaybackEngine.LIBMPV_SOFTWARE)
+        check(fallbackEngine(PlaybackEngine.LIBMPV_SOFTWARE, true) == null)
+        check(fallbackEngine(PlaybackEngine.LIBMPV_SOFTWARE, false) == PlaybackEngine.ANDROID_MEDIA_PLAYER)
+    }
+
+    fun retriesTruncatedEofOnlyWithTransportEvidence() {
+        check(interruptedEnd(485_218L, 3_000_000L, true))
+        check(!interruptedEnd(485_218L, 3_000_000L, false))
+        check(!interruptedEnd(485_218L, 485_800L, true))
+        check(!interruptedEnd(485_218L, null, true))
+    }
+
+    fun prefetchDoesNotStallAnAdvancingClock() {
+        val clock = PlaybackClock()
+        check(!clock.stalled(5000L, 546671L))
+        check(!clock.stalled(5500L, 546671L))
+        check(clock.stalled(6000L, 546671L))
+        check(!clock.stalled(6500L, 547000L))
+        check(!clock.stalled(8000L, 547010L))
+    }
+
+    fun retriesAreBoundedUntilPlaybackAdvances() {
+        val retries = StreamRetries()
+        for (delay in listOf(1_000L, 2_000L, 4_000L)) {
+            check(retries.schedule(100L) == 100L + delay)
+            check(retries.schedule(350L) == 100L + delay)
+            retries.started()
+            retries.observe(1_000L, true)
+            retries.observe(1_200L, true)
+        }
+        check(retries.schedule(100_000L) == null)
+        retries.observe(2_000L, true)
+        retries.observe(12_000L, true)
+        check(retries.schedule(101_000L) == 102_000L)
+    }
+
+    fun oldPathsCannotReattachToNewBackend() {
+        check(matchesPlaybackPath("ticket", "ticket", 0))
+        check(!matchesPlaybackPath("ticket", "ticket", 1))
+        check(!matchesPlaybackPath("ticket/1", "ticket", 2))
+        check(matchesPlaybackPath("ticket/2", "ticket", 2))
+        check(!matchesPlaybackPath("ticket/2/3", "ticket", 2))
+    }
+
+    fun missingPieceArrivalAutoResumesOnlyWhenUnpausedAndForbidsFallback() {
+        check(shouldRetryStream(PlaybackProblem.BACKEND_ERROR, -15, recentReadFailure = false, waitingForPiece = true))
+        check(shouldResumeAfterPieceReady(wasWaitingForPiece = true, pieceNowVerified = true, userPaused = false, focusPaused = false))
+        check(!shouldResumeAfterPieceReady(wasWaitingForPiece = true, pieceNowVerified = true, userPaused = true, focusPaused = false))
+        check(!shouldResumeAfterPieceReady(wasWaitingForPiece = true, pieceNowVerified = true, userPaused = false, focusPaused = true))
+        check(!shouldResumeAfterPieceReady(wasWaitingForPiece = false, pieceNowVerified = true, userPaused = false, focusPaused = false))
+        check(fallbackEngine(PlaybackEngine.LIBMPV_SOFTWARE, streaming = true) == null)
+    }
+}

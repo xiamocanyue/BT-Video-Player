@@ -154,6 +154,7 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
         bitrateBitsPerSecond: Long? = null,
         onWaiting: ((CompletableDeferred<PieceSlice>) -> Unit)? = null,
         onWaitingForUnverifiedPiece: ((Int, CompletableDeferred<PieceSlice>) -> Unit)? = null,
+        previewWaitTimeoutMs: Long? = null,
         consume: suspend (PieceSlice) -> Unit,
     ): Int {
         require(localOffset in 0..ref.sizeBytes && length > 0)
@@ -171,7 +172,8 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
                 val deadline = ref.previewDeadlineNs ?: throw PieceUnavailable("Preview reference required")
                 val leftMs = (deadline - System.nanoTime()) / 1_000_000
                 if (leftMs <= 0) throw PieceUnavailable("Preview deadline reached", PieceFailure.DEADLINE)
-                minOf(25_000, leftMs)
+                val cap = previewWaitTimeoutMs?.coerceIn(500L, 25_000L) ?: 25_000L
+                minOf(cap, leftMs)
             } else if (use == PieceUse.PLAYBACK) 30_000L else 12_000L
             onWaiting?.invoke(waiter.result)
             val slice = wait.await(timeLeft, { ref.pieceAt(localOffset) ?: waiter.pieceIndex }, { !ref.lifetime.isActive }) {
@@ -223,12 +225,15 @@ internal class PiecePool {
         if (use == PieceUse.PREVIEW && !canAttachPreview(key)) return null
         val busy = retained.values.filter { it.actualSize == null || it.consumers.isNotEmpty() }
         if (busy.size >= 2 || size > MAX_BYTES - busy.sumOf { it.bytes.size }) return null
+        var recycled: ByteArray? = null
         while (retained.size >= 2 || size > MAX_BYTES - retained.values.sumOf { it.bytes.size }) {
             val oldest = retained.entries.first { it.value.actualSize != null && it.value.consumers.isEmpty() }
+            // The alert completed and the last borrower has left withPiece. Only expose the next alert's actual size.
+            if (oldest.value.bytes.size == size) recycled = oldest.value.bytes
             release(oldest.key, oldest.value)
         }
         val bytes = try {
-            ByteArray(size)
+            recycled ?: ByteArray(size)
         } catch (_: OutOfMemoryError) {
             throw PieceUnavailable("Unable to allocate BT piece buffer ($size bytes)")
         }

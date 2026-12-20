@@ -1,7 +1,7 @@
 {
     "schema": 1,
     "sourceId": "jackett/sukebeinyaasi",
-    "revision": "e4d2bd7f416f",
+    "revision": "e4d2bd7f416f-page",
     "name": "sukebei.nyaa.si",
     "kinds": [
         "magnet"
@@ -25,12 +25,13 @@
     "headers": {},
     "endpoints": {
         "search": {
-            "path": "/?q={query}&f=0&c=0_0&s=id&o=desc",
+            "path": "/?q={query}&f=0&c=0_0&s=id&o=desc&p={page}",
             "list": "magnets"
         }
     },
     "lists": {
         "magnets": {
+            "hasMore": { "sel": ".pagination li.next:not(.disabled) a, .pagination a[rel=next]" },
             "item": {
                 "sel": "tr.default,tr.danger,tr.success"
             },

@@ -30,9 +30,6 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
-import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
-import com.btplayer.app.ui.waitingForDataHint
-import com.btplayer.app.ui.waitingForDataText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -41,6 +38,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -57,9 +55,13 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.PreviewEndReason
 import com.btplayer.app.core.model.PreviewFrameItem
 import com.btplayer.app.core.model.PreviewJobState
+import com.btplayer.app.core.model.PreviewSlotState
+import com.btplayer.app.core.model.PreviewSlotStatus
+import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
 import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.ui.components.BtSectionCard
 import com.btplayer.app.ui.components.CompactPillButton
@@ -68,6 +70,33 @@ import com.btplayer.app.ui.components.formatDuration
 import com.btplayer.app.ui.components.formatSpeed
 import com.btplayer.app.ui.components.progressFraction
 import com.btplayer.app.ui.theme.LocalBtPalette
+import com.btplayer.app.ui.waitingForDataHint
+import com.btplayer.app.ui.waitingForDataText
+
+/**
+ * Pins preview frames to their fixed [PreviewFrameItem.sampleIndex] slots (0 until [targetCount]).
+ * Legacy cached frames without [PreviewFrameItem.sampleIndex] fill remaining empty slots sequentially.
+ */
+internal fun mapPreviewFramesToSlots(frames: List<PreviewFrameItem>, targetCount: Int): List<PreviewFrameItem?> {
+    if (targetCount <= 0) return emptyList()
+    val slots = arrayOfNulls<PreviewFrameItem>(targetCount)
+    val legacy = mutableListOf<PreviewFrameItem>()
+    for (frame in frames) {
+        val idx = frame.sampleIndex
+        if (idx != null && idx in 0 until targetCount && slots[idx] == null) {
+            slots[idx] = frame
+        } else {
+            legacy.add(frame)
+        }
+    }
+    var legacyPos = 0
+    for (i in 0 until targetCount) {
+        if (slots[i] == null && legacyPos < legacy.size) {
+            slots[i] = legacy[legacyPos++]
+        }
+    }
+    return slots.toList()
+}
 
 @Composable
 fun PreviewFramesScreen(
@@ -94,6 +123,14 @@ fun PreviewFramesScreen(
     }
     val frames = job?.frames.orEmpty()
     val targetCount = job?.targetCount ?: 10
+    val pinnedSlots = remember(frames, targetCount) { mapPreviewFramesToSlots(frames, targetCount) }
+    val slotStateByIndex = remember(job?.slotStates) {
+        job?.slotStates?.associateBy { it.slotIndex }.orEmpty()
+    }
+    val uiLoadOutcome = remember(job?.file) { mutableStateMapOf<Int, Boolean>() }
+    val uiLoadedCount = uiLoadOutcome.values.count { it }
+    val uiFailedCount = uiLoadOutcome.values.count { !it }
+
     val isRunning = previewState is PreviewState.Running
     val waitingForData = isRunning && job != null && (job.waitingForData ||
         downloadDiagnostics?.download?.waitingFiles?.contains(job.file.fileIndex) == true)
@@ -104,7 +141,6 @@ fun PreviewFramesScreen(
             .background(palette.windowBg)
             .statusBarsPadding(),
     ) {
-        // Top Bar with Share button (returning from system share keeps user on this screen)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -124,7 +160,7 @@ fun PreviewFramesScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = code?.let { "$it · 10%–90% 渐进抽帧" } ?: "10%–90% 渐进抽帧",
+                    text = code?.let { "$it · 10 帧渐进预览" } ?: "10 帧渐进预览",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted,
                     fontFamily = FontFamily.Monospace,
@@ -173,6 +209,9 @@ fun PreviewFramesScreen(
                         )
                     }
                 }
+                if (waitingForData) job?.statusHint?.let {
+                    Text(it, color = palette.inkPrimary, fontSize = 12.sp)
+                }
                 if (waitingForData) waitingForDataHint(downloadDiagnostics)?.let {
                     Text(it, color = palette.inkMuted, fontSize = 11.sp)
                 }
@@ -209,9 +248,12 @@ fun PreviewFramesScreen(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    val uiBadge = if (uiFailedCount > 0) " · 显示失败 $uiFailedCount"
+                    else if (uiLoadedCount > 0 && uiLoadedCount != frames.size) " · 已显 $uiLoadedCount"
+                    else ""
                     Text(
-                        text = if (isRunning && speed > 0L) "${formatSpeed(speed)} · ${frames.size}/$targetCount"
-                        else "${frames.size}/$targetCount 帧",
+                        text = if (isRunning && speed > 0L) "${formatSpeed(speed)} · ${frames.size}/$targetCount$uiBadge"
+                        else "${frames.size}/$targetCount 帧$uiBadge",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = palette.accent,
@@ -252,7 +294,7 @@ fun PreviewFramesScreen(
                     previewState.job.endReason == PreviewEndReason.BYTE_BUDGET &&
                     !unlimited
                 val canRetry = (previewState is PreviewState.Failed && !isUnsupportedFormat) ||
-                    (previewState is PreviewState.Finished && frames.size < targetCount && previewState.job.endReason != PreviewEndReason.CANCELLED)
+                    (previewState is PreviewState.Finished && frames.size < targetCount && previewState.job.endReason != PreviewEndReason.COMPLETE)
                 if (isUnsupportedFormat || canRelax || canRetry) {
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -287,7 +329,7 @@ fun PreviewFramesScreen(
 
         Spacer(Modifier.height(10.dp))
 
-        // 2x5 Progressive Frame Grid
+        // 2x5 Fixed-Slot Progressive Frame Grid (pinned by sampleIndex)
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             modifier = Modifier
@@ -298,17 +340,27 @@ fun PreviewFramesScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(targetCount) { slotIndex ->
-                val frame = frames.getOrNull(slotIndex)
+                val frame = pinnedSlots.getOrNull(slotIndex)
+                val slotState = slotStateByIndex[slotIndex]
                 FrameSlotCard(
                     slotIndex = slotIndex,
                     frame = frame,
-                    loading = isRunning && slotIndex == frames.size,
+                    slotState = slotState,
+                    isRunning = isRunning,
+                    uiLoadFailed = uiLoadOutcome[slotIndex] == false,
+                    onImageLoaded = { success ->
+                        val prev = uiLoadOutcome[slotIndex]
+                        if (prev != success) {
+                            uiLoadOutcome[slotIndex] = success
+                            DiagnosticLog.i("BtPreview", "UI slot=$slotIndex displayed=$success")
+                        }
+                    },
                     onClick = { if (frame != null) zoomFrame = frame },
                 )
             }
         }
 
-        // Bottom Action Bar — always retains Play Now (reusing fetched pieces) & Download & Share
+        // Bottom Action Bar
         Surface(
             modifier = Modifier.fillMaxWidth(),
             color = palette.cardSurface,
@@ -394,7 +446,10 @@ fun PreviewFramesScreen(
 private fun FrameSlotCard(
     slotIndex: Int,
     frame: PreviewFrameItem?,
-    loading: Boolean,
+    slotState: PreviewSlotState?,
+    isRunning: Boolean,
+    uiLoadFailed: Boolean,
+    onImageLoaded: (Boolean) -> Unit,
     onClick: () -> Unit,
 ) {
     val palette = LocalBtPalette.current
@@ -412,13 +467,27 @@ private fun FrameSlotCard(
                 model = frame.imageUri,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                onSuccess = { onImageLoaded(true) },
+                onError = { onImageLoaded(false) },
                 modifier = Modifier.fillMaxSize(),
             )
             Text(
-                text = formatDuration(frame.timestampMs),
+                text = "#${slotIndex + 1}",
+                fontSize = 9.sp,
+                fontFamily = FontFamily.Monospace,
+                color = Color.White.copy(alpha = 0.9f),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            Text(
+                text = if (uiLoadFailed) "图片加载失败" else formatDuration(frame.timestampMs),
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
-                color = Color.White,
+                color = if (uiLoadFailed) Color(0xFFF87171) else Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(6.dp)
@@ -426,16 +495,44 @@ private fun FrameSlotCard(
                     .background(Color.Black.copy(alpha = 0.62f))
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             )
-        } else if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-                color = palette.accent,
-            )
+        } else if (isRunning && slotState?.status == PreviewSlotStatus.DECODING) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = palette.accent,
+                )
+                Text(
+                    text = "#${slotIndex + 1} · 抽取中",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = palette.accent,
+                )
+            }
         } else {
+            val statusLabel = when (slotState?.status) {
+                PreviewSlotStatus.READY -> if (isRunning) "待抽取" else "待重试"
+                PreviewSlotStatus.RETRYABLE -> {
+                    val miss = slotState.missingPieces.firstOrNull()
+                    if (miss != null) "等片 #$miss · 重试" else "等待重试"
+                }
+                PreviewSlotStatus.PENDING_PIECES -> {
+                    val miss = slotState.missingPieces.firstOrNull()
+                    if (isRunning && miss != null) "等待片 #$miss" else if (isRunning) "等待分片" else "未就绪"
+                }
+                PreviewSlotStatus.TERMINAL -> "未出图"
+                else -> if (isRunning) "等待分片" else "未出图"
+            }
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Icon(Icons.Outlined.Image, contentDescription = null, tint = palette.inkMuted, modifier = Modifier.size(20.dp))
-                Text(text = "#${slotIndex + 1}", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = palette.inkMuted)
+                Icon(Icons.Outlined.Image, contentDescription = null, tint = palette.inkMuted, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "#${slotIndex + 1} · $statusLabel",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = palette.inkMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
     }

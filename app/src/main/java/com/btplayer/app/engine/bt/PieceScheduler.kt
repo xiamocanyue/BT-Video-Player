@@ -1,6 +1,9 @@
 package com.btplayer.app.engine.bt
 
 import com.btplayer.app.core.model.PieceRequestRange
+import com.btplayer.app.core.model.PieceTrackRole
+import com.btplayer.app.engine.preview.PreviewSlotPlan
+import kotlin.math.abs
 import org.libtorrent4j.Priority
 
 /** Coordinator-owned demand state for one native handle. */
@@ -8,12 +11,17 @@ internal class PieceScheduler(private val pieceLength: Int) {
     private data class PlaybackWindow(val first: Int, val last: Int, val bookends: List<IntRange>) {
         var startup: List<IntRange>? = null
         var generation = 0L
+        var epoch = 0L
         var hint: Int? = null
         var keyframe: Int? = null
         var head: IntRange? = null
         var bitrate: Long? = null
         var firstGap: Int? = null
+        var dualPlan: DualTrackPlan? = null
+        /** Recent actual GET read pieces kept alongside a dual-track plan without wiping either track. */
+        val supplementalReads = LinkedHashSet<Int>()
     }
+
     private class Budget(val limit: Long?, val expiresNs: Long) {
         val charged = mutableSetOf<Int>()
         var used = 0L
@@ -23,6 +31,9 @@ internal class PieceScheduler(private val pieceLength: Int) {
         var rejectedRead = false
         var exhausted = false
         var planned = emptyMap<Int, Int>()
+        /** Primary slot-ordered pieces (rolling 2-3 active targets) vs speculative fallback neighbors. */
+        var slotPlans: List<PreviewSlotPlan> = emptyList()
+        var pieceSizes: Map<Int, Int> = emptyMap()
         var sampling = false
         var waitingForPlan = false
 
@@ -45,6 +56,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
     private val maxProbePieces = maxOf(2, (4 * 1024 * 1024) / pieceLength)
     private var active = emptyMap<Int, Int>()
     private var prioritized = emptySet<Int>()
+    private var pieceRoles = emptyMap<Int, PieceTrackRole>()
     private var focusUntilNs: Long? = null
     var focused = false
         private set
@@ -64,17 +76,45 @@ internal class PieceScheduler(private val pieceLength: Int) {
         val expanded = if (headTail) expandedHeadTailBudget(budget.limit, pieces.values) else null
         budget.sampling = !headTail
         budget.planned = pieces
+        budget.slotPlans = emptyList()
+        budget.pieceSizes = pieces
         budget.waitingForPlan = false
         budget.exhausted = false
         return expanded
     }
 
+    /**
+     * Slot-aware preview planning: preserves exact per-slot piece groups so [apply] schedules
+     * immediately-completable / rolling 2-3 missing targets instead of flooding 18 pieces at once.
+     */
+    fun planPreviewSlots(ref: Long, slots: List<PreviewSlotPlan>, sizeOf: (Int) -> Int) {
+        val budget = previewJobs[ref] ?: return
+        budget.sampling = true
+        budget.slotPlans = slots
+        val sizes = linkedMapOf<Int, Int>()
+        for (slot in slots) {
+            for (p in slot.plannedPieces) sizes[p] = sizeOf(p)
+        }
+        for (slot in slots) {
+            for (p in slot.speculativePieces) sizes.putIfAbsent(p, sizeOf(p))
+        }
+        budget.planned = sizes
+        budget.pieceSizes = sizes
+        budget.waitingForPlan = false
+        budget.exhausted = false
+    }
+
     fun extendPreviewPlan(ref: Long, actual: Int, last: Int, sizeOf: (Int) -> Int) {
         val budget = previewJobs[ref] ?: return
         if (!budget.sampling || actual in budget.planned) return
-        val ahead = ((actual.toLong() + 1)..minOf(actual.toLong() + 2, last.toLong()))
-            .associate { piece -> piece.toInt() to sizeOf(piece.toInt()) }
-        budget.planned = budget.planned + (actual to sizeOf(actual)) + ahead
+        // Read-driven correction: add the actual missed piece (and at most +1 only if not using exact slot plans).
+        val nextPieces = linkedMapOf<Int, Int>()
+        nextPieces[actual] = sizeOf(actual)
+        if (budget.slotPlans.isEmpty() && actual < last) {
+            nextPieces[actual + 1] = sizeOf(actual + 1)
+        }
+        budget.planned = nextPieces + budget.planned
+        budget.pieceSizes = budget.pieceSizes + nextPieces
     }
 
     val hasPlaybackSession: Boolean get() = playbackWindows.isNotEmpty()
@@ -90,11 +130,41 @@ internal class PieceScheduler(private val pieceLength: Int) {
     fun hintPlayback(ref: Long, seek: Int, generation: Long, indexedKeyframe: Boolean = false) {
         val window = playbackWindows[ref] ?: return
         if (generation < window.generation) return
+        if (generation > window.generation) {
+            window.dualPlan = null
+            window.supplementalReads.clear()
+        }
         window.generation = generation
         window.head = null
         window.firstGap = null
         window.hint = seek.coerceIn(window.first, window.last)
         window.keyframe = window.hint.takeIf { indexedKeyframe }
+    }
+
+    /**
+     * Installs a dual-track (video + audio) playback plan for [ref].
+     * Rejects stale `(generation, epoch)` updates so old callbacks never overwrite newer seeks or reopens.
+     */
+    fun updatePlaybackPlan(ref: Long, plan: DualTrackPlan) {
+        val window = playbackWindows[ref] ?: return
+        if (plan.generation < window.generation) return
+        if (plan.generation == window.generation && plan.epoch < window.epoch) return
+        if (plan.generation > window.generation || plan.epoch > window.epoch) {
+            window.supplementalReads.clear()
+            window.head = null
+            window.firstGap = null
+        }
+        window.generation = plan.generation
+        window.epoch = plan.epoch
+        window.dualPlan = plan
+        // First video piece serves as startup keyframe anchor until verified.
+        window.keyframe = plan.videoPieces.firstOrNull()?.piece?.coerceIn(window.first, window.last)
+    }
+
+    fun clearPlaybackPlan(ref: Long) {
+        val window = playbackWindows[ref] ?: return
+        window.dualPlan = null
+        window.supplementalReads.clear()
     }
 
     fun observePlaybackRead(ref: Long, piece: Int, generation: Long, use: PieceUse, bitrate: Long?) {
@@ -105,15 +175,28 @@ internal class PieceScheduler(private val pieceLength: Int) {
             window.head = null
             window.firstGap = null
             window.keyframe = null
+            window.dualPlan = null
+            window.supplementalReads.clear()
         }
         window.generation = generation
         if (use == PieceUse.PLAYBACK) {
-            // A playback read that is not the indexed keyframe piece means the keyframe hint is stale.
+            window.bitrate = bitrate
+            val plan = window.dualPlan
+            if (plan != null && plan.generation == generation) {
+                // Dual-track active: supplement the real read piece without letting one track wipe the other track!
+                window.hint = null
+                window.supplementalReads.remove(piece)
+                window.supplementalReads.add(piece)
+                while (window.supplementalReads.size > MAX_SUPPLEMENTAL_READS) {
+                    val oldest = window.supplementalReads.first()
+                    window.supplementalReads.remove(oldest)
+                }
+                return
+            }
+            // Fallback single-window path (unindexed containers).
             if (piece != window.keyframe) window.keyframe = null
-            // Probe reads (header/moov/Cues) must not clear the resume or seek hint.
             window.hint = null
             if (window.head?.first?.let { piece < it } == true) window.firstGap = null
-            window.bitrate = bitrate
             val count = playbackWindowPieces(pieceLength, bitrate)
             window.head = piece..minOf(window.last.toLong(), piece.toLong() + count - 1).toInt()
         }
@@ -125,11 +208,17 @@ internal class PieceScheduler(private val pieceLength: Int) {
             PieceUse.PLAYBACK, PieceUse.VERIFIED_ONLY -> null
             PieceUse.PROBE -> {
                 if (!havePiece) {
-                    val charged = probePieces.getOrPut(waiter.ref.probeBudgetId) { mutableSetOf() }
-                    if (piece !in charged && charged.size >= maxProbePieces) {
-                        throw PieceUnavailable("Probe piece budget exhausted", PieceFailure.BUDGET)
+                    val id = waiter.ref.probeBudgetId
+                    val charged = probePieces.getOrPut(id) { mutableSetOf() }
+                    if (piece !in charged) {
+                        val startup = playbackWindows[id]?.startup.orEmpty()
+                        val inStartup = startup.any { piece in it }
+                        val totalLimit = maxProbePieces + maxOf(4, 16 * 1024 * 1024 / pieceLength)
+                        if (charged.size >= totalLimit || (!inStartup && charged.size >= maxProbePieces &&
+                                charged.count { old -> startup.none { old in it } } >= maxProbePieces)
+                        ) throw PieceUnavailable("Probe piece budget exhausted", PieceFailure.BUDGET)
+                        charged.add(piece)
                     }
-                    charged.add(piece)
                 }
                 null
             }
@@ -162,8 +251,25 @@ internal class PieceScheduler(private val pieceLength: Int) {
     }
 
     val hasMissingDemand: Boolean get() = prioritized.isNotEmpty()
+
+    fun previewTargets(id: Long): Set<Int> = buildSet {
+        addAll(previewJobs[id]?.planned.orEmpty().keys)
+        for (waiter in demands) if (waiter.use == PieceUse.PREVIEW && waiter.ref.probeBudgetId == id) {
+            add(waiter.key.index)
+        }
+    }
+
+    /** Current prioritized/timed target pieces with their track role and deadline, for diagnostics. */
+    fun targetPieceSnapshots(): List<Triple<Int, PieceTrackRole, Int?>> =
+        prioritized.sorted().map { piece ->
+            Triple(piece, pieceRoles[piece] ?: PieceTrackRole.UNKNOWN, active[piece])
+        }
+
+    fun roleForPiece(piece: Int): PieceTrackRole = pieceRoles[piece] ?: PieceTrackRole.UNKNOWN
+
     fun firstPreviewGap(ref: Long, isVerified: (Int) -> Boolean): Int? =
         previewJobs[ref]?.planned?.keys?.firstOrNull { !isVerified(it) }
+
     fun requestedRanges(): List<PieceRequestRange> = buildList {
         for (piece in prioritized.sorted()) {
             val deadline = active[piece]
@@ -180,6 +286,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
             } else add(PieceRequestRange(piece..piece, priority, deadline?.let { it..it }))
         }
     }
+
     fun focusGraceExpired(nowNs: Long) = focusUntilNs?.let { nowNs - it >= 0 } == true
     fun previewChargedBytes(id: Long): Long = previewJobs[id]?.used ?: 0L
     fun previewBudgetExhausted(id: Long): Boolean = previewJobs[id]?.let { it.exhausted || it.rejectedRead } == true
@@ -196,37 +303,72 @@ internal class PieceScheduler(private val pieceLength: Int) {
     ) {
         val next = mutableMapOf<Int, Int>()
         val preferred = mutableSetOf<Int>()
+        val roles = mutableMapOf<Int, PieceTrackRole>()
         val verified = mutableMapOf<Int, Boolean>()
         val uses = mutableSetOf<PieceUse>()
         fun missing(piece: Int) = piece <= lastMissingPiece && !verified.getOrPut(piece) { isVerified(piece) }
-        fun prefer(piece: Int) {
-            if (missing(piece)) preferred.add(piece)
+        fun recordRole(piece: Int, role: PieceTrackRole) {
+            val existing = roles[piece]
+            if (existing == null || existing == PieceTrackRole.UNKNOWN ||
+                (existing == PieceTrackRole.PROBE && role != PieceTrackRole.UNKNOWN)
+            ) {
+                roles[piece] = role
+            }
         }
-        fun add(piece: Int, delay: Int, use: PieceUse) {
+        fun prefer(piece: Int, role: PieceTrackRole = PieceTrackRole.UNKNOWN) {
+            if (missing(piece)) {
+                preferred.add(piece)
+                recordRole(piece, role)
+            }
+        }
+        fun add(piece: Int, delay: Int, use: PieceUse, role: PieceTrackRole = PieceTrackRole.UNKNOWN) {
             if (missing(piece)) {
                 preferred.add(piece)
                 next.merge(piece, delay, ::minOf)
                 uses.add(use)
+                recordRole(piece, role)
             }
         }
         if (allowNetwork) {
+            // Tier 1: currently blocked read waiters first so they always hold urgent deadline 0.
+            for (waiter in demands) {
+                if (waiter.use == PieceUse.PREVIEW || waiter.use == PieceUse.VERIFIED_ONLY) continue
+                val window = playbackWindows[waiter.ref.probeBudgetId]
+                if (window != null && waiter.seekGeneration < window.generation) continue
+                val piece = waiter.key.index
+                val role = if (waiter.use == PieceUse.PROBE) PieceTrackRole.PROBE
+                else window?.dualPlan?.let { roleInPlan(it, piece) } ?: PieceTrackRole.UNKNOWN
+                if (window != null && waiter.use == PieceUse.PLAYBACK && window.dualPlan == null) {
+                    prefer(piece, role)
+                } else {
+                    add(piece, if (waiter.use == PieceUse.PLAYBACK && window?.dualPlan == null) 1_000 else 0, waiter.use, role)
+                }
+            }
+
             for (window in playbackWindows.values) {
                 val last = minOf(window.last, lastMissingPiece)
                 for (range in window.startup ?: window.bookends) {
-                    for (piece in range) prefer(piece)
-                    if (window.startup != null && window.head == null && window.hint == null) {
-                        range.firstOrNull(::missing)?.let { add(it, 0, PieceUse.PROBE) }
+                    for (piece in range) prefer(piece, PieceTrackRole.PROBE)
+                    if (window.startup != null && window.head == null && window.hint == null && window.dualPlan == null) {
+                        range.firstOrNull(::missing)?.let { add(it, 0, PieceUse.PROBE, PieceTrackRole.PROBE) }
                     }
                 }
                 window.keyframe?.let {
-                    if (missing(it)) add(it, 0, PieceUse.PLAYBACK) else window.keyframe = null
+                    if (missing(it)) add(it, 0, PieceUse.PLAYBACK, PieceTrackRole.VIDEO) else window.keyframe = null
                 }
+
+                val dual = window.dualPlan
+                if (dual != null) {
+                    applyDualTrackWindow(window, dual, last, ::missing, ::prefer, ::add)
+                    continue
+                }
+
                 window.hint?.let { hint ->
                     val miss = (hint..last).firstOrNull(::missing)
                     if (miss != null) {
                         val near = maxOf(window.first, hint - 1)..minOf(last.toLong(), hint.toLong() + 1).toInt()
-                        if (miss in near) near.forEach(::prefer)
-                        add(miss, playbackDeadlineMs(miss - hint, pieceLength, window.bitrate), PieceUse.PLAYBACK)
+                        if (miss in near) near.forEach { prefer(it, PieceTrackRole.VIDEO) }
+                        add(miss, playbackDeadlineMs(miss - hint, pieceLength, window.bitrate), PieceUse.PLAYBACK, PieceTrackRole.VIDEO)
                     }
                 }
                 window.head?.let { head ->
@@ -237,44 +379,14 @@ internal class PieceScheduler(private val pieceLength: Int) {
                     window.firstGap = pieces.firstOrNull() ?: (last.toLong() + 1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                     pieces.forEachIndexed { index, piece ->
                         if (index < 3) {
-                            add(piece, playbackDeadlineMs(piece - head.first, pieceLength, window.bitrate), PieceUse.PLAYBACK)
-                        } else prefer(piece)
+                            add(piece, playbackDeadlineMs(piece - head.first, pieceLength, window.bitrate), PieceUse.PLAYBACK, PieceTrackRole.VIDEO)
+                        } else prefer(piece, PieceTrackRole.VIDEO)
                     }
                 }
             }
-            for (waiter in demands) {
-                if (waiter.use == PieceUse.PREVIEW || waiter.use == PieceUse.VERIFIED_ONLY) continue
-                val window = playbackWindows[waiter.ref.probeBudgetId]
-                if (window != null && waiter.seekGeneration < window.generation) continue
-                if (window != null && waiter.use == PieceUse.PLAYBACK) {
-                    prefer(waiter.key.index)
-                } else add(waiter.key.index, if (waiter.use == PieceUse.PLAYBACK) 1_000 else 0, waiter.use)
-            }
+
             for ((id, budget) in previewJobs) {
-                budget.waitingForPlan = false
-                budget.exhausted = false
-                if (nowNs - budget.expiresNs >= 0) continue
-                val reads = demands.filter { it.use == PieceUse.PREVIEW && it.ref.probeBudgetId == id }
-                    .map { it.key.index }.filter(::missing)
-                val planned = budget.planned.filterKeys(::missing)
-                val single = budget.limit != null && pieceLength >= 8 * 1024 * 1024
-                if (budget.outstanding?.let { it !in planned && it !in reads } == true) budget.outstanding = null
-                for (piece in reads) {
-                    if (single && budget.outstanding != null && budget.outstanding != piece) continue
-                    if (single) budget.outstanding = piece
-                    add(piece, 0, PieceUse.PREVIEW)
-                }
-                for ((index, entry) in planned.entries.withIndex()) {
-                    val (piece, size) = entry
-                    if (single && budget.outstanding != null && budget.outstanding != piece) continue
-                    if (!budget.charge(piece, size)) {
-                        budget.exhausted = true
-                        continue
-                    }
-                    if (single) budget.outstanding = piece
-                    budget.waitingForPlan = true
-                    add(piece, deadline(index), PieceUse.PREVIEW)
-                }
+                applyPreviewJob(id, budget, nowNs, ::missing, ::add)
             }
         } else {
             previewJobs.values.forEach { it.waitingForPlan = false }
@@ -289,11 +401,193 @@ internal class PieceScheduler(private val pieceLength: Int) {
         focusUses = uses
         for (piece in active.keys - next.keys) update(piece, null)
         applyPriorities(focused, preferred, force)
-        for ((piece, delay) in next) {
-            if (force || active[piece] != delay) update(piece, delay)
+        // Quantize / diff deadlines so minor polling drift does not reset libtorrent piece deadlines every tick.
+        val committed = mutableMapOf<Int, Int>()
+        for ((piece, rawDelay) in next) {
+            val prev = active[piece]
+            val shouldUpdate = force || prev == null || rawDelay == 0 && prev != 0 ||
+                (rawDelay > 0 && abs(rawDelay - prev) >= DEADLINE_DIFF_THRESHOLD_MS)
+            val chosen = if (shouldUpdate) rawDelay else prev!!
+            if (shouldUpdate) update(piece, chosen)
+            committed[piece] = chosen
         }
-        active = next
+        active = committed
         prioritized = preferred
+        pieceRoles = roles
+    }
+
+    private fun applyDualTrackWindow(
+        window: PlaybackWindow,
+        plan: DualTrackPlan,
+        last: Int,
+        missing: (Int) -> Boolean,
+        prefer: (Int, PieceTrackRole) -> Unit,
+        add: (Int, Int, PieceUse, PieceTrackRole) -> Unit,
+    ) {
+        // Supplemental actual GET reads get urgent deadline 0 without crowding out the dual plan.
+        for (piece in window.supplementalReads) {
+            if (piece in window.first..last && missing(piece)) {
+                add(piece, 0, PieceUse.PLAYBACK, roleInPlan(plan, piece))
+            }
+        }
+
+        val videoMissing = plan.videoPieces.filter { it.piece in window.first..last && missing(it.piece) }
+        val audioMissing = plan.audioPieces.filter { it.piece in window.first..last && missing(it.piece) }
+        val videoUrgent = videoMissing.filter { it.urgent }
+        val audioUrgent = audioMissing.filter { it.urgent }
+
+        // Guarantee urgent deadline quota for BOTH tracks whenever both have gaps.
+        val maxTimed = MAX_TIMED_DUAL_PIECES
+        val (videoQuota, audioQuota) = when {
+            videoUrgent.isNotEmpty() && audioUrgent.isNotEmpty() -> {
+                val half = maxTimed / 2
+                val vNeed = minOf(videoUrgent.size, half)
+                val aNeed = minOf(audioUrgent.size, half)
+                val rem = maxTimed - vNeed - aNeed
+                val vExtra = minOf(videoUrgent.size - vNeed, rem)
+                val aExtra = minOf(audioUrgent.size - aNeed, rem - vExtra)
+                (vNeed + vExtra) to (aNeed + aExtra)
+            }
+            videoUrgent.isNotEmpty() -> minOf(videoUrgent.size, maxTimed) to 0
+            audioUrgent.isNotEmpty() -> 0 to minOf(audioUrgent.size, maxTimed)
+            else -> 0 to 0
+        }
+
+        val maxPrefetchPieces = maxOf(4, (DUAL_MAX_PREFETCH_BYTES / pieceLength).toInt())
+        var prefetchedCount = 0
+
+        videoUrgent.forEachIndexed { idx, need ->
+            val dl = quantizeDeadline(need.neededInMs)
+            if (idx < videoQuota) {
+                add(need.piece, dl, PieceUse.PLAYBACK, PieceTrackRole.VIDEO)
+                prefetchedCount++
+            } else if (!plan.paused && prefetchedCount < maxPrefetchPieces) {
+                prefer(need.piece, PieceTrackRole.VIDEO)
+                prefetchedCount++
+            }
+        }
+        audioUrgent.forEachIndexed { idx, need ->
+            val dl = quantizeDeadline(need.neededInMs)
+            if (idx < audioQuota) {
+                add(need.piece, dl, PieceUse.PLAYBACK, PieceTrackRole.AUDIO)
+                prefetchedCount++
+            } else if (!plan.paused && prefetchedCount < maxPrefetchPieces) {
+                prefer(need.piece, PieceTrackRole.AUDIO)
+                prefetchedCount++
+            }
+        }
+
+        // Tier 3 (10..30s prefetch): stopped while paused.
+        if (!plan.paused) {
+            val videoPrefetch = videoMissing.filterNot { it.urgent }
+            val audioPrefetch = audioMissing.filterNot { it.urgent }
+            var vi = 0
+            var ai = 0
+            while (prefetchedCount < maxPrefetchPieces && (vi < videoPrefetch.size || ai < audioPrefetch.size)) {
+                if (ai < audioPrefetch.size) {
+                    prefer(audioPrefetch[ai++].piece, PieceTrackRole.AUDIO)
+                    prefetchedCount++
+                }
+                if (prefetchedCount < maxPrefetchPieces && vi < videoPrefetch.size) {
+                    prefer(videoPrefetch[vi++].piece, PieceTrackRole.VIDEO)
+                    prefetchedCount++
+                }
+            }
+        }
+    }
+
+    private fun applyPreviewJob(
+        id: Long,
+        budget: Budget,
+        nowNs: Long,
+        missing: (Int) -> Boolean,
+        add: (Int, Int, PieceUse, PieceTrackRole) -> Unit,
+    ) {
+        budget.waitingForPlan = false
+        budget.exhausted = false
+        if (nowNs - budget.expiresNs >= 0) return
+        val reads = demands.filter { it.use == PieceUse.PREVIEW && it.ref.probeBudgetId == id }
+            .map { it.key.index }.filter(missing)
+        val single = budget.limit != null && pieceLength >= 8 * 1024 * 1024
+        val plannedKeys = budget.planned.keys.filterTo(linkedSetOf(), missing)
+        if (budget.outstanding?.let { it !in plannedKeys && it !in reads } == true) budget.outstanding = null
+
+        for (piece in reads) {
+            if (single && budget.outstanding != null && budget.outstanding != piece) continue
+            if (single) budget.outstanding = piece
+            add(piece, 0, PieceUse.PREVIEW, PieceTrackRole.PREVIEW)
+        }
+
+        if (budget.slotPlans.isNotEmpty()) {
+            // Slot-aware rolling scheduling: prioritize slot 0 and fewest-missing-piece slots,
+            // keeping at most ROLLING_PREVIEW_SLOTS (3) missing slot targets active at once.
+            val missingSlots = budget.slotPlans.mapNotNull { slot ->
+                val missPrimary = slot.plannedPieces.filter(missing)
+                if (missPrimary.isEmpty()) null else slot to missPrimary
+            }.sortedWith(
+                compareBy<Pair<PreviewSlotPlan, List<Int>>> { it.first.slotIndex != 0 }
+                    .thenBy { it.second.size }
+                    .thenBy { it.first.slotIndex },
+            )
+
+            val activeRolling = missingSlots.take(ROLLING_PREVIEW_SLOTS)
+            var deadlineIdx = 0
+            for ((_, missPieces) in activeRolling) {
+                for (piece in missPieces) {
+                    if (single && budget.outstanding != null && budget.outstanding != piece) continue
+                    val size = budget.pieceSizes[piece] ?: pieceLength
+                    if (!budget.charge(piece, size)) {
+                        budget.exhausted = true
+                        continue
+                    }
+                    if (single) budget.outstanding = piece
+                    budget.waitingForPlan = true
+                    add(piece, deadline(deadlineIdx++), PieceUse.PREVIEW, PieceTrackRole.PREVIEW)
+                }
+            }
+            // Only schedule speculative fallback neighbors if NO primary missing pieces exist.
+            if (activeRolling.isEmpty()) {
+                val speculative = budget.slotPlans.flatMap { it.speculativePieces }.distinct().filter(missing).take(2)
+                for (piece in speculative) {
+                    if (single && budget.outstanding != null && budget.outstanding != piece) continue
+                    val size = budget.pieceSizes[piece] ?: pieceLength
+                    if (!budget.charge(piece, size)) {
+                        budget.exhausted = true
+                        continue
+                    }
+                    if (single) budget.outstanding = piece
+                    budget.waitingForPlan = true
+                    add(piece, deadline(deadlineIdx++), PieceUse.PREVIEW, PieceTrackRole.PREVIEW)
+                }
+            }
+            return
+        }
+
+        // Legacy flat planPreview path (used for headTail startup ranges and existing tests).
+        val planned = budget.planned.filterKeys(missing)
+        for ((index, entry) in planned.entries.withIndex()) {
+            val (piece, size) = entry
+            if (single && budget.outstanding != null && budget.outstanding != piece) continue
+            if (!budget.charge(piece, size)) {
+                budget.exhausted = true
+                continue
+            }
+            if (single) budget.outstanding = piece
+            budget.waitingForPlan = true
+            val role = if (piece in budget.headTailPieces) PieceTrackRole.PROBE else PieceTrackRole.PREVIEW
+            add(piece, deadline(index), PieceUse.PREVIEW, role)
+        }
+    }
+
+    private fun roleInPlan(plan: DualTrackPlan, piece: Int): PieceTrackRole = when {
+        plan.audioPieces.any { it.piece == piece } -> PieceTrackRole.AUDIO
+        plan.videoPieces.any { it.piece == piece } -> PieceTrackRole.VIDEO
+        else -> PieceTrackRole.UNKNOWN
+    }
+
+    private fun quantizeDeadline(rawMs: Int): Int {
+        if (rawMs <= 0) return 0
+        return ((rawMs + 250) / 500) * 500
     }
 
     private fun deadline(index: Int) = when (index) {
@@ -302,6 +596,13 @@ internal class PieceScheduler(private val pieceLength: Int) {
         2 -> 200
         3 -> 350
         else -> 500
+    }
+
+    internal companion object {
+        const val ROLLING_PREVIEW_SLOTS = 3
+        const val MAX_TIMED_DUAL_PIECES = 10
+        const val MAX_SUPPLEMENTAL_READS = 4
+        const val DEADLINE_DIFF_THRESHOLD_MS = 500
     }
 }
 

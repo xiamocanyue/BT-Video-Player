@@ -1,0 +1,55 @@
+package com.btplayer.app.ui
+
+import com.btplayer.app.ui.browser.*
+import java.net.InetAddress
+
+class BrowserLinksTest {
+    fun browserRejectsUnsafeRoutesAndEncodesTemplateQueries() {
+        listOf("file:///sdcard/file", "http://example.org/", "intent://example.org/",
+            "https://localhost/", "https://10.0.0.1/", "https://127.1/", "https://0x7f000001/",
+            "https://[::1]/", "https://host.local/", "https://user@domain.org/",
+            "https://good.example\\@evil.example/", "https:///good.example/").forEach {
+            check(browserUrl(it) == null) { it }
+        }
+        listOf("https://{keyword}.example/", "https://example.org/search",
+            "https://example.org/?q={keyword}&x={keyword}", "https://example.org/#{keyword}",
+            "https://example.org/?t=1&x={keyword}#bad").forEach {
+            check(browserTemplate(it, "test") == null)
+        }
+        val text = "一 +/#?&=abc%"
+        val target = checkNotNull(browserTemplate("https://example.org/search?q={keyword}", text))
+        check(target.queryParameter("q") == text && target.querySize == 1 && target.fragment == null)
+        check(browserTemplate("https://example.org/{keyword}", "..") == null)
+        check(browserTemplate("https://example.org/{keyword}", text)?.pathSegments == listOf(text))
+        check(DEFAULT_BROWSER_TEMPLATES.size >= 15)
+        DEFAULT_BROWSER_TEMPLATES.forEach { site ->
+            check(browserTemplate(site.path, "test") != null) { "Invalid default template: ${site.name}" }
+            check(browserTemplateOrOrigin(site.path, "") != null) { "Invalid default origin: ${site.name}" }
+        }
+    }
+
+    fun browserLimitsAndCanonicalizesSharedLinks() {
+        val hash = "ab".repeat(20)
+        val magnet = "magnet:?xt=urn:btih:$hash"
+        val extended = "$magnet&dn=Title&tr=http%3A%2F%2Flocalhost&x.pe=example.org:80&ws=https://example.org/"
+        check(browserLink(extended)?.link == magnet)
+        check(browserLink(extended)?.title == "Title")
+        check(browserLink("magnet:?dn=invalid") == null)
+        check(browserLink("https://127.0.0.1/test.torrent") == null)
+        check(browserLink("https://example.org/test.torrent?t=abc")?.isTorrent == true)
+        check(browserLink("https://example.org/test.torrent.html") == null)
+        check(sharedBrowserLinks("$extended\n$magnet").single().link == magnet)
+        check(sharedBrowserLinks("x".repeat(MAX_BROWSER_TEXT + 1)).isEmpty())
+        val many = (1..100).joinToString("\n") { it.toString().padStart(40, '0') }
+        check(sharedBrowserLinks(many).size == MAX_BROWSER_LINKS)
+    }
+
+    fun browserAllowsVpnFakeIpAndBlocksLocalLanAddresses() {
+        check(!isForbiddenBrowserAddress(InetAddress.getByName("1.1.1.1")))
+        check(!isForbiddenBrowserAddress(InetAddress.getByName("198.18.0.42"))) // Clash/V2Ray Fake-IP
+        check(!isForbiddenBrowserAddress(InetAddress.getByName("198.19.255.1")))
+        listOf("127.0.0.1", "10.0.0.1", "172.16.0.1", "192.168.1.1", "169.254.1.1", "0.0.0.0", "::1", "fc00::1", "fe80::1").forEach { ip ->
+            check(isForbiddenBrowserAddress(InetAddress.getByName(ip))) { "Should block local/LAN IP: $ip" }
+        }
+    }
+}

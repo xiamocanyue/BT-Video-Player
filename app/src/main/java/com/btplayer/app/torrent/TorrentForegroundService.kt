@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.btplayer.app.BtPlayerApp
 import com.btplayer.app.MainActivity
 import com.btplayer.app.engine.bt.DownloadActivity
+import com.btplayer.app.engine.bt.BatchResumeFailure
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,8 @@ class TorrentForegroundService : Service() {
                 action()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: BatchResumeFailure) {
+                // Keep the service alive for the downloads that resumed successfully.
             } catch (_: Exception) {
                 updateLocks(false, false)
                 stopSelf()

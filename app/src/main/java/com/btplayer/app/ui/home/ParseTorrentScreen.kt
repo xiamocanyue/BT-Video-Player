@@ -560,7 +560,7 @@ fun ParseTorrentScreen(
 }
 
 @Composable
-private fun ParseDiagnosticsCard(
+internal fun ParseDiagnosticsCard(
     diagnostics: ParseDiagnostics,
     loading: Boolean,
     errorText: String?,
@@ -640,9 +640,9 @@ private fun MetricPill(label: String, value: String) {
     }
 }
 
-private fun isVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in videoExts
-private fun isImage(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in imageExts
-private fun isSubtitle(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in subtitleExts
+internal fun isVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in videoExts
+internal fun isImage(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in imageExts
+internal fun isSubtitle(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in subtitleExts
 
 internal fun defaultSelectFiles(files: List<TorrentFileLayout>): Set<Int> {
     val nonPadding = files.filterNot { it.isPadding }

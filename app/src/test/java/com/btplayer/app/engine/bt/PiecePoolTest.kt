@@ -5,6 +5,16 @@ import com.btplayer.app.engine.assertEquals
 class PiecePoolTest {
     private val pool = PiecePool()
 
+    fun recyclesOnlyEvictedMatchingIdleBuffer() {
+        val first = complete(0)
+        val busy = reserve(1, MIB)
+        val next = reserve(2, MIB)
+        check(first.bytes === next.bytes && busy.bytes !== next.bytes)
+        check(next.actualSize == null && key(0) !in pool.slots)
+        check(pool.takeAlertTarget(first.readKey) == null)
+        check(pool.takeAlertTarget(next.readKey) === next.bytes)
+    }
+
     fun reusesMostRecentlyReleasedPiece() {
         val recent = complete(0)
         complete(1)

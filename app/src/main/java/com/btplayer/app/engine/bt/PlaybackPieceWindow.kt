@@ -1,5 +1,26 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.PieceTrackRole
+import com.btplayer.app.engine.player.ContainerMediaIndex
+import com.btplayer.app.engine.player.ContainerTrackIndex
+
+internal data class TrackPieceNeed(
+    val piece: Int,
+    val role: PieceTrackRole,
+    val neededInMs: Int,
+    val urgent: Boolean,
+)
+
+internal data class DualTrackPlan(
+    val generation: Long,
+    val epoch: Long,
+    val positionMs: Long,
+    val videoPieces: List<TrackPieceNeed>,
+    val audioPieces: List<TrackPieceNeed>,
+    val estimated: Boolean = false,
+    val paused: Boolean = false,
+)
+
 internal fun videoBookends(fileOffset: Long, size: Long, pieceLength: Int): List<IntRange> {
     if (size == 0L) return emptyList()
     val bytes = minOf(size, maxOf(pieceLength.toLong(), 4L * 1024 * 1024))
@@ -16,6 +37,10 @@ internal fun videoStartupRanges(
     if (fallback.isEmpty()) return fallback
     val bytes = index ?: probe
     if (bytes == null) return fallback
+    // Bound speculative scheduling before allocating a list of every missing piece.
+    if (bytes.isEmpty() || bytes.first < 0 || bytes.last >= size ||
+        bytes.last - bytes.first >= 12L * 1024 * 1024
+    ) return fallback
     val required = PieceLocation.map(fileOffset, bytes.first, pieceLength).index..
         PieceLocation.map(fileOffset, bytes.last, pieceLength).index
     val base = if (index == null) fallback else listOf(fallback.first())
@@ -53,3 +78,92 @@ internal fun playbackDeadlineMs(piecesAhead: Int, pieceLength: Int, bitrateBitsP
     return (piecesAhead.toDouble() * pieceLength * 8_000 / bitrate)
         .coerceIn(1_000.0, Int.MAX_VALUE.toDouble()).toInt()
 }
+
+/**
+ * Builds a dual-track (video + selected audio) time-based prefetch plan from [mediaIndex].
+ *
+ * - Urgent horizon (`[positionMs, positionMs + urgentHorizonMs]`): prioritized with tight deadlines for BOTH tracks.
+ * - Prefetch horizon (`(urgentHorizonMs, prefetchHorizonMs]`): prefetched without flooding urgent deadlines;
+ *   skipped when [paused] is true to stop remote expansion.
+ * - Never includes gap pieces between video and audio byte regions.
+ */
+internal fun buildDualTrackPlan(
+    mediaIndex: ContainerMediaIndex,
+    fileOffset: Long,
+    fileSize: Long,
+    pieceLength: Int,
+    positionMs: Long,
+    generation: Long,
+    epoch: Long,
+    audioTrackId: Int? = null,
+    audioTrackOrdinal: Int = 0,
+    audioConfirmed: Boolean = true,
+    paused: Boolean = false,
+    urgentHorizonMs: Long = DUAL_URGENT_HORIZON_MS,
+    prefetchHorizonMs: Long = DUAL_PREFETCH_HORIZON_MS,
+    maxPrefetchBytes: Long = DUAL_MAX_PREFETCH_BYTES,
+): DualTrackPlan? {
+    val video = mediaIndex.primaryVideo ?: return null
+    if (fileSize <= 0L || pieceLength <= 0) return null
+    val clampedPos = positionMs.coerceAtLeast(0L)
+    val horizonMs = if (paused) minOf(urgentHorizonMs, PAUSED_HORIZON_MS) else prefetchHorizonMs
+    val maxPieces = maxOf(6, (maxPrefetchBytes / pieceLength).toInt())
+
+    fun collectTrackNeeds(
+        track: ContainerTrackIndex,
+        role: PieceTrackRole,
+        includeLeadingKeyframe: Boolean,
+        pieceBudget: Int,
+    ): List<TrackPieceNeed> {
+        val windows = track.byteRangesForWindow(clampedPos, clampedPos + horizonMs, includeLeadingKeyframe)
+        if (windows.isEmpty()) return emptyList()
+        val earliestByPiece = linkedMapOf<Int, Pair<Int, Boolean>>()
+        for (w in windows) {
+            val startOff = w.byteOffset.coerceIn(0L, fileSize - 1L)
+            val endOff = (startOff + w.byteLength.coerceAtLeast(1L) - 1L).coerceIn(startOff, fileSize - 1L)
+            val firstPiece = PieceLocation.map(fileOffset, startOff, pieceLength).index
+            val lastPiece = PieceLocation.map(fileOffset, endOff, pieceLength).index
+            val relMs = (w.timeRangeMs.first - clampedPos).coerceIn(0L, 60_000L).toInt()
+            val isUrgent = relMs <= urgentHorizonMs
+            for (p in firstPiece..lastPiece) {
+                val existing = earliestByPiece[p]
+                if (existing == null) {
+                    if (earliestByPiece.size >= pieceBudget) break
+                    earliestByPiece[p] = relMs to isUrgent
+                } else {
+                    val bestMs = minOf(existing.first, relMs)
+                    earliestByPiece[p] = bestMs to (existing.second || isUrgent)
+                }
+            }
+            if (earliestByPiece.size >= pieceBudget) break
+        }
+        return earliestByPiece.entries.map { (piece, info) ->
+            TrackPieceNeed(piece, role, info.first, info.second)
+        }
+    }
+
+    val audio = mediaIndex.audioTrack(audioTrackId, audioTrackOrdinal)
+    // Reserve enough piece slots for audio even when video is large so audio never gets squeezed out.
+    val audioBudget = if (audio != null) maxOf(6, maxPieces / 3) else 0
+    val videoBudget = (maxPieces - audioBudget).coerceAtLeast(4)
+    val videoNeeds = collectTrackNeeds(video, PieceTrackRole.VIDEO, includeLeadingKeyframe = true, pieceBudget = videoBudget)
+    val audioNeeds = audio?.let {
+        collectTrackNeeds(it, PieceTrackRole.AUDIO, includeLeadingKeyframe = false, pieceBudget = audioBudget)
+    }.orEmpty()
+    if (videoNeeds.isEmpty() && audioNeeds.isEmpty()) return null
+    val estimated = !mediaIndex.exact || (audio != null && !audioConfirmed)
+    return DualTrackPlan(
+        generation = generation,
+        epoch = epoch,
+        positionMs = clampedPos,
+        videoPieces = videoNeeds,
+        audioPieces = audioNeeds,
+        estimated = estimated,
+        paused = paused,
+    )
+}
+
+internal const val DUAL_URGENT_HORIZON_MS = 10_000L
+internal const val DUAL_PREFETCH_HORIZON_MS = 30_000L
+internal const val PAUSED_HORIZON_MS = 3_000L
+internal const val DUAL_MAX_PREFETCH_BYTES = 32L * 1024 * 1024

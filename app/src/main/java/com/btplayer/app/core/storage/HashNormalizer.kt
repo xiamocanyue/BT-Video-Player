@@ -45,8 +45,11 @@ object HashNormalizer {
                     val previous = aliases.put(alias.hashKind, alias)
                     require(previous == null || previous == alias) { "Conflicting magnet hashes" }
                 }
-                "dn" -> if (displayName == null) displayName = decode(value, spacesForPlus = true)
-                    .takeIf { it.isNotBlank() }
+                "dn" -> if (displayName == null) displayName = try {
+                    decode(value, spacesForPlus = true).takeIf { it.isNotBlank() }
+                } catch (_: IllegalArgumentException) {
+                    null // A broken optional name must not discard the swarm or its trackers.
+                }
                 "tr" -> decode(value).takeIf { it.isNotBlank() }?.let(trackers::add)
                 "ws" -> if (webSeeds.size < MAX_WEB_SEEDS) parseWebSeed(value)?.let(webSeeds::add)
                 "x.pe" -> if (peerHints.size < MAX_PEER_HINTS) parsePeer(value)?.let(peerHints::add)

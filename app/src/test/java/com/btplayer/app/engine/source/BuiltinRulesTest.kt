@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.source
 
 import com.btplayer.app.core.diagnostics.CrashLog
+import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.data.db.SourceRuleDao
@@ -21,11 +22,98 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 
 class BuiltinRulesTest {
+    fun emptyLookupsRetryAndMirrorChangesBypassTheOldCache() = runBlocking {
+        val ruleName = "jackett-thepiratebay.json"
+        val pack = readBuiltins(builtinFiles().filterKeys { it == ruleName })
+        val rule = pack.rules.values.single()
+        val queries = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val variants = workCodeQueries("ABC-123")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val body = if (request.url.encodedPath == "/") "mirror" else {
+                queries.add(request.url.host)
+                val hash = if (request.url.host == "mirror.example") "b".repeat(40) else "a".repeat(40)
+                if (queries.size <= variants.size) "[]" else """[{"name":"[ABC-123]","info_hash":"$hash"}]"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(body.toResponseBody()).build()
+        }.build()
+        val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
+        val mirrors = SourceMirrors(network, object : MirrorStore {
+            override val states = MutableStateFlow<Map<String, MirrorState>>(emptyMap())
+            override suspend fun save(key: String, value: MirrorState) { states.value += key to value }
+        })
+        try {
+            withCatalog(builtinPack = { pack }) { catalog ->
+                val service = DiscoverService(catalog, network, mirrors)
+                val code = service.search("[abc123].mp4", 1).last().interpretedCode!!
+                check(service.magnetsForCode(code).last().magnets.isEmpty())
+                repeat(2) {
+                    assertEquals("A".repeat(40), service.magnetsForCode(code).last().magnets.single().infoHash)
+                }
+                assertEquals(variants.size + 1, queries.size)
+                check(mirrors.overrideOrigin(rule, "https://mirror.example/") is SourceResult.Success)
+                assertEquals("B".repeat(40), service.magnetsForCode(code).last().magnets.single().infoHash)
+                assertEquals(List(variants.size + 1) { "apibay.org" } + "mirror.example", queries.toList())
+            }
+        } finally {
+            client.dispatcher.executorService.shutdownNow()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    fun keywordAndVariantLookupsKeepPerSourcePagination() = runBlocking {
+        val pack = readBuiltins(builtinFiles().filterKeys { it == "jackett-sukebeinyaasi.json" })
+        val requests = java.util.concurrent.CopyOnWriteArrayList<Pair<String, String>>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val q = requireNotNull(request.url.queryParameter("q"))
+            val p = requireNotNull(request.url.queryParameter("p"))
+            requests += q to p
+            val hash = (if (p == "1") "a" else "b").repeat(40)
+            val name = if (q == "ABC-123") "ABC-1234" else q
+            val body = """<table><tr class="default"><td></td><td><a>$name</a></td>
+                <td><a href="magnet:?xt=urn:btih:$hash">download</a></td></tr></table>""" +
+                if (p == "1") """<div class="pagination"><a rel="next">2</a></div>""" else ""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(body.toResponseBody()).build()
+        }.build()
+        val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
+        val mirrors = SourceMirrors(network, object : MirrorStore {
+            override val states = MutableStateFlow<Map<String, MirrorState>>(emptyMap())
+            override suspend fun save(key: String, value: MirrorState) { states.value += key to value }
+        })
+        try {
+            withCatalog(builtinPack = { pack }) { catalog ->
+                val service = DiscoverService(catalog, network, mirrors)
+                assertEquals("测试 搜索", service.searchMagnets("测试 搜索").last().magnets.single().title)
+                val first = service.searchMagnets("ABC-123").last()
+                assertEquals("ABC123", first.magnets.single().title)
+                val second = service.searchMagnets("ABC-123", first.next).last()
+                assertEquals("B".repeat(40), second.magnets.single().infoHash)
+                check(second.next.isEmpty())
+                assertEquals(listOf("测试 搜索" to "1", "ABC-123" to "1", "ABC123" to "1", "ABC123" to "2"),
+                    requests.toList())
+                val literal = service.searchMagnets("Dune 2024", literal = true).last()
+                assertEquals("Dune 2024", literal.magnets.single().title)
+                assertEquals("Dune 2024" to "1", requests.last())
+            }
+        } finally {
+            client.dispatcher.executorService.shutdownNow()
+            client.connectionPool.evictAll()
+        }
+    }
+
     fun everyBuiltinFilePassesRuntimeValidation() {
         val files = builtinFiles()
         val pack = readBuiltins(files)

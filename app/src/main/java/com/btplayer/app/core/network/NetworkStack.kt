@@ -123,6 +123,19 @@ internal class NetworkStack private constructor(
         policy: SourceNetworkPolicy = SourceNetworkPolicy(),
         headers: Headers = Headers.Builder().build(),
         limitBytes: Int = 2 * 1024 * 1024,
+    ) = request(sourceId, url, policy, headers, limitBytes, null)
+
+    suspend fun post(
+        sourceId: String,
+        url: String,
+        policy: SourceNetworkPolicy,
+        headers: Headers,
+        body: RequestBody,
+    ) = request(sourceId, url, policy, headers, 2 * 1024 * 1024, body)
+
+    private suspend fun request(
+        sourceId: String, url: String, policy: SourceNetworkPolicy, headers: Headers,
+        limitBytes: Int, body: RequestBody?,
     ): SourceResult<SourceHttpResponse> {
         require(limitBytes in 1..8 * 1024 * 1024)
         val session = sessions.computeIfAbsent(sourceId) { SourceSession() }
@@ -132,7 +145,8 @@ internal class NetworkStack private constructor(
             try {
                 val origin = policy.url(url)
                 var request = Request.Builder().url(origin).headers(sourceRequestHeaders(headers))
-                    .removeHeader("Host").removeHeader("Proxy-Authorization").get().build()
+                    .removeHeader("Host").removeHeader("Proxy-Authorization")
+                    .apply { if (body != null) post(body) }.build()
                 val noCookies = testClient ?: clientFor(settings.first())
                 val sourceClient = session.client(noCookies)
                 var sentCrossOrigin = false
@@ -155,7 +169,7 @@ internal class NetworkStack private constructor(
                     if (response.status !in sourceRedirectCodes || location == null) {
                         return@withPermit SourceResult.Success(response)
                     }
-                    val next = redirectedSourceRequest(request, location, hops++, policy)
+                    val next = redirectedSourceRequest(request, location, hops++, policy, response.status)
                     sentCrossOrigin = sentCrossOrigin || !sameOrigin(request.url, next.url)
                     request = next
                 }

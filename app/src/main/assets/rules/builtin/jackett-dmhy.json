@@ -1,0 +1,49 @@
+{
+  "schema": 1,
+  "sourceId": "jackett/dmhy",
+  "revision": "e4d2bd7f416f-p231",
+  "name": "动漫花园",
+  "kinds": [
+    "magnet"
+  ],
+  "origin": {
+    "repo": "https://github.com/Jackett/Jackett",
+    "commit": "e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5",
+    "license": "GPL-2.0"
+  },
+  "domains": {
+    "candidates": [
+      "https://share.dmhy.org/"
+    ]
+  },
+  "access": {
+    "html": [
+      "OKHTTP"
+    ]
+  },
+  "endpoints": {
+    "search": {
+      "list": "magnets",
+      "path": "/topics/list/page/{page}?keyword={query}&sort_id=0&team_id=0&order=date-desc"
+    }
+  },
+  "lists": {
+    "magnets": {
+      "item": "table tbody tr:has(a[href^=\"magnet:?\"])",
+      "fields": {
+        "title": "a[href^=\"/topics/view/\"]",
+        "uri": {
+          "sel": "a[href^=\"magnet:?\"]",
+          "attr": "href"
+        },
+        "size": "td:nth-child(5)",
+        "seeders": "td:nth-child(6)",
+        "date": {
+          "sel": "td:nth-child(1) span",
+          "regex": "^([0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2})"
+        }
+      },
+      "hasMore": "a[href^=\"/topics/list/page/\"]:contains(下一頁)"
+    }
+  }
+}

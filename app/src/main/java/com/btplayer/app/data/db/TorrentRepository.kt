@@ -37,6 +37,8 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
     fun observeTorrents() = torrents.observeAll()
     fun observeHistory() = history.observeAll()
     suspend fun find(torrentId: String) = torrents.find(torrentId)
+    suspend fun findByHash(kind: HashKind, hashBytes: ByteArray): TorrentEntity? =
+        torrents.findAlias(kind, hashBytes)?.let { torrents.find(it.torrentId) }
     suspend fun aliases(torrentId: String) = torrents.aliases(torrentId)
     suspend fun files(torrentId: String) = torrents.files(torrentId)
     suspend fun findHistory(mediaKey: String) = history.find(mediaKey)
@@ -306,13 +308,15 @@ class TorrentRepository(private val db: BtPlayerDatabase) {
             deleted.storageIdentity()
         }
 
-    suspend fun prepareRedownload(identity: TorrentStorageIdentity, now: Long): TorrentStorageIdentity? =
+    suspend fun prepareRedownload(
+        identity: TorrentStorageIdentity, now: Long, intent: UserRunIntent,
+    ): TorrentStorageIdentity? =
         db.withTransaction {
             val current = findIdentity(identity) ?: return@withTransaction null
             if (current.lifecycle != TorrentLifecycle.DELETED || current.forgetRequested) return@withTransaction null
             torrents.update(current.copy(
                 lifecycle = if (current.metadataRef == null) TorrentLifecycle.ADDING else TorrentLifecycle.READY,
-                userRunIntent = UserRunIntent.RUN,
+                userRunIntent = intent,
                 updatedAt = now,
                 lastAccessAt = now,
             ))

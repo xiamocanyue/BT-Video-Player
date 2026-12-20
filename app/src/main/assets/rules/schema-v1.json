@@ -23,6 +23,7 @@
       "properties": {
         "candidates": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "string", "format": "uri"}},
         "allowHttp": {"type": "boolean", "default": false},
+        "probePath": {"$ref": "#/$defs/path"},
         "publishPage": {"type": ["string", "null"]},
         "signature": {
           "type": ["object", "null"], "required": ["path", "selector", "equals"], "additionalProperties": false,
@@ -49,7 +50,21 @@
       "propertyNames": {"enum": ["search", "detail", "actorSearch", "actorWorks"]},
       "additionalProperties": {
         "type": "object", "required": ["path"], "additionalProperties": false,
-        "properties": {"path": {"$ref": "#/$defs/path"}, "list": {"type": ["string", "null"]}, "format": {"$ref": "#/$defs/format"}, "fromMediaLink": {"type": "boolean", "default": false}}
+        "properties": {
+          "path": {"$ref": "#/$defs/path"},
+          "list": {"type": ["string", "null"]},
+          "format": {"$ref": "#/$defs/format"},
+          "fromMediaLink": {"type": "boolean", "default": false},
+          "method": {"enum": ["GET", "POST_JSON", "POST_FORM"], "default": "GET"},
+          "body": {
+            "type": "object", "maxProperties": 32,
+            "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
+            "additionalProperties": {"type": ["string", "number", "boolean"], "maxLength": 1024},
+            "description": "Flat search fields. A whole value can be {query}, {page}, {offset} or {limit}. Numeric pagination stays numeric in JSON."
+          },
+          "pageSize": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Enables {offset} from a 1-based page and {limit}."},
+          "magnetLink": {"$ref": "#/$defs/selector", "description": "HTML selector for a single same-origin detailUrl, loaded only on user action."}
+        }
       }
     },
     "lists": {"type": "object", "maxProperties": 32, "additionalProperties": {"$ref": "#/$defs/list"}},
@@ -79,7 +94,7 @@
   },
   "$defs": {
     "path": {"type": "string", "minLength": 1, "maxLength": 2048, "pattern": "^(?:\\{origin\\})?/(?!/)"},
-    "format": {"enum": ["html", "json"], "default": "html"},
+    "format": {"enum": ["html", "json", "xml", "rss"], "default": "html"},
     "list": {
       "type": "object", "required": ["item", "fields"], "additionalProperties": false,
       "properties": {

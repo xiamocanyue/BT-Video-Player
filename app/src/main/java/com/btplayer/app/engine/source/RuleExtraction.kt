@@ -6,6 +6,7 @@ import kotlinx.serialization.json.*
 import okhttp3.HttpUrl
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import org.jsoup.parser.Parser
 
 private const val MAX_ROWS = 500
 private val jsonSegment = Regex("""\.([A-Za-z0-9_-]+)|\[(\*|[0-9]{1,6})\]""")
@@ -94,6 +95,12 @@ internal class RuleDocument private constructor(val url: HttpUrl, val root: Rule
             val root = when (format) {
                 RuleFormat.HTML -> RuleNode.Html(Jsoup.parse(bounded, url.toString()))
                 RuleFormat.JSON -> RuleNode.Structured(Json.parseToJsonElement(bounded))
+                RuleFormat.XML, RuleFormat.RSS -> {
+                    // Use jsoup's non-fetching XML tree, never an external entity resolver.
+                    checkRule(!bounded.contains("<!DOCTYPE", true) && !bounded.contains("<!ENTITY", true),
+                        "XML 不允许声明文档类型或实体")
+                    RuleNode.Html(Jsoup.parse(bounded, url.toString(), Parser.xmlParser()))
+                }
             }
             return RuleDocument(url, root)
         }

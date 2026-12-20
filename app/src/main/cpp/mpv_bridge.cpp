@@ -291,7 +291,8 @@ extern "C" JNIEXPORT jint JNICALL JNI_FN(event)(JNIEnv *, jobject, jlong ref) {
             if (end->reason == 4 || end->error < 0) {
                 __android_log_print(ANDROID_LOG_WARN, TAG, "end-file reason=%d error=%s (%d)",
                     end->reason, api.error_string(end->error), end->error);
-                return -1;
+                // Negative mpv errors are disjoint from the non-negative event IDs.
+                return end->error < 0 ? end->error : -1;
             }
         }
         return event->event_id;

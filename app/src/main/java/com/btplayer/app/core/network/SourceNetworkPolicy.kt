@@ -14,6 +14,7 @@ internal class SourceRedirectLimit : IOException("重定向次数超过上限")
 internal data class SourceNetworkPolicy(
     val allowHttp: Boolean = false,
     val allowedHosts: Set<String>? = null,
+    val exactOrigin: HttpUrl? = null,
 ) {
     fun url(raw: String): HttpUrl {
         if ((!raw.startsWith("https://", true) && !raw.startsWith("http://", true)) ||
@@ -23,7 +24,8 @@ internal data class SourceNetworkPolicy(
 
     fun check(url: HttpUrl): HttpUrl {
         if ((!url.isHttps && !allowHttp) || url.username.isNotEmpty() || url.password.isNotEmpty() ||
-            (allowedHosts != null && url.host !in allowedHosts)) throw UnsafeSourceAddress()
+            (allowedHosts != null && url.host !in allowedHosts) ||
+            (exactOrigin != null && !sameOrigin(url, exactOrigin))) throw UnsafeSourceAddress()
         literalAddress(url.host)?.let { if (!isPublicAddress(it)) throw UnsafeSourceAddress() }
         return url
     }
@@ -104,10 +106,21 @@ internal fun sameOrigin(first: HttpUrl, second: HttpUrl): Boolean =
 
 internal fun redirectedSourceRequest(
     request: Request, location: String, hopsTaken: Int, policy: SourceNetworkPolicy,
+    status: Int = 302,
 ): Request {
     if (hopsTaken >= MAX_SOURCE_REDIRECTS) throw SourceRedirectLimit()
     val target = policy.check(request.url.resolve(location) ?: throw UnsafeSourceAddress())
     return request.newBuilder().url(target).apply {
+        if (request.method == "POST") {
+            // Never replay a search body to another origin, including a different mirror.
+            if (!sameOrigin(request.url, target)) throw UnsafeSourceAddress()
+            if (status != 307 && status != 308) {
+                get()
+                removeHeader("Content-Type")
+                removeHeader("Content-Length")
+                removeHeader("Transfer-Encoding")
+            }
+        }
         if (!sameOrigin(request.url, target)) {
             removeHeader("Cookie")
             removeHeader("Authorization")

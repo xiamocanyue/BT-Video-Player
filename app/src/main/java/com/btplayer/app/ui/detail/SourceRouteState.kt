@@ -1,6 +1,5 @@
 package com.btplayer.app.ui.detail
 
-import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.btplayer.app.core.model.ActorCandidate
@@ -9,10 +8,9 @@ import com.btplayer.app.core.model.shortMagnet
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.source.sortSourceMagnets
 import com.btplayer.app.ui.search.DiscoverPager
+import com.btplayer.app.ui.search.MagnetPager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -59,18 +57,17 @@ internal fun mergeRetriedMagnets(
 
 internal data class SourceDetailState(
     val detail: DetailResult? = null,
-    val magnets: MagnetPage? = null,
-    val retryAt: Map<String, Long> = emptyMap(),
-    val retrying: Set<String> = emptySet(),
     val code: String? = null,
+    val rawQuery: String? = null,
 )
 
-internal class MediaLookup(val ref: MediaRef?, val code: String?)
+internal class MediaLookup(val ref: MediaRef?, val code: String?, val rawQuery: String? = null)
 
 internal class MediaRouteViewModel(
     private val lookup: MediaLookup?,
     private val api: DiscoverApi,
 ) : ViewModel() {
+    val magnetPager = MagnetPager(viewModelScope, api)
     private val mutableState = MutableStateFlow(SourceDetailState())
     val state = mutableState.asStateFlow()
     private var job: Job? = null
@@ -80,7 +77,7 @@ internal class MediaRouteViewModel(
     fun load() {
         if (job?.isActive == true) return
         val code = lookup?.code
-        mutableState.value = SourceDetailState(code = code)
+        mutableState.value = SourceDetailState(code = code, rawQuery = lookup?.rawQuery)
         job = viewModelScope.launch {
             if (code != null) {
                 loadNumberResult(code)
@@ -97,84 +94,24 @@ internal class MediaRouteViewModel(
             mutableState.value = SourceDetailState(detail)
             if (detail !is DetailResult.Success) return@launch
             val media = detail.media
-            collectMagnets(media.sourceId, media.magnets) { api.magnetsFor(media) }
+            magnetPager.start(media.code, media)
         }
     }
 
-    private suspend fun loadNumberResult(code: String) = coroutineScope {
-        launch {
-            try {
-                api.profileFor(code).collect { profile ->
-                    val detail = when (profile) {
-                        is ProfileResult.Found -> DetailResult.Success(profile.media)
-                        ProfileResult.Missing -> DetailResult.NoResources("未找到资料")
-                    }
-                    mutableState.value = mutableState.value.copy(detail = detail)
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                mutableState.value = mutableState.value.copy(detail = DetailResult.NoResources("未找到资料"))
-            }
-        }
-        collectMagnets("", emptyList()) { api.magnetsForCode(code) }
-    }
-
-    private suspend fun collectMagnets(sourceId: String, initial: List<MagnetCandidate>, flow: () -> Flow<MagnetPage>) {
+    private suspend fun loadNumberResult(code: String) {
+        magnetPager.start(code)
         try {
-            flow().collect { page ->
-                val old = mutableState.value
-                val now = SystemClock.elapsedRealtime()
-                val deadlines = page.errors.mapValues { (id, error) ->
-                    old.retryAt[id]?.takeIf { old.magnets?.errors?.get(id) == error } ?: retryDeadline(error, now)
+            api.profileFor(code).collect { profile ->
+                val detail = when (profile) {
+                    is ProfileResult.Found -> DetailResult.Success(profile.media)
+                    ProfileResult.Missing -> DetailResult.NoResources("未找到资料")
                 }
-                mutableState.value = old.copy(magnets = page, retryAt = deadlines)
+                mutableState.value = mutableState.value.copy(detail = detail)
             }
         } catch (error: CancellationException) {
             throw error
-        } catch (_: Throwable) {
-            val old = mutableState.value
-            val page = old.magnets ?: MagnetPage(initial)
-            mutableState.value = old.copy(magnets = page.copy(
-                errors = page.errors + (sourceId to SourceError.Network), complete = true,
-            ))
-        }
-    }
-
-    fun retrySource(source: String) {
-        val old = mutableState.value
-        val media = (old.detail as? DetailResult.Success)?.media
-            ?: old.code?.let { MediaDetail("", "", it, code = it) }
-            ?: return
-        val page = old.magnets?.takeIf { it.complete } ?: return
-        if (page.errors[source]?.action != SourceAction.RETRY_LATER ||
-            !canRetryMagnetSource(SystemClock.elapsedRealtime(), old.retryAt[source], source in old.retrying)) return
-        val retry = api as? SourceMagnetRetryApi ?: return
-        mutableState.value = old.copy(retrying = old.retrying + source)
-        viewModelScope.launch {
-            val result = try {
-                retry.retryMagnets(media, source)
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Throwable) {
-                SourceResult.Failure(SourceError.Network)
-            }
-            val current = mutableState.value
-            val magnetPage = current.magnets ?: return@launch
-            mutableState.value = when (result) {
-                is SourceResult.Success -> current.copy(
-                    magnets = magnetPage.copy(
-                        magnets = mergeRetriedMagnets(magnetPage.magnets, result.value, source),
-                        errors = magnetPage.errors - source,
-                    ),
-                    retryAt = current.retryAt - source, retrying = current.retrying - source,
-                )
-                is SourceResult.Failure -> current.copy(
-                    magnets = magnetPage.copy(errors = magnetPage.errors + (source to result.error)),
-                    retryAt = current.retryAt + (source to retryDeadline(result.error, SystemClock.elapsedRealtime())),
-                    retrying = current.retrying - source,
-                )
-            }
+        } catch (_: Exception) {
+            mutableState.value = mutableState.value.copy(detail = DetailResult.NoResources("未找到资料"))
         }
     }
 }

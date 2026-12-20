@@ -1,9 +1,158 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.CachedTimeRanges
 
 internal data class ByteTimePoint(val offset: Long, val timeMs: Long)
+
+internal data class ContinuousPlayableResult(
+    val playableMs: Long?,
+    val estimated: Boolean,
+    val videoEndMs: Long?,
+    val audioEndMs: Long?,
+    val blockingRole: PieceTrackRole?,
+    val blockingPiece: Int?,
+)
+
+/**
+ * Computes contiguous verified playable duration from [positionMs] using track sample tables and verified bitmap.
+ *
+ * - Finds the first required missing piece per track (video + selected audio).
+ * - Takes `min(videoEndMs, audioEndMs) - positionMs`, clamped to `[0, remainingDuration]`.
+ * - When no audio track exists, uses video only.
+ * - On seek ([requireLeadingKeyframe] = true), missing pieces of the preceding keyframe truncate to 0.
+ * - Never sums mpv's decoded buffer with BT verified disk data.
+ */
+internal fun computeContinuousPlayable(
+    positionMs: Long,
+    durationMs: Long?,
+    mediaIndex: ContainerMediaIndex?,
+    fileOffset: Long,
+    fileSize: Long,
+    pieceLength: Int,
+    isVerified: (Int) -> Boolean,
+    audioTrackId: Int? = null,
+    audioTrackOrdinal: Int = 0,
+    audioConfirmed: Boolean = true,
+    requireLeadingKeyframe: Boolean = false,
+): ContinuousPlayableResult {
+    val pos = positionMs.coerceAtLeast(0L)
+    if (fileSize <= 0L || pieceLength <= 0) {
+        return ContinuousPlayableResult(null, estimated = true, null, null, null, null)
+    }
+    val video = mediaIndex?.primaryVideo
+    if (mediaIndex == null || video == null) {
+        return ContinuousPlayableResult(null, estimated = true, null, null, null, null)
+    }
+    val totalDuration = durationMs?.takeIf { it > 0L } ?: mediaIndex.durationMs.takeIf { it > 0L }
+    val remaining = totalDuration?.let { (it - pos).coerceAtLeast(0L) } ?: Long.MAX_VALUE
+
+    val videoRes = video.contiguousEndMs(
+        fromMs = pos,
+        fileOffset = fileOffset,
+        fileSize = fileSize,
+        pieceLength = pieceLength,
+        isVerified = isVerified,
+        requireLeadingKeyframe = requireLeadingKeyframe,
+    )
+    val audio = mediaIndex.audioTrack(audioTrackId, audioTrackOrdinal)
+    if (audio == null) {
+        val playable = (videoRes.endMs - pos).coerceIn(0L, remaining)
+        val role = if (videoRes.blockingPiece != null) PieceTrackRole.VIDEO else null
+        return ContinuousPlayableResult(
+            playableMs = playable,
+            estimated = !mediaIndex.exact,
+            videoEndMs = videoRes.endMs,
+            audioEndMs = null,
+            blockingRole = role,
+            blockingPiece = videoRes.blockingPiece,
+        )
+    }
+
+    val audioRes = audio.contiguousEndMs(
+        fromMs = pos,
+        fileOffset = fileOffset,
+        fileSize = fileSize,
+        pieceLength = pieceLength,
+        isVerified = isVerified,
+        requireLeadingKeyframe = false,
+    )
+    val effectiveEnd = minOf(videoRes.endMs, audioRes.endMs)
+    val playable = (effectiveEnd - pos).coerceIn(0L, remaining)
+    val (blockingRole, blockingPiece) = when {
+        audioRes.blockingPiece != null && (videoRes.blockingPiece == null || audioRes.endMs <= videoRes.endMs) ->
+            PieceTrackRole.AUDIO to audioRes.blockingPiece
+        videoRes.blockingPiece != null ->
+            PieceTrackRole.VIDEO to videoRes.blockingPiece
+        else -> null to null
+    }
+    return ContinuousPlayableResult(
+        playableMs = playable,
+        estimated = !mediaIndex.exact || !audioConfirmed,
+        videoEndMs = videoRes.endMs,
+        audioEndMs = audioRes.endMs,
+        blockingRole = blockingRole,
+        blockingPiece = blockingPiece,
+    )
+}
+
+/**
+ * Filters [snapSegments] so quick-jump & scrub snapping avoid time ranges whose audio track is missing pieces.
+ * Preserves [snapSegments] unchanged when there is no audio track or no verified bitmap.
+ */
+internal fun filterSnapSegmentsByAudio(
+    snapSegments: List<CachedRangeSegment>?,
+    durationMs: Long?,
+    mediaIndex: ContainerMediaIndex?,
+    fileOffset: Long,
+    fileSize: Long,
+    pieceLength: Int,
+    isVerified: (Int) -> Boolean,
+    audioTrackId: Int? = null,
+    audioTrackOrdinal: Int = 0,
+): List<CachedRangeSegment>? {
+    if (snapSegments.isNullOrEmpty() || durationMs == null || durationMs <= 0L ||
+        mediaIndex == null || fileSize <= 0L || pieceLength <= 0
+    ) return snapSegments
+    val audio = mediaIndex.audioTrack(audioTrackId, audioTrackOrdinal) ?: return snapSegments
+    val safe = mutableListOf<CachedRangeSegment>()
+    for (seg in snapSegments) {
+        val segStartMs = (seg.startFraction.toDouble() * durationMs).toLong().coerceIn(0L, durationMs)
+        val segEndMs = (seg.endFraction.toDouble() * durationMs).toLong().coerceIn(segStartMs, durationMs)
+        if (segEndMs <= segStartMs) continue
+        val windows = audio.byteRangesForWindow(segStartMs, segEndMs, includeLeadingKeyframe = false)
+        if (windows.isEmpty()) {
+            safe.add(seg)
+            continue
+        }
+        var runStartMs: Long? = null
+        var runEndMs = segStartMs
+        for (w in windows) {
+            val startOff = w.byteOffset.coerceIn(0L, fileSize - 1L)
+            val endOff = (startOff + w.byteLength.coerceAtLeast(1L) - 1L).coerceIn(startOff, fileSize - 1L)
+            val firstPiece = ((fileOffset + startOff) / pieceLength).toInt()
+            val lastPiece = ((fileOffset + endOff) / pieceLength).toInt()
+            val ok = (firstPiece..lastPiece).all(isVerified)
+            val wStart = maxOf(segStartMs, w.timeRangeMs.first)
+            val wEnd = minOf(segEndMs, w.timeRangeMs.last)
+            if (ok) {
+                if (runStartMs == null) runStartMs = wStart
+                if (wEnd > runEndMs) runEndMs = wEnd
+            } else if (runStartMs != null) {
+                if (runEndMs > runStartMs) {
+                    safe.add(CachedRangeSegment((runStartMs.toDouble() / durationMs).toFloat(), (runEndMs.toDouble() / durationMs).toFloat()))
+                }
+                runStartMs = null
+                runEndMs = wEnd
+            }
+        }
+        if (runStartMs != null && runEndMs > runStartMs) {
+            safe.add(CachedRangeSegment((runStartMs.toDouble() / durationMs).toFloat(), (runEndMs.toDouble() / durationMs).toFloat()))
+        }
+    }
+    return safe
+}
 
 internal class PlaybackByteTime {
     private val samples = arrayListOf<ByteTimePoint>()
@@ -137,11 +286,6 @@ internal class PlaybackByteTime {
         return CachedTimeRanges(segments, estimated = !found.hasIndex, snapSegments = snap)
     }
 
-    /**
-     * Right edge: one piece back from the cached end, then mapped to time (segments reaching EOF keep their end).
-     * Left edge: the first cached keyframe at or after the segment start when an index exists, otherwise one piece
-     * in from the start. Segments that become empty are dropped.
-     */
     private fun safeSegments(
         bytes: List<CachedRangeSegment>,
         size: Long,
@@ -167,10 +311,6 @@ internal class PlaybackByteTime {
         if (right > left) CachedRangeSegment(left, right) else null
     }
 
-    /**
-     * Fallback when no time mapping exists: shrink the byte fractions by one piece on each side. Null when the piece
-     * length or the file size is unknown.
-     */
     private fun marginSegments(bytes: List<CachedRangeSegment>, size: Long, pieceBytes: Long): List<CachedRangeSegment>? {
         if (pieceBytes <= 0 || size <= 0) return null
         val margin = (pieceBytes.toDouble() / size).toFloat()

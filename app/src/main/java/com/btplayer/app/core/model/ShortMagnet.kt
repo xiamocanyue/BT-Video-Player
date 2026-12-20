@@ -12,10 +12,5 @@ fun normalizeInfoHash(value: String): String? {
 fun shortMagnet(value: String): String? {
     val uri = value.trim()
     if (!uri.startsWith("magnet:?", ignoreCase = true) || '#' in uri) return null
-    val parsed = runCatching { HashNormalizer.parseMagnet(uri).shortMagnet }.getOrNull()
-    if (parsed != null) return parsed
-    // A malformed display name must not hide an otherwise valid swarm identity.
-    val withoutName = uri.drop(8).split('&').filterNot { it.substringBefore('=').equals("dn", true) }
-    return runCatching { HashNormalizer.parseMagnet(withoutName.joinToString("&", prefix = "magnet:?")).shortMagnet }
-        .getOrNull()
+    return runCatching { HashNormalizer.parseMagnet(uri).shortMagnet }.getOrNull()
 }

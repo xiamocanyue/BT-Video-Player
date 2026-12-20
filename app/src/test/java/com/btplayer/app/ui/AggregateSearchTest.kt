@@ -1,0 +1,44 @@
+package com.btplayer.app.ui
+
+import com.btplayer.app.domain.*
+import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.engine.source.mergeMagnetCandidates
+import com.btplayer.app.engine.source.workCodeQueries
+import com.btplayer.app.ui.search.*
+
+class AggregateSearchTest {
+    fun pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts() {
+        val a = MagnetCandidate("", sourceIds = setOf("one"), title = "ABC-123", detailUrl = "https://example.org/a")
+        val b = a.copy(sourceIds = setOf("two"), seeders = 0, epochDay = 22, sizeBytes = 300)
+        val c = b.copy(detailUrl = "https://example.org/c", seeders = 3, epochDay = 10, sizeBytes = 100)
+        val rows = mergeMagnetCandidates(listOf(a, b, a, c))
+        assertEquals(listOf(a, b, c), rows)
+        assertEquals(listOf(c, b, a), orderedMagnets(rows, "ABC-123", MagnetOrder.SEEDERS, null, false))
+        assertEquals(listOf(b, c, a), orderedMagnets(rows, "ABC-123", MagnetOrder.DATE, null, false))
+        assertEquals(listOf(b, c), orderedMagnets(rows, "ABC-123", MagnetOrder.SIZE, "two", false))
+        assertEquals(listOf(c), orderedMagnets(rows, "ABC-123", MagnetOrder.RELEVANCE, "two", true))
+        assertEquals(4, workCodeQueries("ABC-123").size)
+        assertEquals(1, a.copy(sourceIds = setOf("btplayer/knaben", "jackett/thepiratebay"),
+            upstream = "The Pirate Bay").independentSources())
+        check("FC2-123" in workCodeQueries("FC2-PPV-123"))
+        check(workCodeQueries("1PONDO-123456_001").all { it.endsWith("001") })
+        val numericTitle = MagnetCandidate("", sourceIds = setOf("one"), title = "Dune 2024 Part Two", detailUrl = "https://example.org/d")
+        val otherTitle = MagnetCandidate("", sourceIds = setOf("one"), title = "Other Movie", detailUrl = "https://example.org/o")
+        assertEquals(listOf(numericTitle, otherTitle),
+            orderedMagnets(listOf(otherTitle, numericTitle), "Dune 2024", MagnetOrder.RELEVANCE, null, false, literal = true))
+    }
+
+    fun retriesPreserveUnrelatedPageCursors() {
+        val a = MagnetCandidate("magnet:?xt=urn:btih:" + "a".repeat(40), sourceIds = setOf("A"))
+        val base = MagnetPage(listOf(a), mapOf("B" to SourceError.Network), totalSources = 2,
+            next = mapOf("A" to MagnetCursor(2, 1)), failed = mapOf("B" to MagnetCursor(3)))
+        val retry = MagnetPage(listOf(a.copy(sourceIds = setOf("B"))), next = mapOf("B" to MagnetCursor(4)))
+        val page = appendMagnetPage(base, setOf("B"), retry)
+        check(page.errors.isEmpty() && page.failed.isEmpty())
+        assertEquals(setOf("A", "B"), page.magnets.single().sourceIds)
+        assertEquals(mapOf("A" to MagnetCursor(2, 1), "B" to MagnetCursor(4)), page.next)
+        val last = appendMagnetPage(page, setOf("B"), MagnetPage(emptyList()))
+        assertEquals(base.next, last.next)
+        assertEquals(1, last.magnets.size)
+    }
+}

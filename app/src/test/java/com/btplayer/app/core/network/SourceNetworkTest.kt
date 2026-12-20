@@ -23,6 +23,14 @@ import okhttp3.Dns
 import okhttp3.Request
 
 class SourceNetworkTest {
+    fun wifiOnlyRequiresAnUnambiguousDefaultTransport() {
+        check(usesDefaultWifi(connected = true, wifi = true, cellular = false))
+        check(!usesDefaultWifi(connected = false, wifi = true, cellular = false))
+        check(!usesDefaultWifi(connected = true, wifi = false, cellular = true))
+        check(!usesDefaultWifi(connected = true, wifi = false, cellular = false))
+        check(!usesDefaultWifi(connected = true, wifi = true, cellular = true))
+    }
+
     private val policy = SourceNetworkPolicy()
     private val request = Request.Builder().url("https://example.com/a?signature=private-value")
         .header("Cookie", "sid=private-value").header("Authorization", "Bearer private-value")

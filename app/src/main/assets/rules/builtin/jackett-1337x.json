@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "sourceId": "jackett/1337x",
+  "revision": "e4d2bd7f416f-p231",
+  "name": "1337x",
+  "kinds": [
+    "magnet"
+  ],
+  "origin": {
+    "repo": "https://github.com/Jackett/Jackett",
+    "commit": "e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5",
+    "license": "GPL-2.0"
+  },
+  "domains": {
+    "candidates": [
+      "https://1337x.to/"
+    ]
+  },
+  "access": {
+    "html": [
+      "OKHTTP"
+    ]
+  },
+  "endpoints": {
+    "search": {
+      "list": "magnets",
+      "path": "/search/{query}/{page}/",
+      "magnetLink": {
+        "sel": "ul li a[href^=\"magnet:?xt=\"]",
+        "attr": "href"
+      }
+    }
+  },
+  "lists": {
+    "magnets": {
+      "item": "tr:has(a[href^=\"/torrent/\"])",
+      "fields": {
+        "title": "td[class^=\"coll-1\"] a[href^=\"/torrent/\"]",
+        "detailUrl": {
+          "sel": "td[class^=\"coll-1\"] a[href^=\"/torrent/\"]",
+          "attr": "href"
+        },
+        "size": {
+          "sel": "td[class^=\"coll-4\"]",
+          "regex": "([0-9.,]+[ ]*[KMGT]?i?B)"
+        },
+        "seeders": "td[class^=\"coll-2\"]"
+      },
+      "hasMore": ".pagination a[rel=next], .pagination a:contains(Next)"
+    }
+  }
+}

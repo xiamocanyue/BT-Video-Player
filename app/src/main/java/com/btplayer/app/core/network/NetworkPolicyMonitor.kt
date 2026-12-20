@@ -4,7 +4,6 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.net.NetworkRequest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -23,6 +22,10 @@ data class NetworkPolicyState(
     val activeNetwork: Network? = null,
 )
 
+// Other validated Wi-Fi networks say nothing about the route used by the default sockets.
+internal fun usesDefaultWifi(connected: Boolean, wifi: Boolean, cellular: Boolean) =
+    connected && wifi && !cellular
+
 /** Use one application-owned scope so the active-default-network callback stays registered. */
 class NetworkPolicyMonitor(context: Context, scope: CoroutineScope) {
     private val connectivity = requireNotNull(
@@ -33,7 +36,6 @@ class NetworkPolicyMonitor(context: Context, scope: CoroutineScope) {
         var active: Network? = null
         var capabilities: NetworkCapabilities? = null
         var isAppBlocked = true
-        val physicalNetworks = mutableMapOf<Network, NetworkCapabilities>()
 
         fun publish() {
             val current = capabilities
@@ -46,15 +48,9 @@ class NetworkPolicyMonitor(context: Context, scope: CoroutineScope) {
             val connected = !isAppBlocked && current.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 current.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             val defaultWifi = current.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            val wifi = connected && (defaultWifi || physicalNetworks.values.any {
-                it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-            })
-            val cellular = current.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                (vpn && !wifi && !current.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) &&
-                    physicalNetworks.isNotEmpty() && physicalNetworks.values.all {
-                        it.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                    })
-            val unmeteredWifi = connected && defaultWifi &&
+            val cellular = current.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            val wifi = usesDefaultWifi(connected, defaultWifi, cellular)
+            val unmeteredWifi = wifi &&
                 current.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             trySend(NetworkPolicyState(connected, unmeteredWifi, cellular, vpn, wifi, active))
         }
@@ -91,32 +87,8 @@ class NetworkPolicyMonitor(context: Context, scope: CoroutineScope) {
             }
         }
 
-        // Some VPNs do not expose the transport of the underlying network on the default callback.
-        val physicalCallback = object : ConnectivityManager.NetworkCallback() {
-            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
-                    physicalNetworks[network] = caps
-                } else {
-                    physicalNetworks.remove(network)
-                }
-                publish()
-            }
-
-            override fun onLost(network: Network) {
-                if (physicalNetworks.remove(network) != null) publish()
-            }
-        }
-        val physicalRequest = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
-            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
         connectivity.registerDefaultNetworkCallback(callback)
-        connectivity.registerNetworkCallback(physicalRequest, physicalCallback)
         awaitClose {
-            connectivity.unregisterNetworkCallback(physicalCallback)
             connectivity.unregisterNetworkCallback(callback)
         }
     }.buffer(Channel.CONFLATED).stateIn(scope, SharingStarted.Eagerly, NetworkPolicyState())

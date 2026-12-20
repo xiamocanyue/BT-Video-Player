@@ -51,6 +51,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -82,6 +83,9 @@ import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
 import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
+import com.btplayer.app.ui.playbackBufferDetail
+import com.btplayer.app.ui.playbackPlayableLabel
+import com.btplayer.app.ui.playbackWaitingTitle
 import com.btplayer.app.ui.waitingForDataHint
 import com.btplayer.app.ui.waitingForDataText
 import com.btplayer.app.ui.components.CompactPillButton
@@ -119,6 +123,7 @@ fun PlayerScreen(
     onSurfaceSizeChanged: (Long, Int, Int) -> Unit,
     onSurfaceDetached: (Long) -> Unit,
     onBack: () -> Unit,
+    onRetry: () -> Unit,
     onTogglePause: () -> Unit,
     onSeekCommit: (Long) -> Unit,
     onSpeedChange: (Float) -> Unit,
@@ -348,19 +353,33 @@ fun PlayerScreen(
         // Buffering / Opening indicator or Error notice
         if (state.phase == PlaybackPhase.OPENING || state.phase == PlaybackPhase.BUFFERING) {
             Column(
-                modifier = Modifier.align(Alignment.Center),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black.copy(alpha = 0.68f))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 CircularProgressIndicator(color = palette.accent, strokeWidth = 3.dp)
                 Text(
-                    text = if (torrentPlayback) waitingForDataText(downloadDiagnostics)
+                    text = if (torrentPlayback) playbackWaitingTitle(state, downloadDiagnostics)
                     else if (state.phase == PlaybackPhase.OPENING) "正在缓冲起播…" else "缓冲分片中…",
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
                 )
-                if (torrentPlayback) waitingForDataHint(downloadDiagnostics)?.let {
-                    Text(it, color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                if (torrentPlayback) {
+                    Text(
+                        text = playbackBufferDetail(state, downloadDiagnostics),
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                    waitingForDataHint(downloadDiagnostics)?.let {
+                        Text(it, color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                    }
                 }
             }
         } else if (state.phase == PlaybackPhase.FAILED && state.error != null) {
@@ -380,6 +399,7 @@ fun PlayerScreen(
                     color = Color.White.copy(alpha = 0.85f),
                     fontSize = 12.sp,
                 )
+                TextButton(onClick = onRetry) { Text("从当前位置重试", color = palette.accent) }
             }
         }
 
@@ -564,7 +584,29 @@ fun PlayerScreen(
                             }
                         }
 
-                        if (cachedRangesEstimated && cachedRanges.isNotEmpty()) {
+                        if (torrentPlayback && (state.continuousPlayableMs != null || cachedRangesEstimated && cachedRanges.isNotEmpty())) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = playbackPlayableLabel(state.continuousPlayableMs, state.continuousPlayableEstimated),
+                                    color = Color.White.copy(alpha = 0.78f),
+                                    fontSize = 10.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                )
+                                if (cachedRangesEstimated && cachedRanges.isNotEmpty()) {
+                                    Text(
+                                        text = "已缓冲区间位置为估算",
+                                        color = Color.White.copy(alpha = 0.65f),
+                                        fontSize = 10.sp,
+                                    )
+                                }
+                            }
+                        } else if (cachedRangesEstimated && cachedRanges.isNotEmpty()) {
                             Text(
                                 text = "已缓冲区间位置为估算",
                                 color = Color.White.copy(alpha = 0.68f),

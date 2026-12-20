@@ -2,7 +2,43 @@ package com.btplayer.app.core.model
 
 import android.net.Uri
 
-data class PreviewFrameItem(val timestampMs: Long, val imageUri: Uri)
+data class PreviewFrameItem(
+    val timestampMs: Long,
+    val imageUri: Uri,
+    val sampleIndex: Int? = null,
+    val contentSignature: Long? = null,
+)
+
+enum class PreviewSlotStatus {
+    PENDING_PIECES,
+    READY,
+    DECODING,
+    SUCCEEDED,
+    RETRYABLE,
+    TERMINAL,
+}
+
+data class PreviewSlotState(
+    val slotIndex: Int,
+    val status: PreviewSlotStatus = PreviewSlotStatus.PENDING_PIECES,
+    val targetMs: Long? = null,
+    val plannedPieces: List<Int> = emptyList(),
+    val missingPieces: List<Int> = emptyList(),
+    val attempts: Int = 0,
+    val yieldCount: Int = 0,
+)
+
+data class PreviewSlotTelemetry(
+    val slotIndex: Int,
+    val requestedAtMs: Long,
+    val plannedPieces: List<Int> = emptyList(),
+    val actualPieces: List<Int> = emptyList(),
+    val hit: Boolean = false,
+    val yieldCount: Int = 0,
+    val firstPublishedAtMs: Long? = null,
+    val uiDisplayedAtMs: Long? = null,
+    val uiLoadFailed: Boolean = false,
+)
 
 enum class PreviewEndReason {
     COMPLETE, BYTE_BUDGET, DEADLINE, PIECE_UNAVAILABLE, CANCELLED, ERROR;
@@ -26,4 +62,6 @@ data class PreviewJobState(
     val downloadBytesPerSecond: Long = 0L,
     val expandedHeadTailBudgetBytes: Long? = null,
     val waitingForData: Boolean = false,
+    val slotStates: List<PreviewSlotState> = emptyList(),
+    val slotTelemetry: List<PreviewSlotTelemetry> = emptyList(),
 )

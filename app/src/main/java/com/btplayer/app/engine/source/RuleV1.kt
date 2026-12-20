@@ -50,6 +50,7 @@ internal class RuleDomains(
     val publishPage: String? = null,
     val signature: RuleSignature? = null,
     val allowHttp: Boolean = false,
+    val probePath: String? = null,
 )
 
 @Serializable
@@ -68,7 +69,13 @@ internal class RuleAccess(
 internal class RuleHeaders(val userAgent: String = "default", val referer: String? = null)
 
 @Serializable
-internal enum class RuleFormat { @SerialName("html") HTML, @SerialName("json") JSON }
+internal enum class RuleFormat {
+    @SerialName("html") HTML, @SerialName("json") JSON,
+    @SerialName("xml") XML, @SerialName("rss") RSS,
+}
+
+@Serializable
+internal enum class RuleMethod { GET, POST_JSON, POST_FORM }
 
 @Serializable
 internal class RuleEndpoint(
@@ -76,7 +83,14 @@ internal class RuleEndpoint(
     val list: String? = null,
     val format: RuleFormat = RuleFormat.HTML,
     val fromMediaLink: Boolean = false,
-)
+    val method: RuleMethod = RuleMethod.GET,
+    val body: Map<String, JsonPrimitive> = emptyMap(),
+    val pageSize: Int? = null,
+    val magnetLink: RuleSelector? = null,
+) {
+    fun supportsPaging() = sequenceOf(path).plus(body.values.asSequence().map { it.content })
+        .any { "{offset}" in it || "{page}" in it }
+}
 
 internal fun RuleV1.isMagnetEndpoint(name: String): Boolean =
     RuleKind.MAGNET in kinds && name == "search"

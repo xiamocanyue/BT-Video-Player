@@ -2,6 +2,7 @@ package com.btplayer.app.domain
 
 import android.net.Uri
 import android.view.Surface
+import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.PreviewJobState
 import com.btplayer.app.core.model.TorrentFileRef
@@ -24,6 +25,12 @@ data class CachedTimeRanges(
     val snapSegments: List<CachedRangeSegment>? = null,
 )
 
+data class PlaybackWaitingReason(
+    val role: PieceTrackRole,
+    val piece: Int,
+    val waitedMs: Long,
+)
+
 enum class PlaybackPhase { IDLE, OPENING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
 
 data class PlaybackState(
@@ -33,6 +40,13 @@ data class PlaybackState(
     val durationMs: Long? = null,
     val error: EngineError? = null,
     val cachedTimeRanges: CachedTimeRanges? = null,
+    /** Contiguous verified disk playable duration ahead of [positionMs] across both video & audio (null = unknown). */
+    val continuousPlayableMs: Long? = null,
+    val continuousPlayableEstimated: Boolean = false,
+    /** Separate decoded/demuxer buffer reported by mpv; never summed with [continuousPlayableMs]. */
+    val decodedBufferMs: Long? = null,
+    val requiredBytesPerSecond: Long? = null,
+    val waitingReason: PlaybackWaitingReason? = null,
 )
 
 interface PlaybackSessionController {

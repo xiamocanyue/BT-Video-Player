@@ -24,6 +24,7 @@ import com.btplayer.app.domain.FeedPage
 import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.SubscriptionPreview
 import com.btplayer.app.engine.source.normalizeWorkCode
+import com.btplayer.app.engine.source.searchWorkCode
 import com.btplayer.app.engine.source.clearSourceCovers
 import com.btplayer.app.ui.detail.MediaLookup
 import com.btplayer.app.ui.detail.MediaRouteViewModel
@@ -36,6 +37,7 @@ import com.btplayer.app.ui.home.defaultSelectFiles
 import com.btplayer.app.ui.home.extractMagnetInputs
 import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.domain.StorageCleanupSummary
+import com.btplayer.app.domain.EngineError
 import com.btplayer.app.domain.TorrentCardUiModel
 import com.btplayer.app.domain.TorrentFileProgressItem
 import com.btplayer.app.domain.TorrentInput
@@ -43,6 +45,7 @@ import com.btplayer.app.domain.TorrentParseState
 import com.btplayer.app.ui.detail.MediaExportHelper
 import com.btplayer.app.ui.detail.isDetailVideo
 import com.btplayer.app.ui.search.DiscoverPager
+import com.btplayer.app.ui.search.MagnetPager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,11 +60,17 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
-internal class PendingParse(val input: TorrentInput, val action: ParseAction?)
+internal sealed interface PendingParse {
+    class Torrent(val input: TorrentInput, val action: ParseAction?) : PendingParse
+    class Text(val rawText: String) : PendingParse
+}
 
 class BtPlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as BtPlayerApp).container
@@ -106,6 +115,9 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     private val _discoverQuery = MutableStateFlow<String?>(null)
     val discoverQuery = _discoverQuery.asStateFlow()
+    private val _literalKeywordSearch = MutableStateFlow(false)
+    val literalKeywordSearch = _literalKeywordSearch.asStateFlow()
+    internal val keywordMagnets = MagnetPager(viewModelScope, container.discover)
     internal val discoverPager = DiscoverPager(viewModelScope) { page ->
         val query = _discoverQuery.value
         if (query == null) flowOf(FeedPage(emptyList())) else container.discover.search(query, page)
@@ -136,11 +148,21 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     internal fun receiveTorrent(input: TorrentInput, action: ParseAction?) {
-        _pendingParse.value = PendingParse(input, action)
+        _pendingParse.value = PendingParse.Torrent(input, action)
+    }
+
+    internal fun receiveMagnetText(text: String) {
+        _pendingParse.value = PendingParse.Text(text)
     }
 
     internal fun startPendingParse(pending: PendingParse) {
         if (!_pendingParse.compareAndSet(pending, null)) return
+        if (pending is PendingParse.Text) {
+            _initialMagnetText.value = pending.rawText
+            startParseMagnet(pending.rawText)
+            return
+        }
+        check(pending is PendingParse.Torrent)
         val input = pending.input
         _requestedParseAction.value = pending.action
         _initialMagnetText.value = (input as? TorrentInput.Magnet)?.uri?.toString().orEmpty()
@@ -157,10 +179,14 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         _initialMagnetText.value = ""
     }
 
+    private val batchItemJobs = java.util.IdentityHashMap<MagnetInput, Job>()
+
     fun resetParse() {
         _requestedParseAction.value = null
         parseJob?.cancel()
         parseJob = null
+        batchItemJobs.values.forEach { it.cancel() }
+        batchItemJobs.clear()
         _parseState.value = null
         _batchMagnets.value = emptyList()
         _parseTemporaryTitle.value = null
@@ -189,46 +215,95 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private fun startBatchParse(inputs: List<MagnetInput>) {
         resetParse()
         lastParseInput = null
+        val batchConcurrency = Semaphore(4)
         _batchMagnets.value = inputs.map { BatchMagnetRow(it) }
         parseJob = viewModelScope.launch {
-            for ((index, input) in inputs.withIndex()) {
-                fun publish(row: BatchMagnetRow) {
-                    val rows = _batchMagnets.value
-                    if (rows.getOrNull(index)?.input === input) {
-                        _batchMagnets.value = rows.toMutableList().apply { this[index] = row }
+            coroutineScope {
+                for (input in inputs) {
+                    launch {
+                        batchConcurrency.withPermit {
+                            collectBatchItem(input)
+                        }
                     }
                 }
-                var terminal = false
-                try {
-                    container.coordinator.parse(TorrentInput.Magnet(Uri.parse(input.uri))).collect { state ->
-                        terminal = state is TorrentParseState.Ready || state is TorrentParseState.Failed
-                        publish(BatchMagnetRow(input, state))
-                    }
-                    if (!terminal) publish(BatchMagnetRow(input, failed = true))
-                } catch (cancelled: CancellationException) {
-                    throw cancelled
-                } catch (_: Exception) {
-                    publish(BatchMagnetRow(input, failed = true))
-                }
-            }
-            val verified = hashSetOf<String>()
-            _batchMagnets.value = _batchMagnets.value.filter {
-                val ready = it.state as? TorrentParseState.Ready
-                ready == null || verified.add(ready.torrentId)
             }
         }
     }
 
-    internal suspend fun pinBatch(ready: List<TorrentParseState.Ready>): Boolean = viewModelScope.async {
-        val pending = _batchMagnets.value
+    internal fun retryBatchItem(input: MagnetInput) {
+        if (_batchMagnets.value.none { it.input === input }) return
+        batchItemJobs.remove(input)?.cancel()
+        batchItemJobs[input] = viewModelScope.launch {
+            try {
+                collectBatchItem(input)
+            } finally {
+                batchItemJobs.remove(input)
+            }
+        }
+    }
+
+    private suspend fun collectBatchItem(input: MagnetInput) {
+        fun publish(row: BatchMagnetRow) {
+            val rows = _batchMagnets.value
+            val index = rows.indexOfFirst { it.input === input }
+            if (index < 0) return
+            val readyId = (row.state as? TorrentParseState.Ready)?.torrentId
+            if (readyId != null && rows.any { it.input !== input && (it.state as? TorrentParseState.Ready)?.torrentId == readyId }) {
+                _batchMagnets.value = rows.filterNot { it.input === input }
+                return
+            }
+            _batchMagnets.value = rows.toMutableList().apply { this[index] = row }
+        }
+        publish(BatchMagnetRow(input))
+        var terminal = false
+        try {
+            container.coordinator.parse(TorrentInput.Magnet(Uri.parse(input.uri))).collect { state ->
+                terminal = state is TorrentParseState.Ready || state is TorrentParseState.Failed
+                publish(BatchMagnetRow(input, state))
+            }
+            if (!terminal) publish(BatchMagnetRow(input, failed = true))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            publish(BatchMagnetRow(input, failed = true))
+        }
+    }
+
+    internal fun stopBatchItem(input: MagnetInput, torrentId: String?) {
+        batchItemJobs.remove(input)?.cancel()
+        if (torrentId != null) {
+            viewModelScope.launch {
+                runCatching { container.coordinator.stopParse(torrentId) }
+            }
+        }
+        val rows = _batchMagnets.value
+        val index = rows.indexOfFirst { it.input === input }
+        if (index >= 0) {
+            val existing = rows[index].state
+            val diag = when (existing) {
+                is TorrentParseState.Resolving -> existing.diagnostics
+                is TorrentParseState.Failed -> existing.diagnostics
+                is TorrentParseState.Ready -> existing.diagnostics
+                null -> null
+            }
+            val stoppedState = diag?.let {
+                TorrentParseState.Failed(EngineError("STOPPED", "已停止解析"), it)
+            }
+            _batchMagnets.value = rows.toMutableList().apply {
+                this[index] = BatchMagnetRow(input, stoppedState, failed = stoppedState == null)
+            }
+        }
+    }
+
+    internal suspend fun pinBatch(selections: List<Pair<String, Set<Int>>>): Boolean = viewModelScope.async {
         val added = hashSetOf<String>()
-        for (entry in ready) {
-            if (pinSelectedFiles(entry.torrentId, defaultSelectFiles(entry.files))) added += entry.torrentId
+        for ((torrentId, selectedIndices) in selections) {
+            if (selectedIndices.isNotEmpty() && pinSelectedFiles(torrentId, selectedIndices)) {
+                added += torrentId
+            }
         }
-        if (_batchMagnets.value === pending) {
-            _batchMagnets.value = pending.filterNot { (it.state as? TorrentParseState.Ready)?.torrentId in added }
-        }
-        added.size == ready.size
+        _batchMagnets.value = _batchMagnets.value.filterNot { (it.state as? TorrentParseState.Ready)?.torrentId in added }
+        added.size == selections.size
     }.await()
 
     fun startParseTorrentDocument(uri: Uri) {
@@ -527,14 +602,30 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     fun submitDiscoverSearch(query: String): String? {
         val trimmed = query.trim()
-        if (trimmed.startsWith("magnet:?", ignoreCase = true)) {
-            receiveTorrent(TorrentInput.Magnet(Uri.parse(trimmed)))
+        val links = extractMagnetInputs(trimmed)
+        if (links.isNotEmpty() || trimmed.contains("magnet:?", ignoreCase = true)) {
+            if (links.isNotEmpty()) receiveMagnetText(trimmed)
+            else emitMessage("未识别到有效磁力")
             return null
         }
+        if (trimmed.length > 512) {
+            emitMessage("搜索关键词不能超过 512 个字符")
+            return null
+        }
+        _literalKeywordSearch.value = false
         _discoverQuery.value = trimmed.takeIf { it.isNotEmpty() }
         if (trimmed.isNotBlank()) viewModelScope.launch { container.settings.rememberSourceSearch(trimmed) }
         refreshSearch()
-        return normalizeWorkCode(trimmed)
+        return searchWorkCode(trimmed)
+    }
+
+    fun searchLiteralKeyword(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || trimmed.length > 512) return
+        _literalKeywordSearch.value = true
+        _discoverQuery.value = trimmed
+        viewModelScope.launch { container.settings.rememberSourceSearch(trimmed) }
+        refreshSearch()
     }
 
     internal fun clearSourceSearchHistory() {
@@ -543,6 +634,9 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     fun refreshSearch() {
         discoverPager.refresh()
+        val query = _discoverQuery.value
+        val literal = _literalKeywordSearch.value
+        keywordMagnets.start(query?.takeIf { literal || searchWorkCode(it) == null }, literal = literal)
     }
 
     internal fun ensureSearch(sourceVersions: List<Pair<String, String>>) {
@@ -557,8 +651,8 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         return UUID.randomUUID().toString().also { mediaRoutes.put(it, lookup) }
     }
 
-    internal fun codeRouteKey(code: String): String =
-        UUID.randomUUID().toString().also { mediaRoutes.put(it, MediaLookup(null, code)) }
+    internal fun codeRouteKey(code: String, rawQuery: String? = null): String =
+        UUID.randomUUID().toString().also { mediaRoutes.put(it, MediaLookup(null, code, rawQuery)) }
 
     internal fun actorRouteKey(actor: ActorCandidate): String =
         UUID.randomUUID().toString().also { actorRoutes.put(it, actor) }

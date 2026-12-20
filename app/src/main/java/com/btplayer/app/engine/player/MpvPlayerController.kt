@@ -12,9 +12,12 @@ import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.engine.bt.CompletedPayload
+import com.btplayer.app.engine.bt.FilePieceSnapshot
 import com.btplayer.app.engine.bt.PieceUnavailable
 import com.btplayer.app.engine.bt.TorrentCoordinator
+import com.btplayer.app.engine.bt.buildDualTrackPlan
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.core.storage.StorageManager
@@ -25,12 +28,12 @@ import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackSessionController
 import com.btplayer.app.domain.PlaybackState
+import com.btplayer.app.domain.PlaybackWaitingReason
 import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PlaybackTicket
 import com.btplayer.app.engine.stream.StaleCommittedReadMode
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -102,6 +105,7 @@ class MpvPlayerController(
             scope.launch {
                 operation {
                     if (media == null) return@operation
+                    DiagnosticLog.i("BtPlayer", "Audio focus change=$change userPaused=$userPaused")
                     when (change) {
                         AudioManager.AUDIOFOCUS_GAIN -> {
                             hasFocus = true
@@ -117,6 +121,7 @@ class MpvPlayerController(
                         AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> focusPaused = true
                     }
                     backend?.pause(userPaused || focusPaused)
+                    media?.let { postDualTrackPlan(it, force = true) }
                     if (userPaused || focusPaused) {
                         refresh()
                         saveProgress(force = true)
@@ -181,7 +186,7 @@ class MpvPlayerController(
                             completedPayload = local, torrentSizeBytes = file.sizeBytes)
                     } else {
                         val duration = if (resumeAtMs > 0L) repository.findHistory(target.mediaKey.encoded)?.durationMs else null
-                        val ticket = streams.issueSessionTicket(target.file.torrentId, target.file.fileIndex, UUID.randomUUID().toString())
+                        val ticket = streams.issueMpvTicket(target.file)
                         Media(target, MediaInput.Http(ticket.url), title, record.coverPath, ticket, resumeAtMs,
                             duration = duration, torrentSizeBytes = file.sizeBytes)
                     }
@@ -203,7 +208,12 @@ class MpvPlayerController(
                 item.cachedRangeJob = scope.launch {
                     try {
                         coordinator.observeFileCachedRanges(target.file).collect { ranges ->
-                            operation { if (media === item) item.cachedBytes = ranges }
+                            operation {
+                                if (media === item) {
+                                    item.cachedBytes = ranges
+                                    item.pieceSnapshotDirty = true
+                                }
+                            }
                         }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
@@ -268,11 +278,28 @@ class MpvPlayerController(
     }
 
     override suspend fun setPaused(paused: Boolean) = operation {
-        if (media == null) return@operation
+        val item = media ?: return@operation
         userPaused = paused
         if (paused) abandonFocus() else requestFocus()
-        backend?.pause(paused || focusPaused)
-        refresh()
+        DiagnosticLog.i("BtPlayer", "User pause=$paused focusPaused=$focusPaused")
+        postDualTrackPlan(item, force = true)
+        (item.target as? PlaybackTarget.Torrent)?.let { t ->
+            coordinator.reportPlaybackMetrics(t.file, paused = userPaused || focusPaused,
+                continuousPlayableMs = item.lastPlayableResult?.playableMs, blockedOnMissingPiece = false)
+        }
+        if (!paused && mutableState.value.phase == PlaybackPhase.ENDED) {
+            val resumeAt = item.duration?.let { d -> if (d > 0 && item.position >= d - 2_000L) 0L else item.position }
+                ?: item.position
+            recoverPlaybackAt(item, resumeAt)
+            return@operation
+        }
+        try {
+            backend?.pause(paused || focusPaused)
+            refresh()
+        } catch (error: IOException) {
+            DiagnosticLog.w("BtPlayer", "Pause command failed · ${DiagnosticLog.errorSummary(error)}")
+            if (!paused) recoverPlaybackAt(item, item.position)
+        }
         if (paused) saveProgress(force = true)
     }
 
@@ -280,6 +307,11 @@ class MpvPlayerController(
         val item = media ?: return@operation
         val position = positionMs.coerceIn(0, mutableState.value.durationMs ?: Long.MAX_VALUE)
         item.position = position
+        item.retries = StreamRetries()
+        item.interrupted = false
+        // Invalidate continuous playable & waiting reason immediately on seek.
+        item.lastPlayableResult = null
+        item.awaitingSeekKeyframe = true
         val generation = ++seeking
         if (item.target is PlaybackTarget.Torrent) {
             val mode = if (item.ticket != null && backend is MpvBackend) committedReadMode() else StaleCommittedReadMode.OFF
@@ -291,10 +323,56 @@ class MpvPlayerController(
             // Must be posted before backend.seek: the coordinator mailbox is FIFO, so the hint is processed before
             // mpv's next GET can create a real read window that a same-generation hint would clear.
             postPlaybackSeek(item, generation, position)
+            postDualTrackPlan(item, force = true, targetPosMs = position, generationOverride = generation)
         }
-        backend?.seek(position)
-        mutableState.value = mutableState.value.copy(positionMs = position)
+        val current = backend
+        if (current != null) {
+            try {
+                current.seek(position)
+            } catch (error: IOException) {
+                DiagnosticLog.w("BtSeek", "Seek command failed, recovering at targetMs=$position · ${DiagnosticLog.errorSummary(error)}")
+                recoverPlaybackAt(item, position)
+                return@operation
+            }
+        }
+        mutableState.value = mutableState.value.copy(
+            positionMs = position,
+            continuousPlayableMs = null,
+            waitingReason = null,
+        )
     }
+
+    private suspend fun recoverPlaybackAt(item: Media, positionMs: Long) {
+        item.position = positionMs
+        val current = backend
+        val ticket = item.ticket
+        if (current is MpvBackend && ticket != null) {
+            try {
+                reopenStream(item, current, positionMs)
+                return
+            } catch (error: IOException) {
+                DiagnosticLog.w("BtPlayer", "In-place reopen failed, restarting backend · ${DiagnosticLog.errorSummary(error)}")
+            }
+        }
+        closeBackend()
+        startBackendOrFail(item)
+    }
+
+    private suspend fun reopenStream(item: Media, current: MpvBackend, target: Long, retry: Boolean = false) {
+        val url = streams.nextPlaybackUrl(requireNotNull(item.ticket))
+        item.backendEpoch++
+        item.input = MediaInput.Http(url)
+        current.reopenForSeek(url, target, if (item.loaded) item.externalSubtitles.toList() else emptyList(), retry)
+        item.position = target
+        item.retries.started()
+        item.interrupted = false
+        item.reopenStartedMs = SystemClock.elapsedRealtime()
+        postDualTrackPlan(item, force = true, targetPosMs = target)
+        mutableState.value = mutableState.value.copy(phase = waitingPhase(), positionMs = target, error = null)
+    }
+
+    private fun waitingPhase() =
+        if (userPaused || focusPaused) PlaybackPhase.PAUSED else PlaybackPhase.BUFFERING
 
     private suspend fun committedReadMode(): StaleCommittedReadMode {
         if (app.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0) return STALE_COMMITTED_READ_MODE
@@ -347,6 +425,69 @@ class MpvPlayerController(
         }
     }
 
+    private fun postDualTrackPlan(
+        item: Media,
+        force: Boolean = false,
+        targetPosMs: Long = item.position,
+        generationOverride: Long = seeking,
+    ) {
+        val target = item.target as? PlaybackTarget.Torrent ?: return
+        if (item.ticket == null) return
+        val index = item.mediaIndex ?: return
+        val snapshot = item.pieceSnapshot ?: return
+        val paused = userPaused || focusPaused
+        val now = SystemClock.elapsedRealtime()
+        if (!force && paused == item.lastPlanPaused &&
+            kotlin.math.abs(targetPosMs - item.lastPlanPosMs) < 1_000L &&
+            now - item.lastPlanSentMs < 1_000L
+        ) return
+        val plan = buildDualTrackPlan(
+            mediaIndex = index,
+            fileOffset = snapshot.fileOffset,
+            fileSize = snapshot.fileSize,
+            pieceLength = snapshot.pieceLength,
+            positionMs = targetPosMs,
+            generation = generationOverride,
+            epoch = item.backendEpoch,
+            audioTrackId = item.selectedAudioTrackId,
+            audioTrackOrdinal = item.selectedAudioTrackOrdinal,
+            audioConfirmed = item.audioTrackConfirmed,
+            paused = paused,
+        )
+        item.lastPlanPosMs = targetPosMs
+        item.lastPlanSentMs = now
+        item.lastPlanPaused = paused
+        coordinator.postPlaybackPlan(target.file, generationOverride, item.backendEpoch, plan)
+    }
+
+    private fun refreshPieceSnapshotIfNeeded(item: Media, now: Long) {
+        val target = item.target as? PlaybackTarget.Torrent ?: return
+        if (item.ticket == null) return
+        if (item.pieceSnapshotJob?.isActive == true) return
+        val stale = item.pieceSnapshot == null || item.pieceSnapshotDirty || now - item.lastPieceSnapshotMs >= 1_000L
+        if (!stale) return
+        item.pieceSnapshotDirty = false
+        item.lastPieceSnapshotMs = now
+        item.pieceSnapshotJob = scope.launch(Dispatchers.IO) {
+            val snap = try {
+                coordinator.filePieceBitmapSnapshot(target.file)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (snap != null) {
+                operation {
+                    if (media === item) {
+                        val firstTime = item.pieceSnapshot == null
+                        item.pieceSnapshot = snap
+                        if (firstTime) postDualTrackPlan(item, force = true)
+                    }
+                }
+            }
+        }
+    }
+
     private fun playbackBitrate(item: Media): Long? {
         val bytes = item.torrentSizeBytes ?: return null
         val durationMs = item.duration?.takeIf { it > 0 } ?: return null
@@ -377,9 +518,13 @@ class MpvPlayerController(
 
     suspend fun selectSubtitleTrack(trackId: Long?) = operation {
         val backend = backend ?: return@operation
-        backend.selectSubtitle(trackId)
-        selectedSubtitle = SubtitleChoice(trackId)
-        mutableTracks.value = backend.subtitleTracks()
+        try {
+            backend.selectSubtitle(trackId)
+            selectedSubtitle = SubtitleChoice(trackId)
+            mutableTracks.value = backend.subtitleTracks()
+        } catch (error: IOException) {
+            DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
+        }
     }
 
     override suspend fun loadSubtitle(uri: Uri) = operation {
@@ -421,6 +566,8 @@ class MpvPlayerController(
         userPaused = true
         try {
             backend?.pause(true)
+        } catch (error: IOException) {
+            DiagnosticLog.w("BtPlayer", "Background pause failed · ${DiagnosticLog.errorSummary(error)}")
         } finally {
             checkpoint()
             abandonFocus()
@@ -454,7 +601,11 @@ class MpvPlayerController(
     }
 
     private suspend fun startBackend(item: Media) {
-        val window = surface?.takeIf { it.isValid } ?: return
+        val window = surface?.takeIf { it.isValid } ?: run {
+            DiagnosticLog.i("BtPlayer", "Waiting for valid surface generation=$surfaceGeneration")
+            mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, error = null)
+            return
+        }
         if (!userPaused) requestFocus()
         val native = NativeMpvBridge.load()
         val mode = item.preferredMode
@@ -470,8 +621,7 @@ class MpvPlayerController(
                 awaitNewSurface(item, PlaybackEngine.ANDROID_MEDIA_PLAYER, DiagnosticLog.errorSummary(failure))
                 return
             } catch (failure: IOException) {
-                val fallback = if (mode == PlaybackEngine.LIBMPV_HARDWARE) PlaybackEngine.LIBMPV_SOFTWARE
-                    else PlaybackEngine.ANDROID_MEDIA_PLAYER
+                val fallback = fallbackEngine(mode, item.ticket != null) ?: throw failure
                 awaitNewSurface(item, fallback, DiagnosticLog.errorSummary(failure))
                 return
             }
@@ -479,13 +629,19 @@ class MpvPlayerController(
             startPlatform(item, window)
         }
         item.loaded = false
+        item.backendEpoch++
+        item.reopenStartedMs = null
+        item.retries.started()
+        item.interrupted = false
         item.loadedSubtitles = 0
         openedAt = SystemClock.elapsedRealtime()
+        item.clock = PlaybackClock()
         lastTrackPoll = 0
         mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, error = null)
         surfaceSize?.let { (width, height) -> (backend as? MpvBackend)?.resizeSurface(width, height) }
         applyOptions()
         backend?.pause(userPaused || focusPaused)
+        postDualTrackPlan(item, force = true)
         monitor?.cancel()
         monitor = scope.launch {
             while (isActive) {
@@ -510,6 +666,7 @@ class MpvPlayerController(
         reason: String,
         cancelMonitor: Boolean = true,
     ) {
+        if (item.ticket != null && fallback == PlaybackEngine.ANDROID_MEDIA_PLAYER) throw streamUnsupported()
         DiagnosticLog.w("BtPlayer", "Fallback to $fallback on a fresh Surface · $reason")
         closeBackend(cancelMonitor)
         item.preferredMode = fallback
@@ -521,9 +678,14 @@ class MpvPlayerController(
         mutableSurfaceEpoch.value++
     }
 
-    private fun startPlatform(item: Media, window: Surface) {
-        backend = PlatformPlaybackBackend(app, item.input, window, audioAttributes, item.position) {
-            mutableSubtitleText.value = it
+    private fun streamUnsupported() = PlaybackFailure("BT_PLAYER", "当前播放器无法边下边播，请下载完成后重试")
+
+    private suspend fun startPlatform(item: Media, window: Surface) {
+        if (item.ticket != null) throw streamUnsupported()
+        withContext(NonCancellable) {
+            backend = PlatformPlaybackBackend.open(app, item.input, window, audioAttributes, item.position) {
+                mutableSubtitleText.value = it
+            }
         }
         item.preferredMode = PlaybackEngine.ANDROID_MEDIA_PLAYER
         mutableEngine.value = item.preferredMode
@@ -556,15 +718,34 @@ class MpvPlayerController(
                 DiagnosticLog.i("BtSeek", "Playback ready generation=${it.generation} targetMs=${it.targetMs} " +
                     "positionMs=${item.position} latencyMs=${SystemClock.elapsedRealtime() - it.startedMs}")
                 item.seekTrace = null
+                item.awaitingSeekKeyframe = false
             }
             if (item.seekTrace?.let { SystemClock.elapsedRealtime() - it.startedMs > 45_000 } == true) {
                 DiagnosticLog.i("BtSeek", "Seek completion not observed generation=${item.seekTrace?.generation}")
                 item.seekTrace = null
+                item.awaitingSeekKeyframe = false
+            }
+            // Detect audio track switch and immediately invalidate stale continuous playable & update dual plan.
+            if (progress.audioTrackConfirmed &&
+                (progress.selectedAudioTrackId != item.selectedAudioTrackId ||
+                    progress.selectedAudioTrackOrdinal != item.selectedAudioTrackOrdinal ||
+                    !item.audioTrackConfirmed)
+            ) {
+                item.selectedAudioTrackId = progress.selectedAudioTrackId
+                item.selectedAudioTrackOrdinal = progress.selectedAudioTrackOrdinal
+                item.audioTrackConfirmed = true
+                item.lastPlayableResult = null
+                postDualTrackPlan(item, force = true)
             }
             loadSeekIndex(item)
         }
         val ticket = item.ticket
         val trace = item.seekTrace
+        val now = SystemClock.elapsedRealtime()
+        if (ticket != null) {
+            refreshPieceSnapshotIfNeeded(item, now)
+            postDualTrackPlan(item, force = false)
+        }
         if (allowRetry && current is MpvBackend && ticket != null && trace != null &&
             !progress.failed && !progress.ended && !progress.reopening && item.loaded &&
             streams.latestGetGeneration(ticket.playbackSessionId) < trace.generation &&
@@ -572,37 +753,67 @@ class MpvPlayerController(
         ) {
             if (trace.mode == StaleCommittedReadMode.REOPEN) {
                 try {
-                    current.reopenForSeek(ticket.url, trace.targetMs, item.externalSubtitles.toList())
-                    item.position = trace.targetMs
-                    item.reopenStartedMs = SystemClock.elapsedRealtime()
+                    reopenStream(item, current, trace.targetMs)
                     DiagnosticLog.i("BtSeek", "Reopen for seek generation=${trace.generation} targetMs=${trace.targetMs}")
-                    mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, positionMs = trace.targetMs)
                     return
                 } catch (error: IOException) {
                     DiagnosticLog.w("BtSeek", "Seek reopen command failed · ${DiagnosticLog.errorSummary(error)}")
                 }
             }
         }
-        val reopeningExpired = progress.reopening &&
-            SystemClock.elapsedRealtime() - (item.reopenStartedMs ?: openedAt) > STARTUP_TIMEOUT_MS
-        val openingExpired = reopeningExpired ||
-            (!progress.loaded && !progress.reopening && SystemClock.elapsedRealtime() - openedAt > STARTUP_TIMEOUT_MS)
-        if (progress.failed || openingExpired) {
+        // libmpv can emit a clean END_FILE when curl gives up after 503. Keep the decision
+        // stable through user pause and backoff, even after the transport signal expires.
+        val activeBlocked = ticket?.let { streams.activeBlockedPiece(it.playbackSessionId) }
+        val waitingForPiece = ticket != null && item.clock.stalled(now, item.position) &&
+            (activeBlocked != null || streams.waitingForPiece(ticket.playbackSessionId))
+        if (progress.ended && ticket != null && !item.interrupted) {
+            item.interrupted = interruptedEnd(
+                item.position,
+                item.duration,
+                streams.recentReadFailure(ticket.playbackSessionId) || waitingForPiece,
+            )
+        }
+        val problem = if (item.interrupted) PlaybackProblem.INTERRUPTED_STREAM
+            else playbackProblem(progress, item.loaded, now - (item.reopenStartedMs ?: openedAt))
+        if (problem != null) {
             if (!allowRetry) return
-            val fallback = when (mutableEngine.value) {
-                PlaybackEngine.LIBMPV_HARDWARE -> PlaybackEngine.LIBMPV_SOFTWARE
-                PlaybackEngine.LIBMPV_SOFTWARE -> PlaybackEngine.ANDROID_MEDIA_PLAYER
-                else -> null
-            }
-            if (fallback != null) {
-                awaitNewSurface(item, fallback, if (openingExpired) "opening timeout" else "decoder error", cancelMonitor = false)
+            val isMissingPieceWait = ticket != null &&
+                (waitingForPiece || streams.recentReadFailure(ticket.playbackSessionId))
+            if (ticket != null && current is MpvBackend &&
+                shouldRetryStream(problem, progress.nativeError, streams.recentReadFailure(ticket.playbackSessionId), waitingForPiece)
+            ) {
+                mutableState.value = mutableState.value.copy(phase = waitingPhase())
+                if (progress.failed || progress.ended) item.interrupted = true
+                if (userPaused || focusPaused) return
+                val retryAt = item.retries.schedule(now)
+                    ?: if (isMissingPieceWait) {
+                        // Missing BT pieces must stay BUFFERING on the current Surface, never falling back to MediaPlayer.
+                        return
+                    } else {
+                        throw PlaybackFailure("BT_STREAM_WAIT", "未能读取视频数据，请检查下载进度或文件格式后重试")
+                    }
+                if (now < retryAt) return
+                val target = item.seekTrace?.targetMs ?: item.position
+                DiagnosticLog.i("BtPlayer", "Retry stream problem=$problem error=${progress.nativeError} targetMs=$target")
+                reopenStream(item, current, target, retry = true)
                 return
             }
-            throw PlaybackFailure("PLAYBACK_FAILED", if (openingExpired) "视频打开超时" else "播放器无法读取或解码此视频")
+            // Prohibit falling back to software/system MediaPlayer when waiting on missing BT pieces.
+            if (isMissingPieceWait) {
+                mutableState.value = mutableState.value.copy(phase = waitingPhase())
+                return
+            }
+            val fallback = fallbackEngine(mutableEngine.value, ticket != null)
+            if (fallback != null) {
+                awaitNewSurface(item, fallback, "$problem error=${progress.nativeError}", cancelMonitor = false)
+                return
+            }
+            throw PlaybackFailure("PLAYBACK_FAILED", if (problem == PlaybackProblem.BACKEND_ERROR) "播放器无法读取或解码此视频" else "视频打开超时")
         }
         if (progress.loaded && !item.loaded) {
             item.loaded = true
             item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item)) }
+            postDualTrackPlan(item, force = true)
             for (file in item.externalSubtitles.drop(item.loadedSubtitles)) {
                 if (current !is PlatformPlaybackBackend || file.extension.equals("srt", true)) current.subtitle(file)
             }
@@ -612,24 +823,100 @@ class MpvPlayerController(
                 current.selectSubtitle(choice.id)
             }
         }
-        val now = SystemClock.elapsedRealtime()
         if (progress.loaded && now - lastTrackPoll >= 1_000) {
             mutableTracks.value = current.subtitleTracks()
             lastTrackPoll = now
         }
+        if (shouldResumeAfterPieceReady(item.wasWaitingForPiece, !waitingForPiece && progress.loaded && !progress.ended, userPaused, focusPaused)) {
+            runCatching { current.pause(false) }
+        }
+        item.wasWaitingForPiece = waitingForPiece
         val phase = when {
-            progress.reopening -> PlaybackPhase.BUFFERING
             progress.ended -> PlaybackPhase.ENDED
             userPaused || focusPaused -> PlaybackPhase.PAUSED
+            progress.reopening -> PlaybackPhase.BUFFERING
             !progress.loaded -> PlaybackPhase.BUFFERING
-            progress.buffering -> PlaybackPhase.BUFFERING
+            progress.buffering || waitingForPiece -> PlaybackPhase.BUFFERING
             else -> PlaybackPhase.PLAYING
         }
         val prior = mutableState.value.phase
-        val cachedTimeRanges = item.torrentSizeBytes?.let {
+        if (phase != prior) DiagnosticLog.i("BtPlayer", "Phase $prior -> $phase positionMs=${item.position} " +
+            "cache=${progress.buffering} pieceWait=$waitingForPiece reopening=${progress.reopening} userPaused=$userPaused focusPaused=$focusPaused")
+        item.retries.observe(item.position, phase == PlaybackPhase.PLAYING)
+
+        val snap = item.pieceSnapshot
+        val playable = if (ticket != null && snap != null) {
+            computeContinuousPlayable(
+                positionMs = item.position,
+                durationMs = item.duration,
+                mediaIndex = item.mediaIndex,
+                fileOffset = snap.fileOffset,
+                fileSize = snap.fileSize,
+                pieceLength = snap.pieceLength,
+                isVerified = snap::isVerified,
+                audioTrackId = item.selectedAudioTrackId,
+                audioTrackOrdinal = item.selectedAudioTrackOrdinal,
+                audioConfirmed = item.audioTrackConfirmed,
+                requireLeadingKeyframe = item.awaitingSeekKeyframe,
+            )
+        } else null
+        item.lastPlayableResult = playable
+        (item.target as? PlaybackTarget.Torrent)?.let { t ->
+            if (ticket != null) {
+                coordinator.reportPlaybackMetrics(
+                    file = t.file,
+                    paused = userPaused || focusPaused,
+                    continuousPlayableMs = playable?.playableMs,
+                    blockedOnMissingPiece = waitingForPiece || activeBlocked != null,
+                )
+            }
+        }
+        val waitingReason = if (ticket != null && (phase == PlaybackPhase.BUFFERING || phase == PlaybackPhase.OPENING)) {
+            if (activeBlocked != null) {
+                val role = if (playable?.blockingPiece == activeBlocked.piece && playable.blockingRole != null) {
+                    playable.blockingRole
+                } else {
+                    (item.target as? PlaybackTarget.Torrent)?.let {
+                        runCatching { coordinator.pieceTrackRole(it.file, activeBlocked.piece) }.getOrNull()
+                    } ?: PieceTrackRole.UNKNOWN
+                }
+                PlaybackWaitingReason(role, activeBlocked.piece, activeBlocked.waitedMs)
+            } else if (playable?.blockingPiece != null && (playable.playableMs ?: Long.MAX_VALUE) <= 1_000L) {
+                PlaybackWaitingReason(playable.blockingRole ?: PieceTrackRole.UNKNOWN, playable.blockingPiece, 0L)
+            } else null
+        } else null
+
+        val rawRanges = item.torrentSizeBytes?.let {
             item.byteTime.ranges(item.cachedBytes, it, item.duration, item.pieceBytes)
         }
-        mutableState.value = PlaybackState(phase, item.target, item.position, item.duration, cachedTimeRanges = cachedTimeRanges)
+        val cachedTimeRanges = if (rawRanges != null && snap != null && item.mediaIndex != null) {
+            rawRanges.copy(
+                snapSegments = filterSnapSegmentsByAudio(
+                    snapSegments = rawRanges.snapSegments,
+                    durationMs = item.duration,
+                    mediaIndex = item.mediaIndex,
+                    fileOffset = snap.fileOffset,
+                    fileSize = snap.fileSize,
+                    pieceLength = snap.pieceLength,
+                    isVerified = snap::isVerified,
+                    audioTrackId = item.selectedAudioTrackId,
+                    audioTrackOrdinal = item.selectedAudioTrackOrdinal,
+                ),
+            )
+        } else rawRanges
+
+        mutableState.value = PlaybackState(
+            phase = phase,
+            target = item.target,
+            positionMs = item.position,
+            durationMs = item.duration,
+            cachedTimeRanges = cachedTimeRanges,
+            continuousPlayableMs = playable?.playableMs,
+            continuousPlayableEstimated = playable?.estimated ?: (ticket != null && item.mediaIndex == null),
+            decodedBufferMs = progress.demuxerCacheDurationMs,
+            requiredBytesPerSecond = playbackBitrate(item)?.div(8L)?.takeIf { it > 0L },
+            waitingReason = waitingReason,
+        )
         if (phase != prior && phase in setOf(PlaybackPhase.PLAYING, PlaybackPhase.PAUSED, PlaybackPhase.ENDED)) {
             saveProgress(force = true)
             if (phase == PlaybackPhase.ENDED) abandonFocus()
@@ -653,26 +940,28 @@ class MpvPlayerController(
             var outcome = IndexOutcome.INSTALLED
             var failure: Exception? = null
             try {
-                val index = withTimeoutOrNull(8_000) {
-                    ContainerSeekIndex(size) { offset, count ->
-                        // Any failure while reading (closed coordinator, I/O error, ...) is transient, not a format problem.
-                        try {
-                            coordinator.verifiedPlaybackBytes(target.file, offset, count)
-                        } catch (cancelled: CancellationException) {
-                            throw cancelled
-                        } catch (error: PieceUnavailable) {
-                            throw error
-                        } catch (error: Exception) {
-                            throw PieceUnavailable("Index read failed · ${error.javaClass.simpleName}")
-                        }
-                    }.load(extension)
+                val mediaIndex = withTimeoutOrNull(8_000) {
+                    try {
+                        coordinator.loadOrCachedMediaIndexForPlayback(target.file, extension)
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: PieceUnavailable) {
+                        throw error
+                    } catch (error: Exception) {
+                        throw PieceUnavailable("Index read failed · ${error.javaClass.simpleName}")
+                    }
                 }
+                val keyframes = mediaIndex?.videoKeyframes().orEmpty()
                 when {
-                    // Timed out while reading: the pieces may simply not be verified yet.
-                    index == null -> outcome = IndexOutcome.RETRY
-                    // Parsed successfully but the container has no usable index: retrying cannot change that.
-                    index.isEmpty() -> outcome = IndexOutcome.UNSUPPORTED
-                    else -> operation { if (media === item) item.byteTime.installIndex(index) }
+                    mediaIndex == null -> outcome = IndexOutcome.RETRY
+                    keyframes.isEmpty() -> outcome = IndexOutcome.UNSUPPORTED
+                    else -> operation {
+                        if (media === item) {
+                            item.mediaIndex = mediaIndex
+                            item.byteTime.installIndex(keyframes)
+                            postDualTrackPlan(item, force = true)
+                        }
+                    }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -707,7 +996,11 @@ class MpvPlayerController(
     }
 
     private suspend fun applyOptions() {
-        backend?.options(speed, mutableAspect.value, subtitleDelay, subtitleScale)
+        try {
+            backend?.options(speed, mutableAspect.value, subtitleDelay, subtitleScale)
+        } catch (error: IOException) {
+            DiagnosticLog.w("BtPlayer", "Apply playback options failed · ${DiagnosticLog.errorSummary(error)}")
+        }
     }
 
     private suspend fun saveProgress(force: Boolean) {
@@ -753,10 +1046,15 @@ class MpvPlayerController(
             media = null
             item?.indexJob?.cancel()
             item?.cachedRangeJob?.cancel()
+            item?.pieceSnapshotJob?.cancel()
+            (item?.target as? PlaybackTarget.Torrent)?.let { t ->
+                coordinator.postPlaybackPlan(t.file, seeking, item.backendEpoch, null)
+                coordinator.reportPlaybackMetrics(t.file, paused = true, continuousPlayableMs = null, blockedOnMissingPiece = false)
+            }
             try {
+                item?.ticket?.let { streams.revokeTicket(it.playbackSessionId) }
                 closeBackend()
             } finally {
-                item?.ticket?.let { streams.revokeTicket(it.playbackSessionId) }
                 item?.completedPayload?.ref?.close()
                 abandonFocus()
                 mutableEngine.value = null
@@ -784,7 +1082,18 @@ class MpvPlayerController(
         }
         val previous = backend
         backend = null
-        withContext(NonCancellable) { previous?.close() }
+        withContext(NonCancellable) {
+            try {
+                val item = media
+                if (previous != null && item?.ticket != null) {
+                    item.input = MediaInput.Http(streams.nextPlaybackUrl(item.ticket))
+                }
+            } catch (_: IOException) {
+                DiagnosticLog.i("BtRange", "Ticket already revoked on backend close")
+            } finally {
+                previous?.close()
+            }
+        }
         mutableTracks.value = emptyList()
         mutableSubtitleText.value = null
     }
@@ -812,7 +1121,7 @@ class MpvPlayerController(
 
     private class Media(
         val target: PlaybackTarget,
-        val input: MediaInput,
+        var input: MediaInput,
         var title: String,
         val cover: String?,
         val ticket: PlaybackTicket?,
@@ -829,6 +1138,21 @@ class MpvPlayerController(
         var cachedBytes = emptyList<CachedRangeSegment>()
         var cachedRangeJob: Job? = null
         var indexJob: Job? = null
+        var pieceSnapshotJob: Job? = null
+        var mediaIndex: ContainerMediaIndex? = null
+        var pieceSnapshot: FilePieceSnapshot? = null
+        var pieceSnapshotDirty = true
+        var lastPieceSnapshotMs = 0L
+        var backendEpoch = 0L
+        var selectedAudioTrackId: Int? = null
+        var selectedAudioTrackOrdinal: Int = 0
+        var audioTrackConfirmed = false
+        var lastPlanPosMs = -1L
+        var lastPlanSentMs = 0L
+        var lastPlanPaused = false
+        var lastPlayableResult: ContinuousPlayableResult? = null
+        var awaitingSeekKeyframe = false
+        var wasWaitingForPiece = false
         var nextIndexAttempt = 0L
         var indexUnsupported = false
         var indexAttempts = 0
@@ -836,6 +1160,9 @@ class MpvPlayerController(
         var pieceBytes = 0L
         var seekTrace: SeekTrace? = null
         var reopenStartedMs: Long? = null
+        var retries = StreamRetries()
+        var clock = PlaybackClock()
+        var interrupted = false
     }
 
     private data class SeekTrace(
@@ -846,7 +1173,6 @@ class MpvPlayerController(
     private class PlaybackFailure(val code: String, override val message: String) : IOException(message)
 
     private companion object {
-        const val STARTUP_TIMEOUT_MS = 30_000L
         val STALE_COMMITTED_READ_MODE = StaleCommittedReadMode.CUT
         const val MAX_INDEX_ATTEMPTS = 5
         const val INDEX_LOG_INTERVAL_MS = 30_000L

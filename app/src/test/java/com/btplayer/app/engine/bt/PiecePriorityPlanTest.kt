@@ -1,9 +1,18 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.TorrentFileLayout
 import com.btplayer.app.engine.assertEquals
 import org.libtorrent4j.Priority
 
 class PiecePriorityPlanTest {
+    fun singleVideoKeepsOnlyItsOwnCompanions() {
+        val files = listOf("clip.mp4", "clip.zh.SRT", "clip.jpg", "clip2.srt", "extras.png",
+            "clip.extras/other.srt", "clip.ass", "clip.mkv", "sub/clip.srt").mapIndexed { index, path ->
+            TorrentFileLayout(index, path, 1024, isPadding = index == 6)
+        }
+        assertEquals(listOf(1, 2), sameStemCompanions(files, 0))
+    }
+
     fun playbackFileOutranksOtherFilesAndRestoresAfterPlayback() {
         val priorities = arrayOf(Priority.DEFAULT, Priority.DEFAULT, Priority.TOP_PRIORITY)
         val plan = PiecePriorityPlan(priorities, emptySet(), setOf(0, 1))

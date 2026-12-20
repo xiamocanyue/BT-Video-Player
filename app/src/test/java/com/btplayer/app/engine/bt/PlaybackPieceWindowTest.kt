@@ -1,6 +1,12 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.engine.player.ContainerMediaIndex
+import com.btplayer.app.engine.player.ContainerTrackIndex
+import com.btplayer.app.engine.player.ContainerTrackType
+import com.btplayer.app.engine.player.IndexedContainer
+import com.btplayer.app.engine.preview.PreviewSlotPlan
 
 class PlaybackPieceWindowTest {
     fun previewExpandsOnlyForMissingBookends() {
@@ -58,6 +64,110 @@ class PlaybackPieceWindowTest {
         })
         assertEquals(setOf(1, 41, 100), prioritized)
         assertEquals(mapOf(41 to 6_000), deadlines)
+    }
+
+    /**
+     * Reproduces Sample B (4966160 at 546.9..556.9s): video pieces 334..341, audio pieces 474..483,
+     * verifying both 336 & 477 stay prioritized at 550s, alternating GETs never evict the other track,
+     * and gap pieces 342..473 are NEVER promoted.
+     */
+    fun dualTrackSampleBKeepsVideo336AndAudio477WithoutPromotingGap() {
+        val videoTrack = ContainerTrackIndex(
+            trackId = 1, type = ContainerTrackType.VIDEO, durationMs = 4_876_701L,
+            syncTimesMs = longArrayOf(546_000L, 550_000L, 556_000L),
+            syncOffsets = longArrayOf(334L * MIB, 336L * MIB, 341L * MIB),
+            syncLengths = intArrayOf(64_000, 64_000, 64_000),
+            segStartMs = longArrayOf(546_900L, 548_000L, 550_000L, 552_000L, 554_000L, 556_000L, 562_000L),
+            segEndMs = longArrayOf(548_000L, 550_000L, 552_000L, 554_000L, 556_000L, 558_000L, 565_000L),
+            segOffsets = longArrayOf(334L * MIB, 335L * MIB, 336L * MIB, 338L * MIB, 340L * MIB, 341L * MIB, 345L * MIB),
+            segLengths = intArrayOf(MIB, MIB, MIB, MIB, MIB, MIB, MIB),
+        )
+        val audioTrack1 = ContainerTrackIndex(
+            trackId = 2, type = ContainerTrackType.AUDIO, durationMs = 4_876_701L,
+            syncTimesMs = LongArray(0), syncOffsets = LongArray(0), syncLengths = IntArray(0),
+            segStartMs = longArrayOf(546_900L, 548_000L, 550_000L, 552_000L, 554_000L, 556_000L, 562_000L),
+            segEndMs = longArrayOf(548_000L, 550_000L, 552_000L, 554_000L, 556_000L, 558_000L, 565_000L),
+            segOffsets = longArrayOf(474L * MIB, 475L * MIB, 477L * MIB, 479L * MIB, 481L * MIB, 483L * MIB, 488L * MIB),
+            segLengths = intArrayOf(48_000, 48_000, 48_000, 48_000, 48_000, 48_000, 48_000),
+        )
+        val audioTrack2 = ContainerTrackIndex(
+            trackId = 3, type = ContainerTrackType.AUDIO, durationMs = 4_876_701L,
+            syncTimesMs = LongArray(0), syncOffsets = LongArray(0), syncLengths = IntArray(0),
+            segStartMs = longArrayOf(550_000L), segEndMs = longArrayOf(556_000L),
+            segOffsets = longArrayOf(520L * MIB), segLengths = intArrayOf(48_000),
+        )
+        val media = ContainerMediaIndex(
+            container = IndexedContainer.MP4, durationMs = 4_876_701L,
+            videoTracks = listOf(videoTrack), audioTracks = listOf(audioTrack1, audioTrack2), exact = true,
+        )
+        val fileSize = 3_165_502_998L
+        val plan550 = requireNotNull(
+            buildDualTrackPlan(media, 0L, fileSize, MIB, positionMs = 550_000L, generation = 1L, epoch = 1L, audioTrackId = 2),
+        )
+        val scheduler = PieceScheduler(MIB)
+        scheduler.openPlayback(1L, 0, 3018, listOf(0..0, 3018..3018))
+        scheduler.updatePlaybackPlan(1L, plan550)
+
+        var prioritized = emptySet<Int>()
+        val deadlines = mutableMapOf<Int, Int>()
+        fun apply(verified: Set<Int> = emptySet()) = scheduler.apply(
+            true, false, { it in verified }, { _, pieces, _ -> prioritized = pieces },
+            { piece, dl -> if (dl == null) deadlines.remove(piece) else deadlines[piece] = dl },
+        )
+        apply()
+        // Both video 336 and audio 477 MUST be prioritized and timed!
+        check(336 in prioritized && 336 in deadlines) { "video 336 missing: $prioritized" }
+        check(477 in prioritized && 477 in deadlines) { "audio 477 missing: $prioritized" }
+        assertEquals(PieceTrackRole.VIDEO, scheduler.roleForPiece(336))
+        assertEquals(PieceTrackRole.AUDIO, scheduler.roleForPiece(477))
+        // Gap pieces 346..473 between video and audio must NEVER be promoted!
+        check((346..473).none { it in prioritized }) { "gap promoted: ${prioritized.filter { it in 346..473 }}" }
+
+        // Alternating GET reads on 336 and 477 must NOT evict each other!
+        scheduler.observePlaybackRead(1L, 336, 1L, PieceUse.PLAYBACK, 5_000_000L)
+        apply()
+        check(336 in deadlines && 477 in deadlines)
+        scheduler.observePlaybackRead(1L, 477, 1L, PieceUse.PLAYBACK, 5_000_000L)
+        apply()
+        check(336 in deadlines && 477 in deadlines)
+
+        // Stale generation/epoch plan must be ignored!
+        val stalePlan = requireNotNull(
+            buildDualTrackPlan(media, 0L, fileSize, MIB, positionMs = 546_900L, generation = 0L, epoch = 1L, audioTrackId = 2),
+        )
+        scheduler.updatePlaybackPlan(1L, stalePlan)
+        apply()
+        check(336 in deadlines && 477 in deadlines)
+
+        // Switching to audio track 3 shifts audio demand to piece 520 and revokes 477!
+        val switchedPlan = requireNotNull(
+            buildDualTrackPlan(media, 0L, fileSize, MIB, positionMs = 550_000L, generation = 2L, epoch = 1L, audioTrackId = 3),
+        )
+        scheduler.updatePlaybackPlan(1L, switchedPlan)
+        apply()
+        check(520 in deadlines && 477 !in deadlines && 336 in deadlines)
+
+        // Second session using 336 keeps 336 alive even when session 1 closes; closing session 2 revokes all deadlines!
+        scheduler.openPlayback(2L, 0, 3018, listOf(0..0, 3018..3018))
+        scheduler.updatePlaybackPlan(2L, plan550)
+        scheduler.closeRef(1L)
+        apply()
+        check(336 in deadlines && 477 in deadlines && 520 !in deadlines)
+        scheduler.closeRef(2L)
+        apply()
+        check(deadlines.isEmpty())
+    }
+
+    fun rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll() {
+        val scheduler = PieceScheduler(MIB)
+        scheduler.registerPreview(1L, null, Long.MAX_VALUE)
+        val slots = (0 until 10).map { i -> PreviewSlotPlan(i, i * 1_000_000L, i.toLong() * 10 * MIB, listOf(i * 10)) }
+        scheduler.planPreviewSlots(1L, slots) { MIB }
+        val deadlines = mutableMapOf<Int, Int>()
+        scheduler.apply(true, false, { false }, { _, _, _ -> }, { piece, dl ->
+            if (dl == null) deadlines.remove(piece) else deadlines[piece] = dl
+        })
+        assertEquals(setOf(0, 10, 20), deadlines.keys)
     }
 
     private companion object { const val MIB = 1024 * 1024 }

@@ -117,6 +117,22 @@ internal fun tailMoovSchedulesHeadAndActualIndexTogether() = runBlocking {
     }
 }
 
+internal fun previewProgressCountsOnlyTargetBlocksAndVerification() {
+    val progress = PreviewProgress()
+    val targets = setOf(3, 4)
+    progress.update(targets, { false }, mapOf(5 to 8))
+    assertEquals(0L, progress.revision)
+    progress.update(targets, { false }, mapOf(3 to 1))
+    progress.update(targets, { false }, mapOf(3 to 1, 5 to 100))
+    assertEquals(1L, progress.revision)
+    progress.update(targets, { false }, mapOf(3 to 2))
+    progress.update(targets, { it == 3 }, emptyMap())
+    assertEquals(3L, progress.revision)
+    progress.update(setOf(4, 6), { it == 3 }, mapOf(3 to 80))
+    progress.update(targets, { it == 3 }, emptyMap())
+    assertEquals(3L, progress.revision)
+}
+
 internal fun periodicDownloadSamplesAreRateLimitedAndReportIsNumeric() {
     val limiter = DownloadLogSampler()
     assertEquals(1, limiter.next(listOf(1, 2), 1L))

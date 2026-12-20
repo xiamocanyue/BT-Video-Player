@@ -3,11 +3,20 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.core.model.*
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.sourceRequestHeaders
+import com.btplayer.app.core.network.SourceHttpResponse
+import com.btplayer.app.core.network.sameOrigin
 import com.btplayer.app.domain.*
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import okhttp3.FormBody
 import okhttp3.Headers
 import okhttp3.HttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
 
 internal class RuleListExtraction(val feed: FeedPage, val magnets: List<MagnetCandidate> = emptyList())
 
@@ -30,14 +39,14 @@ internal class RuleEngine(
                 val match = select(document.root, selector)
                 if (selector.json == null) match.isNotEmpty()
                 else field(document.root, selector).asBoolean() == true
-            } ?: false
+            } ?: (endpoint.pageSize?.let { rows.size >= it } == true)
             when {
                 endpointName == "actorSearch" -> RuleListExtraction(
                     FeedPage(emptyList(), hasMore = hasMore, actors = rows.mapNotNull { actor(rule, list, it, url) }),
                 )
                 rule.isMagnetEndpoint(endpointName) -> RuleListExtraction(
                     FeedPage(emptyList(), hasMore = hasMore),
-                    rows.mapNotNull { magnet(rule, list, it, requireTitle = endpointName == "search") },
+                    rows.mapNotNull { magnet(rule, list, it, listing = url) },
                 )
                 else -> RuleListExtraction(FeedPage(rows.mapNotNull { mediaItem(rule, list, it, url) }, hasMore = hasMore))
             }
@@ -51,7 +60,68 @@ internal class RuleEngine(
             checkRule(link.length <= 2048, "作品链接过长")
             return resourceUrl(rule, origin, link, sameSource = true) ?: throw RuleInvalid("作品链接不属于此源")
         }
-        return ruleUrl(origin, endpoint.path, values, rule.policy(sameSource = true))
+        return ruleUrl(origin, endpoint.path, endpoint.pagingValues(values), rule.policy(sameSource = true))
+    }
+
+    private fun RuleEndpoint.pagingValues(values: Map<String, String>): Map<String, String> {
+        val size = pageSize ?: return values
+        val page = (values["page"] ?: "1").toIntOrNull()?.takeIf { it > 0 } ?: throw RuleInvalid("页码无效")
+        return values + mapOf("offset" to ((page - 1L) * size).toString(), "limit" to size.toString(),
+            "page" to page.toString())
+    }
+
+    suspend fun requestList(
+        network: NetworkStack, rule: RuleV1, endpoint: String, url: HttpUrl, values: Map<String, String>,
+    ): SourceResult<SourceHttpResponse> {
+        val spec = rule.endpoints[endpoint] ?: throw RuleInvalid("源不支持此端点")
+        val policy = rule.policy(sameSource = true)
+        val headers = headers(rule, url)
+        if (spec.method == RuleMethod.GET) return network.get(rule.sourceId, url.toString(), policy, headers)
+        val variables = spec.pagingValues(values)
+        val fields = spec.body.mapValues { (_, item) ->
+            if (!item.content.startsWith('{')) return@mapValues item
+            val key = item.content.removeSurrounding("{", "}")
+            val value = variables[key] ?: throw RuleInvalid("POST 缺少请求参数")
+            checkRule(value.length <= 4096, "POST 参数过长")
+            if (key == "query") JsonPrimitive(value)
+            else JsonPrimitive(value.toLongOrNull()?.takeIf { it >= 0 } ?: throw RuleInvalid("分页参数无效"))
+        }
+        val body = if (spec.method == RuleMethod.POST_JSON) {
+            JsonObject(fields).toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+        } else FormBody.Builder().apply { fields.forEach { (key, value) -> add(key, value.content) } }.build()
+        checkRule(body.contentLength() in 1..65536, "POST 请求体超限")
+        return network.post(rule.sourceId, url.toString(), policy.copy(exactOrigin = url), headers, body)
+    }
+
+    /** Resolve only a selected row. Listing, detail URL and every redirect must share an origin. */
+    suspend fun resolveMagnet(
+        network: NetworkStack, rule: RuleV1, candidate: MagnetCandidate,
+    ): SourceResult<MagnetCandidate> {
+        val selector = rule.endpoints["search"]?.magnetLink
+        if (selector == null || candidate.detailUrl == null || candidate.sourceIds != setOf(rule.sourceId) ||
+            RuleAccessMode.OKHTTP !in rule.access.html) {
+            return SourceResult.Failure(SourceError.Blocked("磁力详情不属于此源"))
+        }
+        val policy = rule.policy(sameSource = true)
+        val url = try {
+            policy.url(candidate.detailUrl).takeIf { target ->
+                rule.domains.candidates.any { sameOrigin(target, policy.url(it)) }
+            }
+        } catch (_: IOException) { null } ?: return SourceResult.Failure(SourceError.Blocked("磁力详情地址无效"))
+        val result = network.get(rule.sourceId, url.toString(), policy.copy(exactOrigin = url), headers(rule, url))
+        if (result is SourceResult.Failure) return result
+        val response = (result as SourceResult.Success).value
+        if (response.isBrowserChallenge()) return SourceResult.Failure(SourceError.Blocked("详情页需要网站验证"))
+        if (response.status !in 200..299) return SourceResult.Failure(SourceError.Network)
+        if (response.truncated) return incompleteResponse
+        return withContext(Dispatchers.Default) {
+            extract {
+                val doc = RuleDocument.parse(response.decodeText(), response.url, RuleFormat.HTML)
+                val uri = field(doc.root, selector) ?: throw RuleInvalid("详情页未找到磁力")
+                val hash = magnetHash(uri) ?: throw RuleInvalid("详情页磁力无效")
+                candidate.copy(uri = uri, detailUrl = null, infoHash = hash)
+            }
+        }
     }
 
     fun extractDetail(
@@ -159,22 +229,27 @@ internal class RuleEngine(
         return ActorCandidate(rule.sourceId, id, name, avatar)
     }
 
-    private fun RuleReader.magnet(rule: RuleV1, list: RuleList, node: RuleNode, requireTitle: Boolean = false): MagnetCandidate? {
+    private fun RuleReader.magnet(rule: RuleV1, list: RuleList, node: RuleNode, listing: HttpUrl? = null): MagnetCandidate? {
         fun field(name: String) = this.field(node, list.fields[name])
         val code = field("code")
         val title = field("title")
-        if (requireTitle && title == null) return null
+        if (listing != null && title == null) return null
         val suppliedHash = field("infoHash")
-        val uri = field("uri")?.takeIf { shortMagnet(it) != null } ?: suppliedHash?.let(::magnetFromHash) ?: return null
-        val normalized = shortMagnet(uri) ?: return null
-        val v1 = normalized.substringAfter("xt=urn:btih:", "").substringBefore('&').takeIf { it.length == 40 }
-        val hash = v1?.uppercase() ?: normalized.substringAfter("xt=urn:btmh:1220", "").uppercase().takeIf { it.length == 64 }
-        if (hash?.all { it == '0' } == true) return null
+        val uri = field("uri")?.takeIf { shortMagnet(it) != null } ?: suppliedHash?.let(::magnetFromHash)
+        val hash = if (uri == null) null else magnetHash(uri) ?: return null
+        val detailUrl = if (uri == null) {
+            if (listing == null || rule.endpoints["search"]?.magnetLink == null) return null
+            val raw = field("detailUrl") ?: return null
+            resourceUrl(rule, listing, raw, sameSource = true)?.takeIf { sameOrigin(it, listing) }
+                ?.newBuilder()?.fragment(null)?.build()?.toString() ?: return null
+        } else null
         val date = field("date")
         return MagnetCandidate(
-            uri, parseMagnetSize(field("size")), date, list.fields["tags"]?.let { values(node, it) }.orEmpty(),
+            uri.orEmpty(), parseMagnetSize(field("size")), date, list.fields["tags"]?.let { values(node, it) }.orEmpty(),
             hash, setOf(rule.sourceId), field("seeders")?.replace(",", "")?.toIntOrNull()?.takeIf { it >= 0 },
-            title, magnetEpochDay(date), code,
+            title, magnetEpochDay(date), code, detailUrl = detailUrl,
+            lastSeenDay = magnetEpochDay(field("lastSeen")),
+            upstream = field("upstream")?.takeIf { it.length <= 128 },
         )
     }
 
@@ -212,6 +287,13 @@ private fun String?.asBoolean(): Boolean? = when (this?.lowercase()) {
     "true", "1", "yes" -> true
     "false", "0", "no" -> false
     else -> null
+}
+
+private fun magnetHash(uri: String): String? {
+    val normalized = shortMagnet(uri) ?: return null
+    val v1 = normalized.substringAfter("xt=urn:btih:", "").substringBefore('&').takeIf { it.length == 40 }
+    val hash = v1 ?: normalized.substringAfter("xt=urn:btmh:1220", "").takeIf { it.length == 64 }
+    return hash?.uppercase()?.takeUnless { it.all { char -> char == '0' } }
 }
 
 private fun magnetFromHash(value: String): String? {

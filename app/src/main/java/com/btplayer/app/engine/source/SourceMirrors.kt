@@ -63,6 +63,8 @@ internal class SourceMirrors(
     private val mutation = Mutex()
     val states = store.states
 
+    suspend fun effective(rule: RuleV1): RuleV1 = rule.withMirror(current(rule, states.first()))
+
     fun current(rule: RuleV1, states: Map<String, MirrorState>): String {
         val state = states[key(rule)]
         return state?.manual ?: state?.selected?.takeIf { fresh(state) } ?: rule.domains.candidates.first()
@@ -137,7 +139,7 @@ internal class SourceMirrors(
         val origin = root(rule, raw)
         val signature = rule.domains.signature
         val probeRule = rule.withMirror(raw)
-        val url = ruleUrl(origin, signature?.path ?: "/", emptyMap(), probeRule.policy(sameSource = true))
+        val url = ruleUrl(origin, signature?.path ?: rule.domains.probePath ?: "/", emptyMap(), probeRule.policy(sameSource = true))
         val result = network.get(rule.sourceId, url.toString(),
             SourceNetworkPolicy(rule.domains.allowHttp, setOf(origin.host)), RuleEngine().headers(probeRule, url))
         val reply = (result as? SourceResult.Success)?.value
@@ -168,7 +170,7 @@ internal class SourceMirrors(
     private fun RuleV1.withMirror(origin: String): RuleV1 {
         if (origin in domains.candidates) return this
         return RuleV1(schema, sourceId, revision, name, kinds, this.origin,
-            RuleDomains(domains.candidates + origin, domains.publishPage, domains.signature, domains.allowHttp),
+            RuleDomains(domains.candidates + origin, domains.publishPage, domains.signature, domains.allowHttp, domains.probePath),
             access, headers, endpoints, lists, detail)
     }
 }

@@ -8,6 +8,7 @@ import java.util.regex.Pattern
 import java.util.regex.PatternSyntaxException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonNull
 import okhttp3.HttpUrl
 
 internal const val MAX_RULE_BYTES = 256 * 1024
@@ -64,6 +65,10 @@ internal fun validateRule(rule: RuleV1) {
         checkRule(url.encodedPath == "/" && url.query == null && url.fragment == null, "镜像必须为站点根地址")
     }
     rule.domains.publishPage?.let { checkedUrl(it, rule.policy()) }
+    rule.domains.probePath?.let {
+        checkRule(rule.domains.signature == null, "镜像探测路径不能覆盖内容签名")
+        validateTemplate(it, emptySet())
+    }
     rule.domains.signature?.let {
         validateTemplate(it.path, emptySet())
         validateSelector(RuleSelector(sel = it.selector, attr = it.attr), emptySet())
@@ -77,7 +82,27 @@ internal fun validateRule(rule: RuleV1) {
     checkRule(rule.lists.size <= 32 && rule.lists.keys.all(ruleName::matches), "列表标识无效")
     rule.lists.values.forEach { validateList(it, emptySet()) }
     rule.endpoints.forEach { (name, endpoint) ->
-        validateTemplate(endpoint.path, baseVariables)
+        val paging = if (endpoint.pageSize != null) setOf("offset", "limit") else emptySet()
+        validateTemplate(endpoint.path, baseVariables + paging)
+        checkRule(endpoint.pageSize == null || (name == "search" && endpoint.pageSize in 1..500 &&
+            endpoint.supportsPaging()), "分页大小或模板无效")
+        if (endpoint.method == RuleMethod.GET) {
+            checkRule(endpoint.body.isEmpty(), "GET 不支持请求体")
+        } else {
+            checkRule(name == "search" && RuleAccessMode.OKHTTP in rule.access.html &&
+                endpoint.body.size in 1..32 && endpoint.body.keys.all(ruleName::matches), "POST 仅支持声明搜索字段")
+            val variables = setOf("{query}", "{page}") + paging.map { "{$it}" }
+            for (item in endpoint.body.values) {
+                val raw = item.content
+                checkRule(item !is JsonNull && raw.length <= 1024 &&
+                    (raw in variables || raw.none { it == '{' || it == '}' }), "POST 请求字段无效")
+            }
+        }
+        endpoint.magnetLink?.let {
+            checkRule(rule.isMagnetEndpoint(name) && RuleAccessMode.OKHTTP in rule.access.html && it.json == null,
+                "磁力详情需要 HTML 链接选择器")
+            validateSelector(it, emptySet())
+        }
         checkRule(!endpoint.fromMediaLink || (name == "detail" && endpoint.path == "/"), "媒体链接只能绑定详情端点")
         if (name == "detail") {
             checkRule(endpoint.list == null && rule.detail != null, "详情端点缺少详情定义")
@@ -86,7 +111,11 @@ internal fun validateRule(rule: RuleV1) {
             val keys = list.fields.keys
             when {
                 name == "actorSearch" -> checkRule("actorKey" in keys && "name" in keys, "演员列表字段缺失")
-                rule.isMagnetEndpoint(name) -> checkMagnetFields(keys, requireCode = name == "search")
+                rule.isMagnetEndpoint(name) -> {
+                    checkRule(("detailUrl" in keys) == (endpoint.magnetLink != null), "详情链接必须声明提取规则")
+                    checkRule("title" in keys && keys.any { it in setOf("uri", "infoHash", "detailUrl") },
+                        "磁力列表字段缺失")
+                }
                 else -> checkRule("mediaId" in keys && "title" in keys, "作品列表字段缺失")
             }
             validateFormat(list, endpoint.format)
@@ -111,7 +140,7 @@ internal fun validateRule(rule: RuleV1) {
         }
         detail.magnets?.let {
             validateList(it, documents)
-            checkMagnetFields(it.fields.keys, requireCode = false)
+            checkRule("uri" in it.fields || "infoHash" in it.fields, "磁力列表字段缺失")
         }
     }
 }
@@ -119,11 +148,6 @@ internal fun validateRule(rule: RuleV1) {
 private fun validateAccess(rule: RuleV1) {
     checkRule(rule.access.html.isNotEmpty(), "访问模式组合无效")
     checkRule(rule.detail?.requests.isNullOrEmpty() || RuleAccessMode.OKHTTP in rule.access.html, "二次请求需要 HTTP 访问")
-}
-
-private fun checkMagnetFields(keys: Set<String>, requireCode: Boolean) {
-    checkRule(("uri" in keys || "infoHash" in keys) && (!requireCode || ("code" in keys && "title" in keys)),
-        "磁力列表字段缺失")
 }
 
 private fun validateList(list: RuleList, documents: Set<String>) {

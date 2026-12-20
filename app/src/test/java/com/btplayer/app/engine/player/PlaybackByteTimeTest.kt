@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.engine.assertEquals
 import java.nio.ByteBuffer
@@ -152,4 +153,243 @@ internal fun offsetAtInvertsTimeInterpolation() {
     sampled.addSample(200, 2_000)
     check(sampled.offsetAt(1_000, 1_000, null) == 100L)
     check(sampled.offsetAt(9_000, 1_000, null) == 200L)
+}
+
+/**
+ * Synthetic MP4 fixture reproducing Sample A (1,945,890,842 B, 2 MiB pieces, 2-entry elst with 42 ms empty edit,
+ * tail moov, and 10 nearest sync samples landing on pieces [0, 92, 185, 277, 370, 462, 555, 647, 740, 833]),
+ * plus VBR, multi-piece spanning, corrupt elst fallback, and MKV cluster fallback.
+ */
+internal fun containerIndexHandlesTwoEntryElstSampleAAndFallbacks() = runBlocking {
+    fun ints(vararg values: Int): ByteArray =
+        ByteBuffer.allocate(values.size * 4).apply { values.forEach(::putInt) }.array()
+    fun longs(vararg values: Long): ByteArray =
+        ByteBuffer.allocate(values.size * 8).apply { values.forEach(::putLong) }.array()
+    fun box(id: String, vararg parts: ByteArray): ByteArray {
+        val body = parts.fold(ByteArray(0), ByteArray::plus)
+        return ints(8 + body.size) + id.toByteArray(Charsets.US_ASCII) + body
+    }
+
+    val pieceSize = 2L * 1024 * 1024 // 2 MiB
+    val fileSize = 1_945_890_842L
+    val expectedPieces = intArrayOf(0, 92, 185, 277, 370, 462, 555, 647, 740, 833)
+    val durationMs = 5_629_600L // slot 4 = 0.4 * 5629.6s = 2251.840s
+    // Place 10 keyframes right at expectedPieces; slot 4 is 2252.292s with size 21,388 B in piece 370.
+    val syncTimesMs = longArrayOf(
+        42L, 563_000L, 1_126_000L, 1_689_000L, 2_252_292L,
+        2_815_000L, 3_378_000L, 3_941_000L, 4_504_000L, 5_067_000L,
+    )
+    // Durations in mdhd timescale=1000 (after subtracting 42ms empty edit in mvhd timescale=1000).
+    val mediaTimes = syncTimesMs.map { (it - 42L).coerceAtLeast(0L) }
+    val sttsEntries = IntArray(mediaTimes.size * 2).apply {
+        for (i in mediaTimes.indices) {
+            val dur = if (i + 1 < mediaTimes.size) (mediaTimes[i + 1] - mediaTimes[i]).toInt() else 562_600
+            this[i * 2] = 1
+            this[i * 2 + 1] = dur
+        }
+    }
+    val chunkOffsets = LongArray(expectedPieces.size) { i ->
+        if (i == 0) 1024L else expectedPieces[i] * pieceSize + 4096L
+    }
+    val sampleSizes = IntArray(expectedPieces.size) { i -> if (i == 4) 21_388 else 32_768 }
+
+    val videoStbl = box(
+        "stbl",
+        box("co64", ints(0, chunkOffsets.size), longs(*chunkOffsets)),
+        box("stsc", ints(0, 1, 1, 1, 1)),
+        box("stsz", ints(0, 0, sampleSizes.size, *sampleSizes)),
+        box("stts", ints(0, mediaTimes.size, *sttsEntries)),
+        box("stss", ints(0, expectedPieces.size, *IntArray(expectedPieces.size) { it + 1 })),
+    )
+    // 2-entry elst: entry 0 = empty edit 42ms in mvhd timescale (1000); entry 1 = normal play from media_time=0.
+    val twoEntryElst = box(
+        "elst",
+        ints(0, 2, 42, -1, 0x10000, durationMs.toInt(), 0, 0x10000),
+    )
+    val moov = box(
+        "moov",
+        box("mvhd", ints(0, 0, 0, 1000, durationMs.toInt())),
+        box(
+            "trak",
+            box("tkhd", ints(0, 0, 0, 1, 0, durationMs.toInt())),
+            box("edts", twoEntryElst),
+            box(
+                "mdia",
+                box("mdhd", ints(0, 0, 0, 1000, durationMs.toInt())),
+                box("hdlr", ints(0, 0), "vide".toByteArray()),
+                box("minf", videoStbl),
+            ),
+        ),
+    )
+    val moovStart = fileSize - moov.size
+    val ftyp = box("ftyp", "isom".toByteArray(), ints(0))
+    val mdatHeader = ints(1) + "mdat".toByteArray() + longs(moovStart - ftyp.size)
+    val sparseReader: suspend (Long, Int) -> ByteArray = { offset, count ->
+        val out = ByteArray(count)
+        fun overlay(base: Long, src: ByteArray) {
+            val start = maxOf(offset, base)
+            val end = minOf(offset + count, base + src.size)
+            if (start < end) {
+                src.copyInto(out, (start - offset).toInt(), (start - base).toInt(), (end - base).toInt())
+            }
+        }
+        overlay(0L, ftyp)
+        overlay(ftyp.size.toLong(), mdatHeader)
+        overlay(moovStart, moov)
+        out
+    }
+
+    val index = ContainerSeekIndex(fileSize, sparseReader).loadMedia("mp4")
+    check(index != null && index.exact && index.primaryVideo != null)
+    val video = index.primaryVideo!!
+    assertEquals(10, video.syncCount)
+    val actualPieces = (0 until 10).map { slot ->
+        val targetMs = (durationMs * slot) / 10L
+        val sync = requireNotNull(video.nearestSync(targetMs))
+        (sync.byteOffset / pieceSize).toInt()
+    }
+    assertEquals(expectedPieces.toList(), actualPieces)
+    // Slot 4 nearest sync sample is 2252.292s, size 21,388 B, in piece 370.
+    val slot4 = requireNotNull(video.nearestSync(2_251_840L))
+    assertEquals(2_252_292L, slot4.timeRangeMs.first)
+    assertEquals(21_388L, slot4.byteLength)
+    assertEquals(370, (slot4.byteOffset / pieceSize).toInt())
+    // Playback seek picks keyframe at or before target (<= 2251.840s -> slot 3 at 1689s).
+    val seekBefore = requireNotNull(video.seekKeyframeAtOrBefore(2_251_840L))
+    assertEquals(1_689_000L, seekBefore.timeRangeMs.first)
+
+    // Complex/unknown-rate elst must fall back explicitly (null).
+    val badRateElst = box("elst", ints(0, 1, 1000, 0, 0x20000))
+    val badMoov = box(
+        "moov",
+        box("mvhd", ints(0, 0, 0, 1000, 4000)),
+        box(
+            "trak",
+            box("edts", badRateElst),
+            box(
+                "mdia",
+                box("mdhd", ints(0, 0, 0, 1000, 4000)),
+                box("hdlr", ints(0, 0), "vide".toByteArray()),
+                box("minf", box("stbl", box("stco", ints(0, 1, 8)), box("stsc", ints(0, 1, 1, 1, 1)),
+                    box("stsz", ints(0, 4, 1)), box("stts", ints(0, 1, 1, 1000)))),
+            ),
+        ),
+    )
+    val badMp4 = box("mdat", ByteArray(16)) + badMoov
+    val badIndex = ContainerSeekIndex(badMp4.size.toLong()) { off, len ->
+        badMp4.copyOfRange(off.toInt(), off.toInt() + len)
+    }.loadMedia("mp4")
+    assertEquals(null, badIndex)
+
+    // MKV Cues cluster fallback: exact == false, isClusterOnly == true.
+    fun element(id: String, vararg parts: ByteArray): ByteArray {
+        val bytes = parts.fold(ByteArray(0), ByteArray::plus)
+        return id.chunked(2).map { it.toInt(16).toByte() }.toByteArray() + byteArrayOf((128 + bytes.size).toByte()) + bytes
+    }
+    fun uint(id: String, value: Int) = element(id, byteArrayOf(value.toByte()))
+    fun cue(ticks: Int, cluster: Int) = element("bb", uint("b3", ticks), element("b7", uint("f7", 1), uint("f1", cluster)))
+    val mkv = element("1a45dfa3") + element("18538067",
+        element("1549a966"),
+        element("1654ae6b", element("ae", uint("d7", 1), uint("83", 1))),
+        element("1c53bb6b", cue(5, 5), cue(75, 20)),
+    )
+    val mkvIndex = ContainerSeekIndex(mkv.size.toLong()) { off, len ->
+        mkv.copyOfRange(off.toInt(), off.toInt() + len)
+    }.loadMedia("mkv")
+    check(mkvIndex != null && !mkvIndex.exact && mkvIndex.primaryVideo?.isClusterOnly == true)
+}
+
+internal fun continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek() {
+    val mib = 1024 * 1024
+    val fileSize = 600L * mib
+    // Synthetic Sample B style layout: video in pieces 334..341, audio in pieces 474..483 over 546s..556s.
+    val videoTrack = ContainerTrackIndex(
+        trackId = 1,
+        type = ContainerTrackType.VIDEO,
+        durationMs = 600_000L,
+        syncTimesMs = longArrayOf(544_000L, 548_000L, 552_000L, 556_000L),
+        syncOffsets = longArrayOf(333L * mib, 335L * mib, 338L * mib, 341L * mib),
+        syncLengths = intArrayOf(64_000, 64_000, 64_000, 64_000),
+        segStartMs = longArrayOf(544_000L, 546_000L, 548_000L, 550_000L, 552_000L, 554_000L),
+        segEndMs = longArrayOf(546_000L, 548_000L, 550_000L, 552_000L, 554_000L, 556_000L),
+        segOffsets = longArrayOf(333L * mib, 334L * mib, 335L * mib, 336L * mib, 338L * mib, 340L * mib),
+        segLengths = intArrayOf(mib, mib, mib, mib, mib, mib),
+    )
+    val audioTrack = ContainerTrackIndex(
+        trackId = 2,
+        type = ContainerTrackType.AUDIO,
+        durationMs = 600_000L,
+        syncTimesMs = LongArray(0),
+        syncOffsets = LongArray(0),
+        syncLengths = IntArray(0),
+        segStartMs = longArrayOf(546_000L, 548_000L, 550_000L, 552_000L, 554_000L),
+        segEndMs = longArrayOf(548_000L, 550_000L, 552_000L, 554_000L, 556_000L),
+        segOffsets = longArrayOf(474L * mib, 475L * mib, 477L * mib, 479L * mib, 481L * mib),
+        segLengths = intArrayOf(48_000, 48_000, 48_000, 48_000, 48_000),
+    )
+    val media = ContainerMediaIndex(
+        container = IndexedContainer.MP4,
+        durationMs = 600_000L,
+        videoTracks = listOf(videoTrack),
+        audioTracks = listOf(audioTrack),
+        exact = true,
+    )
+
+    // Video pieces 333..341 ALL verified, but audio piece 477 (at 550s) is missing!
+    val verifiedMissing477 = ((333..341).toSet() + setOf(474, 475, 479, 481))
+    val res = computeContinuousPlayable(
+        positionMs = 547_000L,
+        durationMs = 600_000L,
+        mediaIndex = media,
+        fileOffset = 0L,
+        fileSize = fileSize,
+        pieceLength = mib,
+        isVerified = { it in verifiedMissing477 },
+    )
+    assertEquals(3_000L, res.playableMs) // truncated at 550s audio gap, NOT 556s video end!
+    assertEquals(PieceTrackRole.AUDIO, res.blockingRole)
+    assertEquals(477, res.blockingPiece)
+    check(!res.estimated)
+
+    // Video-only (no audio track): uses full video contiguous range through 556s.
+    val videoOnly = media.copy(audioTracks = emptyList())
+    val voRes = computeContinuousPlayable(
+        positionMs = 547_000L,
+        durationMs = 600_000L,
+        mediaIndex = videoOnly,
+        fileOffset = 0L,
+        fileSize = fileSize,
+        pieceLength = mib,
+        isVerified = { it in (333..341) },
+    )
+    check((voRes.playableMs ?: 0L) >= 9_000L)
+
+    // On seek (requireLeadingKeyframe = true), missing preceding keyframe piece 333 truncates to 0!
+    val seekMissingKf = computeContinuousPlayable(
+        positionMs = 547_000L,
+        durationMs = 600_000L,
+        mediaIndex = media,
+        fileOffset = 0L,
+        fileSize = fileSize,
+        pieceLength = mib,
+        isVerified = { it in ((334..341).toSet() + setOf(474, 475, 477, 479, 481)) },
+        requireLeadingKeyframe = true,
+    )
+    assertEquals(0L, seekMissingKf.playableMs)
+    assertEquals(PieceTrackRole.VIDEO, seekMissingKf.blockingRole)
+    assertEquals(333, seekMissingKf.blockingPiece)
+
+    // Snap segment filtering excludes the 550s..552s audio gap even when video is cached!
+    val filteredSnap = filterSnapSegmentsByAudio(
+        snapSegments = listOf(CachedRangeSegment(546f / 600f, 556f / 600f)),
+        durationMs = 600_000L,
+        mediaIndex = media,
+        fileOffset = 0L,
+        fileSize = fileSize,
+        pieceLength = mib,
+        isVerified = { it in verifiedMissing477 },
+    )
+    check(filteredSnap != null && filteredSnap.size == 2)
+    check(filteredSnap[0].endFraction <= 550f / 600f + 1e-4f)
+    check(filteredSnap[1].startFraction >= 552f / 600f - 1e-4f)
 }

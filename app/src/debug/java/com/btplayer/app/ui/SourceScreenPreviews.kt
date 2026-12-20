@@ -4,7 +4,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.tooling.preview.Preview
 import com.btplayer.app.domain.DetailResult
-import com.btplayer.app.domain.MagnetPage
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.LaunchedEffect
+import com.btplayer.app.ui.search.MagnetPager
 import com.btplayer.app.engine.source.FakeSourceServices
 import com.btplayer.app.ui.detail.MediaDetailScreen
 import com.btplayer.app.ui.search.ActorWorksScreen
@@ -19,12 +21,15 @@ import com.btplayer.app.ui.theme.BtPlayerTheme
 private fun SearchRankPreview() {
     val fake = remember { FakeSourceServices() }
     val feed = fake.previewFeed()
+    val scope = rememberCoroutineScope()
     BtPlayerTheme {
         SearchRankScreen(
             page = DiscoverPageState(items = feed.items, actors = feed.actors),
             activeSourceCount = 3, submittedQuery = "林晓",
             sourceName = fake::nameForPreview, onSearchSubmit = {}, onRefresh = {},
             onLoadMore = {}, onOpenItem = {}, onOpenActor = {}, onOpenSources = {}, onSourceError = {},
+            keywordMagnets = remember { MagnetPager(scope, fake) }, onDirectParse = { _, _ -> },
+            onBrowse = {}, onCopy = {}, magnetSearchAvailable = false, mediaSearchAvailable = true,
         )
     }
 }
@@ -34,10 +39,13 @@ private fun SearchRankPreview() {
 private fun MediaDetailPreview() {
     val fake = remember { FakeSourceServices() }
     val media = fake.previewMedia()
+    val scope = rememberCoroutineScope()
+    val pager = remember { MagnetPager(scope, fake) }
+    LaunchedEffect(pager) { pager.start(media.code, media) }
     BtPlayerTheme {
         MediaDetailScreen(
             result = DetailResult.Success(media),
-            magnetPage = MagnetPage(media.magnets, complete = false, completedSources = 1, totalSources = 3),
+            magnetPager = pager, onBrowse = {},
             sourceName = fake::nameForPreview, onBack = {}, onOpenActor = {},
             onCopy = {}, onShare = {}, onParseMagnet = { _, _ -> }, onSourceError = {},
         )

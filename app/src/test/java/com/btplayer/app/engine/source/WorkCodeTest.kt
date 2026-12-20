@@ -3,6 +3,18 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.engine.assertEquals
 
 class WorkCodeTest {
+    fun searchAcceptsOneUniqueCodeAndKeepsMultipartNumbers() {
+        for (input in listOf("abc123.mp4", "[ABC-123]", "ABC-123 title", "abc123 [ABC_123]")) {
+            assertEquals("ABC-123", searchWorkCode(input))
+        }
+        assertEquals(null, searchWorkCode("ABC-123 DEF-456"))
+        assertEquals(null, searchWorkCode("ABC-123X"))
+        assertEquals("1PONDO-123456_001", normalizeWorkCode("1pondo-123456-001"))
+        assertEquals("1PONDO-123456_001", searchWorkCode("[1pondo-123456_001_1080p].mp4"))
+        assertEquals(setOf("1PONDO-123456_002"), extractWorkCodes("1pondo-123456_002"))
+        assertEquals(emptySet<String>(), extractWorkCodes("1pondo-123456_0012"))
+    }
+
     fun normalizesCommonNumberForms() {
         assertEquals("ABC-123", normalizeWorkCode("abc123"))
         assertEquals("ABC-00123", normalizeWorkCode(" ＡＢＣ　－　００１２３ "))
