@@ -4,6 +4,7 @@ import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
+import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.SubtitleCharsetTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
@@ -73,6 +74,9 @@ object EngineJvmChecks {
             SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
+            AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
+            AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
+            AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,

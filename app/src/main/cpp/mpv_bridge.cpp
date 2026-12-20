@@ -165,8 +165,9 @@ jlong fail(JNIEnv *env, Player *player, const char *message) {
 
 #define JNI_FN(name) Java_com_btplayer_app_engine_player_JniMpvBridge_##name
 
-extern "C" JNIEXPORT jlong JNICALL JNI_FN(create)(
-    JNIEnv *env, jobject, jobject app_context, jobject surface, jboolean hardware
+extern "C" JNIEXPORT jlong JNICALL JNI_FN(createPlayer)(
+    JNIEnv *env, jobject, jobject app_context, jobject surface, jboolean hardware,
+    jstring font_family, jstring font_directory
 ) {
     pthread_mutex_lock(&initialization_lock);
     const bool ready = initialize_libraries(env, app_context);
@@ -187,7 +188,7 @@ extern "C" JNIEXPORT jlong JNICALL JNI_FN(create)(
         {"pause", "yes"}, {"config", "no"}, {"terminal", "no"},
         {"input-default-bindings", "no"}, {"audio-client-name", "BT Player"},
         {"demuxer-max-bytes", DEMUXER_FORWARD_CACHE}, {"demuxer-readahead-secs", DEMUXER_READAHEAD},
-        {"sub-font", "Noto Sans CJK SC"}, {"force-window", "yes"},
+        {"force-window", "yes"},
         {"stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_on_http_error=503,reconnect_delay_max=2"},
         {"audio-pitch-correction", "yes"},
         // Built-ins use independent options. load-scripts only stops script directory loading.
@@ -198,6 +199,19 @@ extern "C" JNIEXPORT jlong JNICALL JNI_FN(create)(
     for (const auto &option : options) {
         if (!checked(option.name, api.set_option(player->handle, option.name, option.value)))
             return fail(env, player, "libmpv rejected playback options");
+    }
+    // Register the fallback before libass opens either embedded or external tracks.
+    // Leave ASS styles, inline font tags and attached fonts under libass control.
+    const struct FontOption { const char *name; jstring value; } fonts[] = {
+        {"sub-fonts-dir", font_directory}, {"sub-font", font_family},
+    };
+    for (const auto &font : fonts) {
+        if (!font.value) continue;
+        const char *value = env->GetStringUTFChars(font.value, nullptr);
+        if (!value) return fail(env, player, "Cannot read subtitle font setting");
+        // Optional font settings must never block video playback.
+        checked(font.name, api.set_option(player->handle, font.name, value));
+        env->ReleaseStringUTFChars(font.value, value);
     }
     if (EXPANDED_PLAYBACK_CACHE) {
         const Option cache_options[] = {
