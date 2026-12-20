@@ -1,0 +1,109 @@
+package com.btplayer.app.engine.player
+
+import android.net.Uri
+import com.btplayer.app.core.model.TorrentFileLayout
+import com.btplayer.app.core.model.TorrentFileRef
+import com.btplayer.app.data.settings.BtSubtitlePreference
+import com.btplayer.app.domain.CachedRangeSegment
+import com.btplayer.app.engine.assertEquals
+import java.nio.file.Files
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+
+class BtSubtitlesTest {
+    private val video = TorrentFileRef("sample", 0)
+
+    private fun candidates(vararg paths: String, preference: BtSubtitlePreference = BtSubtitlePreference.SIMPLIFIED) =
+        btSubtitleCandidates(video, (listOf("Season/Show.01.mkv") + paths).mapIndexed { index, name ->
+            TorrentFileLayout(index, name, when {
+                ".empty." in name -> 0L
+                ".huge." in name -> 4_194_305L
+                else -> 128L
+            }, isPadding = ".padding." in name)
+        }, preference)
+
+    fun matchesOnlyBoundedSupportedSiblings() {
+        val matches = candidates(
+            "Season/Show.01.srt", "Season/Show.01.zh-CN.ASS", "Season/Show.01.cht.SSA", "Season/Show.01.en.VTT",
+            "Season/Show.01.jpg", "Season/Show.01.sup", "Season/Show.01.padding.srt", "Season/Show.01.empty.ass",
+            "Season/Show.01.huge.srt", "Season/Show.010.srt", "Season/Show.02.ass", "Season/Subs/Show.01.srt",
+            "Other/Show.01.srt", "Season/Show.01.zip",
+        )
+        assertEquals(listOf(2, 3, 1, 4), matches.map { it.file.fileIndex })
+        val many = (1..30).map { "Season/Show.01.$it.srt" } + "Season/Show.01.chs.srt"
+        val limited = candidates(*many.toTypedArray())
+        assertEquals(12, limited.size)
+        assertEquals(31, limited.first().file.fileIndex)
+    }
+
+    fun languageOrderUsesOnlyTheSuffixAndHonorsPreferences() {
+        val names = arrayOf("ENG", "zh-TW", "zh_Hans", "繁中", "简体", "zh", "CHS&ENG")
+            .map { "Season/Show.01.$it.ass" }.toTypedArray()
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(3, 5, 7, 2, 4, 6, 1), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(2, 4), order(BtSubtitlePreference.TRADITIONAL).take(2))
+        assertEquals(listOf(1, 7), order(BtSubtitlePreference.ENGLISH).take(2))
+    }
+
+    fun latePreferredTrackNeverOverridesAManualChoice() {
+        val (sc, tc) = candidates("Season/Show.01.cht.srt", "Season/Show.01.chs.srt")
+        check(tc.shouldSelect(null))
+        check(sc.shouldSelect(SubtitleChoice(null, autoRank = tc.rank)))
+        check(!tc.shouldSelect(SubtitleChoice(null, autoRank = sc.rank)))
+        check(!sc.shouldSelect(SubtitleChoice(null)))
+        check(!sc.shouldSelect(SubtitleChoice(2)))
+        check(!sc.copy(preference = BtSubtitlePreference.MANUAL).shouldSelect(null))
+    }
+
+    fun watchesAreIndependentAndStopAfterFirstCompleteRange() = runBlocking {
+        val matches = candidates("Season/Show.01.chs.srt", "Season/Show.01.en.srt")
+        val ready = listOf(CachedRangeSegment(0f, 1f))
+        val release = CompletableDeferred<Unit>()
+        val observed = mutableListOf<Int>()
+        withTimeout(5_000) {
+            completedBtSubtitles(matches) { ref ->
+                if (ref.fileIndex == 2) flowOf(ready, ready) else flow {
+                    emit(emptyList())
+                    emit(listOf(CachedRangeSegment(0f, 0.5f), CachedRangeSegment(0.75f, 1f)))
+                    release.await()
+                    emit(ready)
+                }
+            }.collect {
+                observed.add(it.file.fileIndex)
+                release.complete(Unit)
+            }
+        }
+        assertEquals(listOf(2, 1), observed)
+    }
+
+    fun ignoresDisguisedAndEmptyFilesBeforeAttaching() {
+        val helper = SubtitleCharsetHelper()
+        assertEquals(null, helper.detectFormat(" "))
+        assertEquals(null, helper.detectFormat("<html>00:00:00,000 --> 00:00:03,000</html>"))
+        assertEquals("srt", helper.detectFormat("1\n00:00:01 --> 00:00:03\n字幕\n"))
+        assertEquals("vtt", helper.detectFormat("WEBVTT\n\n00:01.000 --> 00:03.000\nhello"))
+        assertEquals("ass", helper.detectFormat("[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,你好"))
+    }
+
+    fun changingEncodingRetainsTheVerifiedFileReference() = runBlocking {
+        val dir = Files.createTempDirectory("bt-sidecar").toFile()
+        val ref = TorrentFileRef("sample", 1)
+        val helper = SubtitleCharsetHelper()
+        val session = SubtitleSession()
+        val cue = "1\n00:00:00,100 --> 00:00:03,000\n繁體中文\n"
+        val source = SubtitleSource("clip.cht.srt", cue.toByteArray(charset("Big5")))
+        try {
+            val draft = SubtitleDraft(session, Uri.EMPTY, source, null, helper, ref)
+            session.install(draft, SubtitleEncoding.AUTO, draft.decode(SubtitleEncoding.AUTO), dir, helper) {}
+            val edit = SubtitleDraft(session, Uri.EMPTY, source, session.tracks.single(), helper)
+            session.install(edit, SubtitleEncoding.BIG5, edit.decode(SubtitleEncoding.BIG5), dir, helper) {}
+            assertEquals(ref, session.tracks.single().btFile)
+            assertEquals(cue, dir.listFiles()!!.single().readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+}

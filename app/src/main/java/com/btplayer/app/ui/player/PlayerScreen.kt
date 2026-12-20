@@ -16,6 +16,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -105,7 +107,7 @@ enum class PlayerAspectMode(val label: String) { FIT("适应"), CROP("裁剪铺�
 
 private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun PlayerScreen(
     title: String,
@@ -835,12 +837,30 @@ fun PlayerScreen(
                         selected = subtitleTracks.none { it.isSelected },
                         onClick = { onSelectSubtitleTrack(null) },
                     )
-                    subtitleTracks.forEach { track ->
+                    subtitleTracks.filterNot { it.isBtCompanion }.forEach { track ->
                         FilterChipPill(
                             label = track.title ?: track.language ?: "轨道 ${track.trackId}",
                             selected = track.isSelected,
                             onClick = { onSelectSubtitleTrack(track.trackId) },
                         )
+                    }
+                }
+
+                val companions = subtitleTracks.filter { it.isBtCompanion }
+                if (companions.isNotEmpty()) {
+                    Text("BT 同名字幕", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        companions.forEach { track ->
+                            val name = track.title.orEmpty()
+                            FilterChipPill(
+                                label = if (name.length > 28) "…" + name.takeLast(27) else name,
+                                selected = track.isSelected,
+                                onClick = { onSelectSubtitleTrack(track.trackId) },
+                            )
+                        }
                     }
                 }
 

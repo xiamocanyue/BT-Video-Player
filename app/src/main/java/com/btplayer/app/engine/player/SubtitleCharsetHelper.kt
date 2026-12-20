@@ -55,6 +55,18 @@ class SubtitleCharsetHelper {
         return wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
     }
 
+    /** Require subtitle cues before passing automatically discovered files to the player. */
+    internal fun detectFormat(decoded: String): String? {
+        val text = decoded.trimStart().take(128 * 1024)
+        return when {
+            text.startsWith("<") && !text.startsWith("<i>", true) -> null
+            text.startsWith("WEBVTT", true) && timing.containsMatchIn(text) -> "vtt"
+            text.contains("[Events]", true) && text.contains("Dialogue:", true) -> "ass"
+            timing.containsMatchIn(playbackSrt(text)) -> "srt"
+            else -> null
+        }
+    }
+
     /** Keep only the selected entry for preview. Still validate the entire archive before returning it. */
     internal fun readSource(input: InputStream, name: String, srtOnly: Boolean, entryName: String? = null): SubtitleSource {
         fun supported(path: String) = if (srtOnly) extension(path) == "srt" else extension(path) in extensions
@@ -264,20 +276,21 @@ class SubtitleCharsetHelper {
         }
     }
 
-    private companion object {
-        val emptyLeadingCue = Regex("""\A\s*\d+\s*\r?\n\d{1,2}:\d\d:\d\d[ \t]+-->[ \t]+\d{1,2}:\d\d:\d\d[ \t]*\r?\n(?:[ \t]*\r?\n)+(?=\d+[ \t]*\r?\n)""")
-        val wholeSeconds = Regex("""(?m)^(\d{1,2}:\d\d:\d\d)[ \t]+-->[ \t]+(\d{1,2}:\d\d:\d\d)(?=[ \t]*$)""")
+    internal companion object {
+        private val timing = Regex("""\d{1,2}:\d{2}(?::\d{2})?[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}""")
+        private val emptyLeadingCue = Regex("""\A\s*\d+\s*\r?\n\d{1,2}:\d\d:\d\d[ \t]+-->[ \t]+\d{1,2}:\d\d:\d\d[ \t]*\r?\n(?:[ \t]*\r?\n)+(?=\d+[ \t]*\r?\n)""")
+        private val wholeSeconds = Regex("""(?m)^(\d{1,2}:\d\d:\d\d)[ \t]+-->[ \t]+(\d{1,2}:\d\d:\d\d)(?=[ \t]*$)""")
         const val MAX_FILE = 4 * 1024 * 1024
-        const val MAX_EXPANDED = 16 * 1024 * 1024
-        const val MAX_ENTRIES = 128
+        private const val MAX_EXPANDED = 16 * 1024 * 1024
+        private const val MAX_ENTRIES = 128
         val extensions = setOf("srt", "ass", "ssa", "vtt")
-        val commonChinese = (
+        private val commonChinese = (
             "的了一是我不人在有他這这個个她我們们來来時时會会說说沒没嗎吗什麼么看好想要知道對对謝谢你為为上與与能還还" +
                 "都可以就也那到和很只又得把讓让給给過过再等從从去做走回聽听見见叫用找出發发問问要別别怎樣样哪裡里誰谁" +
                 "多太真快愛爱家爸妈媽娘母親亲朋友孩子先生小大事心手頭头話话聲声高今明天年日早晚前後后邊边開始开结結束" +
                 "啊哦嘿喂哈嗯啦吧呢呀了請请坐站拿找拜託托忙走跟進进些點点希望歡欢迎回安見见帶带當当該该得難难為为着著" +
                 "中英文字幕第集影片音樂乐電电视視導导演員员製制作翻譯译時間间下兩两三四五六七八九十百千萬万"
             ).toSet()
-        fun extension(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        private fun extension(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     }
 }

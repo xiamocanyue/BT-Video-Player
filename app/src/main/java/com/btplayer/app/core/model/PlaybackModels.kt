@@ -72,4 +72,5 @@ data class SubtitleTrackInfo(
     val language: String? = null,
     val isExternal: Boolean = false,
     val isSelected: Boolean = false,
+    val isBtCompanion: Boolean = false,
 )

@@ -69,7 +69,15 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 172 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 178 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+
+## BT 同名字幕
+
+播放种子中的 `电影.mkv` 时，播放器会识别同目录里的 `电影.srt`、`电影.zh-CN.ass`、`电影.cht.ssa`、`电影.en.vtt` 等文件。每份字幕下载并校验完成后会出现在「字幕 → BT 同名字幕」，无需重新打开视频。已下载完成的 BT 视频也支持这项功能。
+
+默认根据文件名优先选择简体中文，其次是繁体中文。先到的字幕可先用，优先级更高的字幕到达后会自动切换。手动切换、关闭或导入字幕后，本次播放不再自动切换。可在「设置 → 外观与播放显示 → BT 同名字幕优先语言」选择简体、繁体、英文或手动，下次播放生效。
+
+只匹配视频同名或同名加英文句点后缀的 SRT、ASS、SSA、VTT 文本字幕，单个文件不超过 4 MiB。每个视频按优先级最多自动处理 12 份。不会向在线字幕源发送搜索请求。
 
 ## 外挂字幕编码
 
