@@ -46,7 +46,8 @@ internal interface PlaybackBackend {
     suspend fun pause(paused: Boolean)
     suspend fun seek(positionMs: Long)
     suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float)
-    suspend fun subtitle(file: File)
+    suspend fun subtitle(file: File, replaceId: Long? = null)
+    suspend fun externalSubtitles(): Map<Long, File>
     suspend fun subtitleTracks(): List<SubtitleTrackInfo>
     suspend fun selectSubtitle(id: Long?)
     suspend fun close()
@@ -236,8 +237,32 @@ internal class MpvBackend private constructor(
         DiagnosticLog.i("BtMpv", "Playback options speed=$speed actualSpeed=${bridge.get(handle, "speed")} aspect=$aspect")
     }
 
-    override suspend fun subtitle(file: File) = withContext(Dispatchers.IO) {
+    override suspend fun externalSubtitles(): Map<Long, File> = withContext(Dispatchers.IO) {
+        val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
+        buildMap {
+            for (index in 0 until count) {
+                val prefix = "track-list/$index/"
+                if (bridge.get(handle, prefix + "type") != "sub") continue
+                val id = bridge.get(handle, prefix + "id")?.toLongOrNull() ?: continue
+                val path = bridge.get(handle, prefix + "external-filename") ?: continue
+                put(id, File(path))
+            }
+        }
+    }
+
+    override suspend fun subtitle(file: File, replaceId: Long?) = withContext(Dispatchers.IO) {
+        // Import first. A conversion or parser error must leave the existing track playable.
         command("sub-add", file.absolutePath, "select")
+        if (replaceId != null) {
+            try {
+                command("sub-remove", replaceId.toString())
+            } catch (failure: IOException) {
+                val added = externalSubtitles().entries.firstOrNull { it.value == file }
+                if (added != null) runCatching { command("sub-remove", added.key.toString()) }
+                runCatching { setting("sid", replaceId.toString()) }
+                throw failure
+            }
+        }
     }
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(Dispatchers.IO) {
@@ -332,7 +357,7 @@ internal class PlatformPlaybackBackend private constructor(
     surface: Surface,
     attributes: AudioAttributes,
     resumeAtMs: Long,
-    onSubtitle: (String?) -> Unit,
+    private val onSubtitle: (String?) -> Unit,
 ) : PlaybackBackend {
     private val player = MediaPlayer()
     private var prepared = false
@@ -344,7 +369,9 @@ internal class PlatformPlaybackBackend private constructor(
     private var seekCompleted = false
     private var position = resumeAtMs
     private var targetSpeed = 1f
-    private val external = mutableSetOf<Int>()
+    // MediaPlayer cannot remove a timed text source until release. Hide superseded tracks.
+    private val external = mutableMapOf<Int, File>()
+    private val superseded = mutableSetOf<Int>()
     private var released = false
     private var trackCache: List<SubtitleTrackInfo>? = null
 
@@ -447,20 +474,30 @@ internal class PlatformPlaybackBackend private constructor(
         if (prepared && !paused && !error) player.playbackParams = player.playbackParams.setSpeed(speed)
     }
 
-    override suspend fun subtitle(file: File) = withContext(worker) {
+    override suspend fun externalSubtitles(): Map<Long, File> = withContext(worker) {
+        external.mapKeys { it.key.toLong() }
+    }
+
+    override suspend fun subtitle(file: File, replaceId: Long?) = withContext(worker) {
         if (!prepared) throw IOException("Playback is still preparing")
         if (!file.extension.equals("srt", true)) throw IOException("Platform fallback accepts external SRT subtitles")
         val before = player.trackInfo.size
         player.addTimedTextSource(file.absolutePath, MediaPlayer.MEDIA_MIMETYPE_TEXT_SUBRIP)
         val track = player.trackInfo.indices.firstOrNull { it >= before } ?: throw IOException("No external subtitle track")
-        external.add(track)
         trackCache = null
         player.selectTrack(track)
+        external[track] = file
+        if (replaceId != null) {
+            external.remove(replaceId.toInt())
+            superseded.add(replaceId.toInt())
+        }
+        onSubtitle(null)
     }
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(worker) {
         if (!prepared || error) return@withContext emptyList()
         trackCache ?: player.trackInfo.mapIndexedNotNull { index, track ->
+            if (index in superseded) return@mapIndexedNotNull null
             if (track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE &&
                 track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
             ) return@mapIndexedNotNull null
@@ -476,6 +513,7 @@ internal class PlatformPlaybackBackend private constructor(
         } else {
             for (track in subtitleTracks().filter { it.isSelected }) player.deselectTrack(track.trackId.toInt())
         }
+        onSubtitle(null)
         trackCache = null
     }
 

@@ -69,7 +69,13 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 155 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 161 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+
+## 外挂字幕编码
+
+在播放器打开「字幕 → 本地外挂」，选择 SRT、ASS、SSA、VTT 文件或包含字幕的 ZIP。先看预览，再点「加载字幕」。默认自动识别，简体中文乱码时可试 GBK 或 GB18030，繁体中文可试 Big5，也可选择 UTF-8、UTF-16LE 或 UTF-16BE。
+
+播放中选中已加载的外挂轨，点「更改外挂字幕编码」即可从原文件重新预览。点「应用编码」后生效，取消则保留原字幕。更改仅用于当前视频的这条外挂轨，不改写原文件。
 
 ---
 

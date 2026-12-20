@@ -362,7 +362,7 @@ class MpvPlayerController(
         val url = streams.nextPlaybackUrl(requireNotNull(item.ticket))
         item.backendEpoch++
         item.input = MediaInput.Http(url)
-        current.reopenForSeek(url, target, if (item.loaded) item.externalSubtitles.toList() else emptyList(), retry)
+        current.reopenForSeek(url, target, if (item.loaded) item.subtitles.tracks.map { it.file } else emptyList(), retry)
         item.position = target
         item.retries.started()
         item.interrupted = false
@@ -520,40 +520,70 @@ class MpvPlayerController(
         val backend = backend ?: return@operation
         try {
             backend.selectSubtitle(trackId)
-            selectedSubtitle = SubtitleChoice(trackId)
+            selectedSubtitle = SubtitleChoice(trackId, trackId?.let { backend.externalSubtitles()[it] })
             mutableTracks.value = backend.subtitleTracks()
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
         }
     }
 
-    override suspend fun loadSubtitle(uri: Uri) = operation {
-        val item = media ?: throw IOException("Playback session is unavailable")
-        require(uri.scheme == "content" || uri.scheme == "file")
-        val name = displayName(uri) ?: throw IOException("Subtitle name is unavailable")
+    override suspend fun loadSubtitle(uri: Uri) {
+        val draft = prepareSubtitle(null, uri)
+        applySubtitle(draft, SubtitleEncoding.AUTO, draft.decode(SubtitleEncoding.AUTO))
+    }
+
+    /** Read the original document, never a previously converted UTF-8 copy. No persistent URI grant. */
+    internal suspend fun prepareSubtitle(host: Any?, uri: Uri? = null, trackId: Long? = null): SubtitleDraft {
+        val (session, previous, srtOnly) = operation {
+            val item = media ?: throw IOException("No playback session")
+            if (host != null && activeHost !== host) throw IOException("Player changed")
+            val previous = trackId?.let { id ->
+                val file = backend?.externalSubtitles()?.get(id)
+                item.subtitles.tracks.firstOrNull { it.file == file } ?: throw IOException("Subtitle changed")
+            }
+            Triple(item.subtitles, previous, backend is PlatformPlaybackBackend)
+        }
+        val original = previous?.uri ?: requireNotNull(uri)
+        require(original.scheme == "content" || original.scheme == "file")
+        val name = displayName(original) ?: throw IOException("Subtitle name is unavailable")
+        val source = withContext(Dispatchers.IO) {
+            app.contentResolver.openInputStream(original)?.use { input ->
+                subtitles.readSource(input, name, srtOnly, previous?.entryName)
+            } ?: throw IOException("Cannot read subtitle")
+        }
+        return SubtitleDraft(session, original, source, previous, subtitles)
+    }
+
+    internal suspend fun applySubtitle(draft: SubtitleDraft, encoding: SubtitleEncoding, decoded: DecodedSubtitle) = operation {
+        val item = media ?: throw IOException("No playback session")
+        if (item.subtitles !== draft.session || item.reopenStartedMs != null) throw IOException("Player changed")
+        val current = backend?.takeIf { item.loaded }
+        val old = draft.replacing?.file
+        val replaceId = if (old != null && current != null) {
+            current.externalSubtitles().entries.firstOrNull { it.value == old }?.key
+                ?: throw IOException("Subtitle track is no longer available")
+        } else null
+        if (backend is PlatformPlaybackBackend && !draft.source.name.endsWith(".srt", true)) {
+            throw IOException("系统播放器支持 SRT 外挂字幕")
+        }
         val directory = when (val target = item.target) {
             is PlaybackTarget.Torrent -> {
                 val identity = repository.find(target.file.torrentId)?.storageIdentity()
-                    ?: throw IOException("Torrent storage is unavailable")
+                    ?: throw IOException("Task is unavailable")
                 storage.subtitleDirectory(identity, target.file.fileIndex)
             }
             else -> storage.subtitleDirectory(item.target.mediaKey)
         }
-        val files = withContext(Dispatchers.IO) {
-            app.contentResolver.openInputStream(uri)?.use { input ->
-                if (name.endsWith(".zip", true)) subtitles.extractZip(input, directory)
-                else listOf(subtitles.convert(input, name, directory))
-            } ?: throw IOException("Cannot read subtitle")
-        }
-        val file = if (backend is PlatformPlaybackBackend) files.firstOrNull { it.extension.equals("srt", true) }
-            ?: throw IOException("系统播放器支持 SRT 外挂字幕") else files.first()
-        item.externalSubtitles.add(file)
-        val current = backend
-        if (current != null && item.loaded) {
-            current.subtitle(file)
-            item.loadedSubtitles = item.externalSubtitles.size
-            mutableTracks.value = current.subtitleTracks()
-            selectedSubtitle = SubtitleChoice(mutableTracks.value.firstOrNull { it.isExternal && it.isSelected }?.trackId)
+        // Commit the file and its track together. A failed import never enters the list replayed after a seek.
+        withContext(NonCancellable) {
+            val file = item.subtitles.install(draft, encoding, decoded, directory, subtitles) {
+                current?.subtitle(it, replaceId)
+            }
+            selectedSubtitle = SubtitleChoice(null, file)
+            if (current != null) {
+                item.loadedSubtitles = item.subtitles.tracks.size
+                mutableTracks.value = current.subtitleTracks()
+            }
         }
     }
 
@@ -814,12 +844,22 @@ class MpvPlayerController(
             item.loaded = true
             item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item)) }
             postDualTrackPlan(item, force = true)
-            for (file in item.externalSubtitles.drop(item.loadedSubtitles)) {
-                if (current !is PlatformPlaybackBackend || file.extension.equals("srt", true)) current.subtitle(file)
+            for (external in item.subtitles.tracks.drop(item.loadedSubtitles)) {
+                val file = external.file
+                if (current is PlatformPlaybackBackend && !file.extension.equals("srt", true)) continue
+                try {
+                    current.subtitle(file)
+                } catch (_: IOException) {
+                    DiagnosticLog.w("BtPlayer", "Cannot restore external subtitle")
+                }
             }
-            item.loadedSubtitles = item.externalSubtitles.size
+            item.loadedSubtitles = item.subtitles.tracks.size
             val choice = selectedSubtitle
-            if (choice != null && (choice.id == null || current.subtitleTracks().any { it.trackId == choice.id })) {
+            if (choice?.file != null) {
+                current.externalSubtitles().entries.firstOrNull { it.value == choice.file }?.let {
+                    current.selectSubtitle(it.key)
+                }
+            } else if (choice != null && (choice.id == null || current.subtitleTracks().any { it.trackId == choice.id })) {
                 current.selectSubtitle(choice.id)
             }
         }
@@ -1128,12 +1168,12 @@ class MpvPlayerController(
         var position: Long,
         var duration: Long? = null,
         var preferredMode: PlaybackEngine = PlaybackEngine.LIBMPV_HARDWARE,
-        val externalSubtitles: MutableList<File> = mutableListOf(),
         var loaded: Boolean = false,
         var loadedSubtitles: Int = 0,
         val completedPayload: CompletedPayload? = null,
         val torrentSizeBytes: Long? = null,
     ) {
+        val subtitles = SubtitleSession()
         val byteTime = PlaybackByteTime()
         var cachedBytes = emptyList<CachedRangeSegment>()
         var cachedRangeJob: Job? = null
@@ -1169,7 +1209,7 @@ class MpvPlayerController(
         val generation: Long, val targetMs: Long, val startedMs: Long, val mode: StaleCommittedReadMode,
     )
     private enum class IndexOutcome { INSTALLED, RETRY, UNSUPPORTED }
-    private data class SubtitleChoice(val id: Long?)
+    private data class SubtitleChoice(val id: Long?, val file: File? = null)
     private class PlaybackFailure(val code: String, override val message: String) : IOException(message)
 
     private companion object {
