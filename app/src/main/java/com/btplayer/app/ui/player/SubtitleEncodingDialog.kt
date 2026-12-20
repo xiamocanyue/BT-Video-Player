@@ -130,4 +130,5 @@ internal fun subtitlePreview(text: String): String {
         .filter { it.isNotEmpty() }.take(3).joinToString("\n")
 }
 
-private val subtitleMarkup = Regex("""\{\\[^}]*}|<[^>]+>""")
+// Android's ICU regex parser requires the literal closing brace to be escaped too.
+private val subtitleMarkup = Regex("""\{\\[^}]*\}|<[^>]+>""")

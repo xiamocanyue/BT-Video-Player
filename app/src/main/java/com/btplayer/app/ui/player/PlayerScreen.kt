@@ -222,7 +222,9 @@ fun PlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            // Keep both libmpv's in-surface subtitles and controls clear of bottom or side navigation.
+            .navigationBarsPadding(),
     ) {
         // Video SurfaceView with monotonic surface generation tracking
         key(surfaceEpoch) {
@@ -252,7 +254,7 @@ fun PlayerScreen(
         if (!platformSubtitle.isNullOrBlank()) {
             Text(
                 platformSubtitle,
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
+                modifier = Modifier.align(Alignment.BottomCenter)
                     .padding(horizontal = 16.dp, vertical = 36.dp)
                     .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
                     .padding(horizontal = 8.dp, vertical = 3.dp),
@@ -561,7 +563,6 @@ fun PlayerScreen(
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
-                            .navigationBarsPadding()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         if (showSpeedPicker) {
