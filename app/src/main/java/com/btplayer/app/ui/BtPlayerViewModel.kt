@@ -74,6 +74,8 @@ internal sealed interface PendingParse {
 
 class BtPlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as BtPlayerApp).container
+    internal val subtitleProviders get() = container.subtitleSearch.providers
+    internal suspend fun saveSubtitleKey(value: String) = container.settings.setOpenSubtitlesKey(value)
 
     val settings: StateFlow<AppSettings> = container.settings.settings.stateIn(
         scope = viewModelScope,

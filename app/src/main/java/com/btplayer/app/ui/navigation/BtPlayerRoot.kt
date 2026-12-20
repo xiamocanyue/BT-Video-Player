@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import com.btplayer.app.core.model.downloadReport
+import com.btplayer.app.ui.settings.SubtitleSourcesDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -348,6 +349,11 @@ fun BtPlayerRoot(
             }
 
             composable(MainTab.SETTINGS.route) {
+                var manageSubtitles by remember { mutableStateOf(false) }
+                if (manageSubtitles) {
+                    val providers by viewModel.subtitleProviders.collectAsState(initial = emptyMap())
+                    SubtitleSourcesDialog(providers, viewModel::saveSubtitleKey) { manageSubtitles = false }
+                }
                 SettingsScreen(
                     settings = settings,
                     storageSummary = storageSummary,
@@ -360,9 +366,7 @@ fun BtPlayerRoot(
                     onOpenShareReceive = openParse,
                     onOpenSourceRules = openSources,
                     onOpenSourceLicenses = { navController.navigate(SecondaryRoutes.SOURCE_LICENSES) },
-                    onOpenSubtitleSources = {
-                        viewModel.emitMessage("在线字幕多源管理将在 Phase 2 接入，当前已支持内封与本地 UTF-8/ZIP 外挂字幕")
-                    },
+                    onOpenSubtitleSources = { manageSubtitles = true },
                     engineDiagnosticsFlow = viewModel.engineDiagnostics,
                     cards = cards,
                 )

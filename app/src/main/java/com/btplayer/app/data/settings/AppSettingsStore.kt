@@ -44,6 +44,15 @@ data class AppSettings(
 
 class AppSettingsStore(context: Context) {
     private val store = context.applicationContext.userSettings
+    // Keep credentials out of AppSettings, its generated toString, and UI snapshots.
+    private val subtitleKey = stringPreferencesKey("opensubtitles_api_key")
+    internal val openSubtitlesKey = store.data.map { it[subtitleKey].orEmpty() }
+
+    internal suspend fun setOpenSubtitlesKey(value: String) {
+        val key = value.trim()
+        require(key.length <= 256 && key.all { it.code in 33..126 })
+        store.edit { if (key.isEmpty()) it.remove(subtitleKey) else it[subtitleKey] = key }
+    }
 
     val settings: Flow<AppSettings> = store.data.map(::decode)
     internal val recentSourceSearches: Flow<List<String>> = store.data.map { readRecentSourceSearches(it[recentSearchKey]) }

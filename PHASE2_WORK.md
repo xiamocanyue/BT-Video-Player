@@ -64,9 +64,23 @@
 
 真机对比直接输入、方括号和文件名粘贴，检查空结果重搜、切镜像重搜、点击结果进入解析。两个不同番号不应自动选中一个，1PONDO 不同尾号应分开。若仍漏结果，分别记录站点响应、规则匹配和镜像情况。
 
+## 在线字幕搜索与下载
+
+`feature/online-subtitles` 在字幕编码分支基础上接入 P2-18 和 P2-20。默认使用 [Subtitles.website 检索及下载接口](https://www.subtitles.website/docs/)，也可配置 [OpenSubtitles REST API](https://blog.opensubtitles.com/opensubtitles/how-to-build-a-movie-subtitle-finder-cli-with-python-and-the-opensubtitles-api)。只在用户提交时查询当前选中的源，按返回结果筛选语言，不上传视频、媒体标识或本地路径。OpenSubtitles 密钥仅用于其 API 同源请求，下载临时链接使用独立会话。
+
+### 字幕规则
+
+沿用 RuleV1 的来源、镜像和订阅校验。使用独立的 `"kinds":["subtitle"]`、HTTPS 镜像、`"access":{"html":["OKHTTP"]}` 和 `search` 列表端点。每行必填 `title` 和 `downloadUrl`，可选 `language`、`format`、`downloads`。下载地址可用相对路径，必须与列表同源，重定向也受此限制。完整测试规则见 `SubtitleServiceTest.kt`。
+
+### 存储与验证
+
+- 本地视频按媒体标识、BT 按任务和文件索引保存字幕原件。重新选择同一结果可复用已下载文件。写入前检查时间轴、文件类型和 ZIP 条目，临时文件写完后原子移动。仅对 SRT 播放副本处理开头的空时间轴和缺失的毫秒。
+- Android 11 模拟器用本地测试视频实测默认源搜索、按语言筛选、SRT 和 VTT 下载与热加载、已下载列表和密钥添加与清除。测试环境解析到 Fake-IP，使用应用现有的 DoH 配置完成联网。
+- 新增 8 项 JVM 检查，覆盖下载接口、密钥隔离、限流、文件验证、规则、缓存、片名提取和 SRT 修复。OpenSubtitles 使用模拟响应，仍需配实际密钥联测。真机 BT 边下边播、忘记任务后的目录清理及 P2-19 字体适配待验证。
+
 ## 本地外挂字幕编码（P2-18 / P2-20 前置）
 
-> [实现·Codex 12-20] `feature/subtitle-encoding` 已完成本地外挂字幕预览、编码选择和播放中重新加载，待真机验证。在线搜索、字幕源管理和 ASS 字体适配仍按原计划跟进。
+> [实现·Codex 12-20] `feature/subtitle-encoding` 已完成本地外挂字幕预览、编码选择和播放中重新加载，待真机验证。
 
 - `SubtitleCharsetHelper` 优先识别 BOM，保留正常 UTF-8，改进简繁中文短句识别。两种编码可能对应同一组字节，预览时可手动指定编码。ZIP 沿用现有大小、条目数和路径校验。
 - `SubtitleSession` 在当前视频内关联外挂轨与原文件。重选编码会读取原始数据，确认后才更新轨道。原文件不可访问时需重新选择。系统播放器仅支持 SRT。

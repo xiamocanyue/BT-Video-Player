@@ -516,12 +516,22 @@ class MpvPlayerController(
         applyOptions()
     }
 
+    private suspend fun PlaybackBackend.displayTracks(): List<SubtitleTrackInfo> {
+        val tracks = subtitleTracks()
+        val imports = media?.subtitles?.tracks?.takeIf { it.isNotEmpty() } ?: return tracks
+        val names = imports.associate { it.file.name to it.entryName.substringAfterLast('/') }
+        return tracks.map { track ->
+            val name = if (track.isExternal) track.title?.let { names[it] } else null
+            if (name == null) track else track.copy(title = name)
+        }
+    }
+
     suspend fun selectSubtitleTrack(trackId: Long?) = operation {
         val backend = backend ?: return@operation
         try {
             backend.selectSubtitle(trackId)
             selectedSubtitle = SubtitleChoice(trackId, trackId?.let { backend.externalSubtitles()[it] })
-            mutableTracks.value = backend.subtitleTracks()
+            mutableTracks.value = backend.displayTracks()
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
         }
@@ -533,11 +543,16 @@ class MpvPlayerController(
     }
 
     /** Read the original document, never a previously converted UTF-8 copy. No persistent URI grant. */
-    internal suspend fun prepareSubtitle(host: Any?, uri: Uri? = null, trackId: Long? = null): SubtitleDraft {
+    internal suspend fun prepareSubtitle(
+        host: Any?, uri: Uri? = null, trackId: Long? = null, downloadedFor: String? = null,
+    ): SubtitleDraft {
         val (session, previous, srtOnly) = operation {
             val item = media ?: throw IOException("No playback session")
             if (host != null && activeHost !== host) throw IOException("Player changed")
-            val previous = trackId?.let { id ->
+            if (downloadedFor != null && item.target.mediaKey.encoded != downloadedFor) throw IOException("Player changed")
+            val previous = if (downloadedFor != null) {
+                item.subtitles.tracks.firstOrNull { it.uri == uri }
+            } else trackId?.let { id ->
                 val file = backend?.externalSubtitles()?.get(id)
                 item.subtitles.tracks.firstOrNull { it.file == file } ?: throw IOException("Subtitle changed")
             }
@@ -545,7 +560,12 @@ class MpvPlayerController(
         }
         val original = previous?.uri ?: requireNotNull(uri)
         require(original.scheme == "content" || original.scheme == "file")
-        val name = displayName(original) ?: throw IOException("Subtitle name is unavailable")
+        val display = displayName(original) ?: throw IOException("Subtitle name is unavailable")
+        val name = when {
+            downloadedFor != null -> display.substringAfter('-')
+            previous != null && !display.endsWith(".zip", true) -> previous.entryName
+            else -> display
+        }
         val source = withContext(Dispatchers.IO) {
             app.contentResolver.openInputStream(original)?.use { input ->
                 subtitles.readSource(input, name, srtOnly, previous?.entryName)
@@ -582,7 +602,7 @@ class MpvPlayerController(
             selectedSubtitle = SubtitleChoice(null, file)
             if (current != null) {
                 item.loadedSubtitles = item.subtitles.tracks.size
-                mutableTracks.value = current.subtitleTracks()
+                mutableTracks.value = current.displayTracks()
             }
         }
     }
@@ -864,7 +884,7 @@ class MpvPlayerController(
             }
         }
         if (progress.loaded && now - lastTrackPoll >= 1_000) {
-            mutableTracks.value = current.subtitleTracks()
+            mutableTracks.value = current.displayTracks()
             lastTrackPoll = now
         }
         if (shouldResumeAfterPieceReady(item.wasWaitingForPiece, !waitingForPiece && progress.loaded && !progress.ended, userPaused, focusPaused)) {

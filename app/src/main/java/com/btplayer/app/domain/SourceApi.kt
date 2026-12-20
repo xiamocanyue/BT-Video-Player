@@ -60,8 +60,10 @@ interface DiscoverApi {
 }
 
 interface SubtitleSearchApi {
+    val providers: Flow<Map<String, String>> get() = flowOf(emptyMap())
     suspend fun search(query: SubtitleQuery): SourceResult<List<SubtitleCandidate>>
     suspend fun fetch(candidate: SubtitleCandidate, mediaKey: String): SourceResult<File>
+    suspend fun downloaded(mediaKey: String): List<File> = emptyList()
 }
 
 sealed interface SourceResult<out T> {
@@ -144,6 +146,7 @@ data class SourceCapabilities(
     val actorSearch: Boolean = false,
     val actorWorks: Boolean = false,
     val magnetSearch: Boolean = false,
+    val subtitleSearch: Boolean = false,
 )
 
 enum class SourceHealth { UNKNOWN, OK, CHALLENGE, RULE_BROKEN, ERROR }
@@ -248,7 +251,13 @@ data class MagnetCandidate(
     override fun toString(): String = "MagnetCandidate(<redacted>)"
 }
 
-data class SubtitleQuery(val keyword: String, val languageCodes: Set<String> = emptySet())
+data class SubtitleQuery(
+    val keyword: String,
+    val languageCodes: Set<String> = emptySet(),
+    val sourceId: String = "subtitles.website",
+) {
+    override fun toString() = "SubtitleQuery(<redacted>)"
+}
 
 data class SubtitleCandidate(
     val sourceId: String,

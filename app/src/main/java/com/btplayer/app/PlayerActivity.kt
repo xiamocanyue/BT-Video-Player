@@ -38,6 +38,7 @@ import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.engine.player.AspectMode
 import com.btplayer.app.engine.player.PlaybackEngine
 import com.btplayer.app.engine.player.SubtitleDraft
+import com.btplayer.app.ui.player.OnlineSubtitleSheet
 import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
@@ -135,6 +136,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             var subtitleDraft by remember { mutableStateOf<SubtitleDraft?>(null) }
+            var onlineTitle by remember { mutableStateOf<String?>(null) }
             var subtitleBusy by remember { mutableStateOf(false) }
             fun prepareSubtitle(uri: Uri? = null, trackId: Long? = null) {
                 if (subtitleBusy) return
@@ -146,7 +148,7 @@ class PlayerActivity : ComponentActivity() {
                         throw cancelled
                     } catch (_: Exception) {
                         val message = when {
-                            trackId != null -> "无法重读原文件，请重新选择本地外挂"
+                            trackId != null -> "无法重读原文件，请重新选择或下载字幕"
                             platformPlayer -> "系统播放器仅支持 SRT 字幕或包含 SRT 的 ZIP"
                             else -> "无法读取字幕，请检查文件权限、格式及大小"
                         }
@@ -178,6 +180,25 @@ class PlayerActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 accentKey = settings.accentKey,
             ) {
+                onlineTitle?.let { query ->
+                    OnlineSubtitleSheet(
+                        title = query,
+                        mediaKey = target.mediaKey.encoded,
+                        api = container.subtitleSearch,
+                        saveKey = container.settings::setOpenSubtitlesKey,
+                        load = { file ->
+                            val draft = container.playerController.prepareSubtitle(
+                                playbackHost, Uri.fromFile(file), downloadedFor = target.mediaKey.encoded,
+                            )
+                            val choice = draft.initialEncoding
+                            val decoded = draft.decode(choice)
+                            container.playerController.applySubtitle(draft, choice, decoded)
+                            Toast.makeText(this@PlayerActivity, "已加载字幕 · " + decoded.charset.name(),
+                                Toast.LENGTH_SHORT).show()
+                        },
+                        dismiss = { onlineTitle = null },
+                    )
+                }
                 subtitleDraft?.let { draft ->
                     SubtitleEncodingDialog(
                         draft = draft,
@@ -329,11 +350,7 @@ class PlayerActivity : ComponentActivity() {
                         scope.launch { container.playerController.setSubtitleScale(scale) }
                     },
                     onSearchOnlineSubtitles = { query ->
-                        Toast.makeText(
-                            this@PlayerActivity,
-                            "在线字幕搜索（$query）将在 Phase 2 接入，当前可点「本地外挂」",
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        if (!subtitleBusy) onlineTitle = query
                     },
                 )
             }

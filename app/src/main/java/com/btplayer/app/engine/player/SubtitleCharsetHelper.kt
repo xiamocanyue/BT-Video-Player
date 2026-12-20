@@ -41,12 +41,18 @@ class SubtitleCharsetHelper {
         require(ext in extensions) { "Unsupported subtitle type" }
         val output = Files.createTempFile(prepareDirectory(directory).toPath(), "subtitle-", ".$ext").toFile()
         try {
-            output.writeText(text, Charsets.UTF_8)
+            output.writeText(if (ext == "srt") playbackSrt(text) else text, Charsets.UTF_8)
             return output
         } catch (failure: Exception) {
             Files.deleteIfExists(output.toPath())
             throw failure
         }
+    }
+
+    // Some online SRTs start with an empty, whole-second cue. It breaks libmpv's format probe.
+    internal fun playbackSrt(text: String): String {
+        val body = text.replaceFirst(emptyLeadingCue, "")
+        return wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
     }
 
     /** Keep only the selected entry for preview. Still validate the entire archive before returning it. */
@@ -259,6 +265,8 @@ class SubtitleCharsetHelper {
     }
 
     private companion object {
+        val emptyLeadingCue = Regex("""\A\s*\d+\s*\r?\n\d{1,2}:\d\d:\d\d[ \t]+-->[ \t]+\d{1,2}:\d\d:\d\d[ \t]*\r?\n(?:[ \t]*\r?\n)+(?=\d+[ \t]*\r?\n)""")
+        val wholeSeconds = Regex("""(?m)^(\d{1,2}:\d\d:\d\d)[ \t]+-->[ \t]+(\d{1,2}:\d\d:\d\d)(?=[ \t]*$)""")
         const val MAX_FILE = 4 * 1024 * 1024
         const val MAX_EXPANDED = 16 * 1024 * 1024
         const val MAX_ENTRIES = 128
