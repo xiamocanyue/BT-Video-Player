@@ -86,6 +86,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::previewTreatsEventsInsideTimedCuesAsDialogue,
             SubtitleCharsetTest()::previewSkipsEntireWebVttMetadataBlocks,
             SubtitleCharsetTest()::previewReadsAssTextFromTheDeclaredEventsFormat,
+            SubtitleCharsetTest()::previewFindsAssDialogueAfterLongHeadersAndComments,
+            SubtitleCharsetTest()::previewSkipsLongVttNotesWithoutLosingTheFirstCue,
             SubtitleCharsetTest()::previewKeepsComparisonsAndLiteralBrackets,
             SubtitleCharsetTest()::previewShowsOnlyThreeLinesAfterSubtitleBreaks,
             SubtitleCharsetTest()::previewDecodesEntitiesOnceAndSkipsVttCueTags,

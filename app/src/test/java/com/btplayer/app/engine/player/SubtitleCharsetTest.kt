@@ -106,6 +106,22 @@ class SubtitleCharsetTest {
         assertEquals("默认,格式", subtitlePreview(ssa))
     }
 
+    fun previewFindsAssDialogueAfterLongHeadersAndComments() {
+        val header = "[Script Info]\n" + "; production notes\n".repeat(4_000) +
+            "[Events]\nFormat: Start, End, Text\n" +
+            "Comment: 0:00:00.00,0:00:02.00,注释\n".repeat(2_000)
+        assertEquals("", subtitlePreview(header))
+        val dialogue = "Dialogue: 0:00:02.00,0:00:03.00,{\\i1}你好,世界\\N再见"
+        assertEquals("你好,世界 再见", subtitlePreview(header + dialogue))
+    }
+
+    fun previewSkipsLongVttNotesWithoutLosingTheFirstCue() {
+        val timing = "00:01.000 --> 00:03.000"
+        val header = "WEBVTT\n\nNOTE\n" + "Production note\n".repeat(9_000) + "$timing\n注释\n\n"
+        assertEquals("", subtitlePreview(header))
+        assertEquals("甲\n乙\n丙", subtitlePreview(header + "$timing\n<v 旁白>甲<br>乙\n丙\n丁"))
+    }
+
     fun previewKeepsComparisonsAndLiteralBrackets() {
         val text = "2 < 3 且 5 > 4\nA --> B\n<未知> <b>结束</b>"
         assertEquals("2 < 3 且 5 > 4\nA --> B\n<未知> 结束", subtitlePreview(cue(text)))
