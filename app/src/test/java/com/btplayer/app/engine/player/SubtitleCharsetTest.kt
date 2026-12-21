@@ -185,6 +185,39 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun editingAnotherZipEntryDetectsItsOwnEncoding() = runBlocking {
+        val dir = Files.createTempDirectory("bt-zip-encoding").toFile()
+        val session = SubtitleSession()
+        val uri = Uri.parse("content://docs/episodes.zip")
+        val en = "en/episode.srt"
+        val zh = "zh/episode.srt"
+        val zip = archive(en to cue("Hello").encodeToByteArray(), zh to cue("繁體字幕 歡迎觀看").toByteArray(charset("Big5")))
+        fun pick(path: String, editing: SubtitleSession.Track? = null) =
+            SubtitleDraft(session, uri, helper.readSource(zip.inputStream(), "episodes.zip", false, path), editing, helper)
+        suspend fun install(draft: SubtitleDraft, encoding: SubtitleEncoding) =
+            session.install(draft, encoding, draft.decode(encoding), dir, helper) {}
+        try {
+            val original = install(pick(en), SubtitleEncoding.UTF8)
+            val track = session.tracks.single()
+            val changed = pick(zh, track)
+            check(changed.replacing === track)
+            assertEquals(SubtitleEncoding.AUTO, changed.initialEncoding)
+            assertEquals(cue("繁體字幕 歡迎觀看"), changed.decode(changed.initialEncoding).text)
+            assertEquals(SubtitleEncoding.UTF8, pick(en, changed.editing).initialEncoding)
+            assertEquals(cue("Hello"), original.readText())
+
+            val updated = install(changed, changed.initialEncoding)
+            check(!original.exists() && session.tracks.single().file == updated)
+            assertEquals(zh, session.tracks.single().entryName)
+            assertEquals(cue("繁體字幕 歡迎觀看"), updated.readText())
+            install(pick(zh), SubtitleEncoding.BIG5)
+            assertEquals(SubtitleEncoding.BIG5, pick(zh).initialEncoding)
+            assertEquals(SubtitleEncoding.AUTO, pick(en, session.tracks.single()).initialEncoding)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun archiveEditsCannotDuplicateAnotherLoadedEntry() = runBlocking {
         val dir = Files.createTempDirectory("bt-zip-edit").toFile()
         val session = SubtitleSession()

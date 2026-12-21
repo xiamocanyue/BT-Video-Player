@@ -18,7 +18,10 @@ internal class SubtitleDraft(
     // each entry independently, so previewing an existing language never pins the next one.
     val editing = replacing
     val replacing = editing ?: session.importedTrack(uri, source.name)
-    val initialEncoding = this.replacing?.encoding ?: SubtitleEncoding.AUTO
+    // The track being edited stays the same, but another ZIP entry may use a different charset.
+    val initialEncoding = this.replacing?.takeIf {
+        source.archiveEntries.isEmpty() || it.entryName == source.name
+    }?.encoding ?: SubtitleEncoding.AUTO
 
     // Snapshot under the controller lock. Fresh imports can still refresh an existing entry.
     val entriesOnOtherTracks: Set<String> = if (editing == null || source.archiveEntries.isEmpty()) {
