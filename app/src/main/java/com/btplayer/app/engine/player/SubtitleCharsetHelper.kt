@@ -111,7 +111,12 @@ class SubtitleCharsetHelper {
                 if (entry.size > MAX_FILE) throw IOException("Subtitle archive entry is too large")
                 val bytes = readBounded(zip, minOf(MAX_FILE, MAX_EXPANDED - total))
                 total += bytes.size
-                if (!entry.isDirectory && extension(name) in extensions) consume(name, bytes)
+                // AppleDouble sidecars share the subtitle extension. Count and validate them
+                // like all other entries, but never offer their binary metadata as dialogue.
+                if (!entry.isDirectory && extension(name) in extensions) {
+                    val sidecar = name.substringAfterLast('/').startsWith("._") && bytes.startsWith(0x00, 0x05, 0x16, 0x07)
+                    if (!sidecar) consume(name, bytes)
+                }
                 zip.closeEntry()
             }
         }

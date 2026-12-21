@@ -184,4 +184,25 @@ class SubtitleServiceTest {
         check(helper.playbackSrt(seconds) == cue)
         check(helper.playbackSrt(cue) == cue)
     }
+
+    fun onlineZipWithAppleDoubleMetadataPreservesOriginalDownload() = test { api ->
+        val output = ByteArrayOutputStream()
+        ZipOutputStream(output).use { zip ->
+            zip.putNextEntry(ZipEntry("__MACOSX/._movie.srt"))
+            zip.write(byteArrayOf(0, 5, 22, 7, 0, 2, 0, 0))
+            zip.closeEntry()
+            zip.putNextEntry(ZipEntry("movie.srt"))
+            zip.write(cue.encodeToByteArray())
+            zip.closeEntry()
+        }
+        val bytes = output.toByteArray()
+        respond = { request, response ->
+            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) bytes.toResponseBody()
+                else """{"download_url":"/uploads/movie.zip"}""".toResponseBody()).build()
+        }
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        check(file.extension == "zip" && file.readBytes().contentEquals(bytes))
+        val selected = file.inputStream().use { SubtitleCharsetHelper().readSource(it, file.name, false) }
+        check(selected.name == "movie.srt" && selected.bytes.decodeToString() == cue)
+    }
 }
