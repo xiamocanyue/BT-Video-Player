@@ -127,8 +127,12 @@ class SubtitleServiceTest {
             response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content.toResponseBody()
                 else """{"download_url":"/uploads/demo.srt"}""".toResponseBody()).build()
         }
-        for (bytes in listOf("<html>blocked</html>".encodeToByteArray(), "Rar!".encodeToByteArray(),
-            byteArrayOf(55, 122, -68, -81), zip("../evil.srt"), ByteArray(4 * 1024 * 1024 + 1))) {
+        for (bytes in listOf("Rar!".encodeToByteArray(), byteArrayOf(55, 122, -68, -81))) {
+            content = bytes
+            val result = api.fetch(sample, key) as SourceResult.Failure
+            check((result.error as SourceError.Blocked).reason.contains("不支持 RAR 或 7z"))
+        }
+        for (bytes in listOf("<html>blocked</html>".encodeToByteArray(), zip("../evil.srt"), ByteArray(4 * 1024 * 1024 + 1))) {
             content = bytes
             check(api.fetch(sample, key) is SourceResult.Failure)
         }

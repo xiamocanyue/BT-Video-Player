@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.source
 
 import com.btplayer.app.domain.SubtitleCandidate
+import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import java.io.File
 import java.io.IOException
@@ -50,8 +51,8 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
         fun magic(vararg signature: Int) = bytes.size >= signature.size &&
             signature.indices.all { (bytes[it].toInt() and 255) == signature[it] }
         val ext = fileName.substringAfterLast('.', "").lowercase()
-        if (magic(82, 97, 114, 33) || magic(55, 122, 188, 175) || ext in setOf("rar", "7z")) {
-            throw SubtitleProblem("不支持 RAR 或 7z，请选择单文件或 ZIP")
+        if (helper.unsupportedArchiveName(fileName) || helper.unsupportedArchiveHeader(bytes)) {
+            throw SubtitleProblem(UnsupportedSubtitleArchive.MESSAGE)
         }
         val zipped = magic(80, 75, 3, 4)
         val source = helper.readSource(bytes.inputStream(), if (zipped) "source.zip" else "source.srt", false)

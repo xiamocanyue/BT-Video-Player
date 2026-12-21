@@ -77,6 +77,8 @@ object EngineJvmChecks {
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
+            SubtitleCharsetTest()::unsupportedArchivesAreIdentifiedBeforeSubtitlePreview,
+            SubtitleCharsetTest()::archiveProbePreservesShortReadsAndOtherFailures,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
