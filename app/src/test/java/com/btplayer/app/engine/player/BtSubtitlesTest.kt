@@ -72,6 +72,25 @@ class BtSubtitlesTest {
         assertEquals(listOf(13, 14, 15), order(BtSubtitlePreference.ENGLISH).take(3))
     }
 
+    fun shortChineseTagsAreRankedBeforeTheLimitButNotInsideWords() {
+        val names = (listOf("简介", "繁星", "英雄") + (1..9).map { "other$it" } +
+            listOf("[简]", "【繁】", "（英）", "簡", "简英双字", "繁英雙字", "中英双字"))
+            .map { "Season/Show.01.$it.srt" }.toTypedArray()
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(13, 16, 17, 14, 18, 19, 15) + (1..5), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(14, 18), order(BtSubtitlePreference.TRADITIONAL).take(2))
+        assertEquals(listOf(15, 17, 18, 19), order(BtSubtitlePreference.ENGLISH).take(4))
+        check(candidates(*names, preference = BtSubtitlePreference.MANUAL).none { it.shouldSelect(null) })
+    }
+
+    fun chineseRegionAndScriptTagsRespectThePreferredVariant() {
+        val names = arrayOf("zh", "zh-MO", "ZHO_Hans_TW", "chi-Hant-CN", "chi-SG", "zho-HK", "zh-Movie")
+            .map { "Season/Show.01.$it.srt" }.toTypedArray()
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(3, 5, 2, 4, 6, 1, 7), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(2, 4, 6, 3, 5, 1, 7), order(BtSubtitlePreference.TRADITIONAL))
+    }
+
     fun latePreferredTrackNeverOverridesAManualChoice() {
         val (sc, tc) = candidates("Season/Show.01.cht.srt", "Season/Show.01.chs.srt")
         check(tc.shouldSelect(null))

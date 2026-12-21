@@ -79,6 +79,8 @@ object EngineJvmChecks {
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::bracketedLanguageTagsRankAheadOfUnlabelledTracks,
             BtSubtitlesTest()::bilingualLabelsAreRecognizedBeforeTheTrackLimit,
+            BtSubtitlesTest()::shortChineseTagsAreRankedBeforeTheLimitButNotInsideWords,
+            BtSubtitlesTest()::chineseRegionAndScriptTagsRespectThePreferredVariant,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
             BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,

@@ -29,15 +29,21 @@ internal data class BtSubtitle(val file: TorrentFileRef, val rank: Int, val pref
 
 // Treat brackets and "+" like dots in [CHS], 【CHT】 or (CHS+ENG), never split inside a word.
 private const val tagSeparator = """[.\s_&+\p{Ps}\p{Pe}-]"""
-private const val bilingual = "英(?:双语|雙語)?"
+private const val chineseCode = "(?:zh|zho|chi)"
+private const val bilingual = "英(?:[双雙][语語字])?"
 
 private fun languageTag(codes: String, names: String) =
     Regex("""(?:^|$tagSeparator)(?:$codes)(?:$|$tagSeparator)|$names""")
 
-private val simplified = languageTag("chs|zhs|zh[-_]?(?:cn|hans|sg)|sc|[简簡]$bilingual", "简体|簡體|简中|簡中")
-private val traditional = languageTag("cht|zht|zh[-_]?(?:tw|hant|hk)|tc|繁$bilingual", "繁体|繁體|繁中")
-private val chinese = languageTag("zh|chi|zho|chinese|中$bilingual", "中文")
-private val english = languageTag("en|eng|english|[简簡繁中]$bilingual", "英文|英语|英語")
+// Keep single characters on the token side so that words such as 简介 or 英雄 are not language tags.
+private val simplified = languageTag(
+    "chs|zhs|$chineseCode[-_]?(?:cn|hans|sg)|sc|[简簡](?:$bilingual)?", "简体|簡體|简中|簡中",
+)
+private val traditional = languageTag(
+    "cht|zht|$chineseCode[-_]?(?:tw|hant|hk|mo)|tc|繁(?:$bilingual)?", "繁体|繁體|繁中",
+)
+private val chinese = languageTag("$chineseCode|chinese|中$bilingual", "中文")
+private val english = languageTag("en|eng|english|英|[简簡繁中]$bilingual", "英文|英语|英語")
 
 private fun languageRank(suffix: String, preference: BtSubtitlePreference): Int {
     val text = Normalizer.normalize(suffix, Normalizer.Form.NFKC).lowercase()
