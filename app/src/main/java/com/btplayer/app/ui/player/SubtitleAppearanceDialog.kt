@@ -14,13 +14,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.data.settings.SubtitleColor
+import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitlePosition
 import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.ui.components.FilterChipPill
@@ -28,32 +32,56 @@ import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private val subtitleMargin = 16.dp
+private val boxPaddingX = 8.dp
+private val boxPaddingY = 3.dp
+private const val MIN_FONT_SP = 10.8f // 18 sp at the slider's 60% minimum
+
 @Composable
 internal fun BoxScope.StyledSubtitle(
     text: String,
     appearance: SubtitleRenderStyle,
     scale: Float,
     modifier: Modifier,
+    lock: SubtitleLockBounds? = null,
 ) {
-    Box(
-        modifier = modifier.align(Alignment.TopCenter).fillMaxWidth(),
+    BoxWithConstraints(
+        modifier = modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = subtitleMargin),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        val requested = 18 * scale
+        val style = TextStyle(
+            color = Color(appearance.color.argb), fontSize = (18 * scale).sp,
+            lineHeight = (23f / 18f).em, textAlign = TextAlign.Center,
+            shadow = Shadow(color = Color.Black, blurRadius = 5f),
+        )
+        var inset = 0.dp
+        var requested = 18 * scale
+        if (lock != null) {
+            val measurer = rememberTextMeasurer()
+            with(LocalDensity.current) {
+                val width = (constraints.maxWidth - 2 * boxPaddingX.roundToPx()).coerceAtLeast(0)
+                val size = measurer.measure(text, style, constraints = Constraints(maxWidth = width)).size
+                val extra = lock.sideInset(
+                    size.height + 2 * boxPaddingY.roundToPx(), subtitleMargin.roundToPx(), size.width, width,
+                )
+                if (extra > 0) {
+                    // Keep the cue centered and preserve its line breaks before wrapping again.
+                    inset = extra.toDp()
+                    val ratio = (width - 2 * extra - 1).coerceAtLeast(0).toFloat() / size.width
+                    requested = (requested * ratio).coerceAtLeast(MIN_FONT_SP)
+                }
+            }
+        }
         BasicText(
             text = text,
-            style = TextStyle(
-                color = Color(appearance.color.argb), fontSize = requested.sp,
-                lineHeight = (23f / 18f).em, textAlign = TextAlign.Center,
-                shadow = Shadow(color = Color.Black, blurRadius = 5f),
-            ),
+            style = style.copy(fontSize = requested.sp),
             // Keep the slider value as the ceiling and scale line spacing with the text.
-            autoSize = if (requested > 10.8f) TextAutoSize.StepBased(
-                minFontSize = 10.8.sp, maxFontSize = requested.sp, stepSize = 0.5.sp,
+            autoSize = if (requested > MIN_FONT_SP) TextAutoSize.StepBased(
+                minFontSize = MIN_FONT_SP.sp, maxFontSize = requested.sp, stepSize = 0.5.sp,
             ) else null,
-            modifier = Modifier.padding(horizontal = 16.dp)
+            modifier = Modifier.padding(horizontal = inset)
                 .background(if (appearance.darkBackground) Color(0xB8000000) else Color.Transparent, RoundedCornerShape(4.dp))
-                .padding(horizontal = 8.dp, vertical = 3.dp),
+                .padding(horizontal = boxPaddingX, vertical = boxPaddingY),
         )
     }
 }

@@ -81,11 +81,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
@@ -163,6 +165,7 @@ internal fun PlayerScreen(
     var playerHeight by remember { mutableIntStateOf(0) }
     var controlsHeight by remember { mutableIntStateOf(0) }
     var platformTopHeight by remember { mutableIntStateOf(0) }
+    var lockSize by remember { mutableStateOf(IntSize.Zero) }
     val subtitleStyle = subtitleAppearance.renderStyle(playerHeight, controlsHeight)
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
@@ -266,13 +269,20 @@ internal fun PlayerScreen(
         // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
         if (!platformSubtitle.isNullOrBlank()) {
             val available = subtitleStyle.platformHeightPx(playerHeight, platformTopHeight, controlsHeight)
+            val bottomGap = if (controlsHeight > 0) 8.dp else 36.dp
+            val lock = if (lockSize.width > 0) {
+                val captionBottom = platformTopHeight + available - with(density) { bottomGap.roundToPx() }
+                val top = (playerHeight - lockSize.height) / 2 - captionBottom
+                SubtitleLockBounds(lockSize.width, top, top + lockSize.height)
+            } else null
             // BasicText can reuse the smaller font for an unchanged cue when the bars close.
-            key(available) {
+            key(available, lock) {
                 StyledSubtitle(
                     platformSubtitle, subtitleStyle, subtitleScale,
                     Modifier.padding(top = with(density) { platformTopHeight.toDp() })
                         .height(with(density) { available.toDp() })
-                        .padding(bottom = if (controlsHeight > 0) 8.dp else 36.dp),
+                        .padding(bottom = bottomGap),
+                    lock = lock,
                 )
             }
         }
@@ -792,10 +802,12 @@ internal fun PlayerScreen(
                 }
 
                 // Screen Lock Toggle on left center
+                DisposableEffect(Unit) { onDispose { lockSize = IntSize.Zero } }
                 IconButton(
                     onClick = { isLocked = !isLocked },
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .onSizeChanged { lockSize = it }
                         .padding(start = 14.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f)),

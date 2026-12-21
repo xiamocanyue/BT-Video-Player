@@ -80,6 +80,7 @@ object EngineJvmChecks {
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
             SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,
+            SubtitleAppearanceTest()::onlyCaptionsCrossingTheLockNeedAnInset,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,

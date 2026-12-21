@@ -34,6 +34,15 @@ data class SubtitleAppearance(
     }
 }
 
+/** Start edge occupied by the lock, relative to the bottom of the caption area. */
+internal data class SubtitleLockBounds(val width: Int, val top: Int, val bottom: Int) {
+    fun sideInset(textHeight: Int, margin: Int, textWidth: Int, availableWidth: Int): Int {
+        if (top >= 0 || bottom <= -textHeight) return 0
+        val inset = (width - margin).coerceIn(0, availableWidth / 2)
+        return if (textWidth > availableWidth - 2 * inset) inset else 0
+    }
+}
+
 /** Transient layout. Only the user's original SubtitleAppearance is persisted. */
 internal data class SubtitleRenderStyle(val color: SubtitleColor, val positionPercent: Int, val darkBackground: Boolean) {
     // Unlike mpv's percentage, the platform text box can respect both bars even if the

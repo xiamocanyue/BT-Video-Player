@@ -2,10 +2,22 @@ package com.btplayer.app.engine.player
 
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.data.settings.SubtitleColor
+import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitlePosition
 import com.btplayer.app.engine.assertEquals
 
 class SubtitleAppearanceTest {
+    fun onlyCaptionsCrossingTheLockNeedAnInset() {
+        // Portrait 720 x 1184, 180% text. The button covers y=544..640, caption ends at 943.
+        val lock = SubtitleLockBounds(124, 544 - 943, 640 - 943)
+        assertEquals(92, lock.sideInset(353, 32, 576, 624))
+        assertEquals(0, lock.sideInset(303, 32, 576, 624))
+        assertEquals(0, lock.sideInset(353, 32, 440, 624))
+        assertEquals(0, lock.copy(top = 0, bottom = 96).sideInset(353, 32, 576, 624))
+        assertEquals(0, lock.sideInset(353, 130, 576, 624))
+        assertEquals(20, lock.sideInset(353, 32, 40, 40))
+    }
+
     fun platformTextFitsBetweenTheTitleAndPlaybackControls() {
         val saved = SubtitleAppearance()
         fun available(top: Int, bottom: Int) = saved.renderStyle(720, bottom).platformHeightPx(720, top, bottom)
