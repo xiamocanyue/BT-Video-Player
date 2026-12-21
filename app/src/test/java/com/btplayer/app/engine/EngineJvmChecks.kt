@@ -71,6 +71,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
             SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
             SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
+            SubtitleServiceTest()::westernDownloadPreservesBytesForOfflineReplay,
+            SubtitleCharsetTest()::westernSubtitlesSupportFallbackAndExplicitCorrection,
             SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,

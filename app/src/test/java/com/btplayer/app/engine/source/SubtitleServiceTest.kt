@@ -32,6 +32,23 @@ class SubtitleServiceTest {
         }
     """
 
+    fun westernDownloadPreservesBytesForOfflineReplay() = test { api ->
+        val text = cue.replace("片尾", "“Café” — déjà vu!")
+        val bytes = text.toByteArray(charset("windows-1252"))
+        respond = { request, response ->
+            val body = if (request.url.encodedPath == "/strapi/api/search/download/id_1") {
+                """{"download_url":"/uploads/demo.srt"}""".toResponseBody()
+            } else bytes.toResponseBody()
+            response.body(body).build()
+        }
+        val candidate = sample.copy(languageCode = "fr")
+        val file = (api.fetch(candidate, key) as SourceResult.Success).value
+        check(file.readBytes().contentEquals(bytes))
+        check(SubtitleCharsetHelper().decode(file.readBytes()) == text)
+        respond = { _, _ -> error("Offline replay should not use the network") }
+        check((api.fetch(candidate, key) as SourceResult.Success).value == file)
+    }
+
     private class Fixture {
         val requests = mutableListOf<Request>()
         var respond: (Request, Response.Builder) -> Response = { _, response -> response.code(404).build() }
