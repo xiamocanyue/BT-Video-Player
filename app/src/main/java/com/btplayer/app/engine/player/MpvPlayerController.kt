@@ -559,7 +559,11 @@ class MpvPlayerController(
                     val draft = SubtitleDraft(item.subtitles, Uri.fromFile(original), source, null, subtitles)
                     val decoded = draft.decode(choice.encoding)
                     item.subtitles.install(draft, choice.encoding, decoded, directory, subtitles) {}
-                        .also { item.subtitles.tracks.single().cachedSource = original }
+                        .also {
+                            val track = item.subtitles.tracks.single()
+                            track.cachedSource = original
+                            track.downloadId = choice.downloadId
+                        }
                 }
                 if (file != null) selectedSubtitle = SubtitleChoice(null, file)
             }
@@ -694,6 +698,7 @@ class MpvPlayerController(
             if (downloadedFor != null && item.target.mediaKey.encoded != downloadedFor) throw IOException("Player changed")
             val previous = if (downloadedFor != null) {
                 item.subtitles.tracks.firstOrNull { it.uri == uri }
+                    ?: item.subtitles.tracks.firstOrNull { it.matchesRestoredDownload(uri) }
             } else trackId?.let { id ->
                 val file = backend?.externalSubtitles()?.get(id)
                 item.subtitles.tracks.firstOrNull { it.file == file } ?: throw IOException("Subtitle changed")
@@ -705,7 +710,7 @@ class MpvPlayerController(
             val source = coordinator.readBtSubtitle(ref, subtitles)
             return SubtitleDraft(session, previous.uri, source, previous, subtitles)
         }
-        val original = previous?.uri ?: requireNotNull(uri)
+        val original = if (downloadedFor == null && previous != null) previous.uri else requireNotNull(uri)
         require(original.scheme == "content" || original.scheme == "file")
         val source = withContext(Dispatchers.IO) {
             suspend fun readDocument(): SubtitleSource {
@@ -764,6 +769,7 @@ class MpvPlayerController(
             if (candidate == null) {
                 val track = item.subtitles.tracks.first { it.file == file }
                 if (track.btFile == null) {
+                    track.downloadId = draft.replacing?.downloadId
                     track.cachedSource = subtitleIo {
                         item.memory?.copySource(draft.source, draft.replacing?.cachedSource)
                     }

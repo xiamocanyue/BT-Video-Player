@@ -80,6 +80,8 @@ object EngineJvmChecks {
             SubtitleMemoryTest()::settingsArePerVideoAndResetRestoresDefaults,
             SubtitleMemoryTest()::damagedSettingsFallBackWithoutOpeningArbitraryFiles,
             SubtitleMemoryTest()::importedSourcePreservesEncodingAndOnlyTheChosenEntry,
+            SubtitleMemoryTest()::restoredDownloadMatchesOnlyItsOwnFileAndRetainsManualEncoding,
+            SubtitleMemoryTest()::restoredLocalAndArchiveEntriesNeverClaimDownloadsByTitle,
             SubtitleMemoryTest()::cleanupLeavesARecoverableSelectionWhenTheMainFileIsDamaged,
             SubtitleMemoryTest()::cleanupProtectsTheFirstImportAndDoesNotUndoReset,
             SubtitleMemoryTest()::failedBackupDoesNotDiscardSourceFiles,

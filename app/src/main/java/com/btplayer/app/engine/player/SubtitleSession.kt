@@ -27,11 +27,29 @@ internal class SubtitleDraft(
 internal class SubtitleSession {
     class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding, val btFile: TorrentFileRef?) {
         var cachedSource: File? = null
+        var downloadId: String? = null
+
+        // A restored track reads its private copy. Only an explicit download may reconnect
+        // it to a live file, and only within this video's own directory.
+        fun matchesRestoredDownload(request: Uri?): Boolean =
+            downloadId != null && downloadId == managedId(request)
+
+        private fun managedId(request: Uri?): String? {
+            val directory = cachedSource?.parentFile ?: return null
+            val name = File(request?.path ?: return null).name
+            val id = name.substringBefore('-')
+            if (!downloadPrefix.matches(id) || name != "$id-$entryName") return null
+            return id.takeIf { request == Uri.fromFile(File(File(directory, "online"), name)) }
+        }
 
         fun savedChoice(): SavedSubtitle? {
             btFile?.let { return SavedSubtitle.Bt(it.fileIndex, encoding) }
             val name = entryName.substringAfterLast('/').substringAfterLast('\\').takeLast(512)
-            return cachedSource?.let { SavedSubtitle.Imported(it.name, name, encoding) }
+            return cachedSource?.let { SavedSubtitle.Imported(it.name, name, encoding, downloadId ?: managedId(uri)) }
+        }
+
+        private companion object {
+            val downloadPrefix = Regex("[0-9a-f]{24}")
         }
     }
 

@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.player
 
+import android.net.Uri
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.data.storage.AtomicSnapshot
@@ -72,6 +73,43 @@ class SubtitleMemoryTest {
         memory.prune()
         check(!copy.exists() && unrelated.exists())
         check(runCatching { memory.original(saved) }.isFailure)
+    }
+
+    fun restoredDownloadMatchesOnlyItsOwnFileAndRetainsManualEncoding() = inDirectory { root, memory ->
+        val name = "列車-繁體.srt"
+        val id = "0123456789abcdef01234567"
+        val managed = File(root, "online/$id-$name")
+        val uri = Uri.fromFile(managed)
+        val copy = memory.copySource(SubtitleSource(name, "等等".toByteArray(charset("Big5"))))
+        fun track(origin: Uri) = SubtitleSession.Track(File(root, "play.srt"), origin, name, SubtitleEncoding.BIG5, null)
+            .also { it.cachedSource = copy }
+        memory.write(SubtitleSettings(choice = track(uri).savedChoice()))
+        val saved = memory.read().choice as SavedSubtitle.Imported
+        assertEquals(id, saved.downloadId)
+        val restored = track(Uri.fromFile(copy)).also { it.downloadId = saved.downloadId }
+        check(restored.matchesRestoredDownload(uri))
+        check(!restored.matchesRestoredDownload(Uri.fromFile(File(root, "other/online/$id-$name"))))
+        check(!restored.matchesRestoredDownload(Uri.fromFile(File(root, "online/${"a".repeat(24)}-$name"))))
+        check(!restored.matchesRestoredDownload(Uri.fromFile(File(root, "online/$id-other.srt"))))
+        val next = SubtitleSource(name, "再見".toByteArray(charset("Big5")))
+        val draft = SubtitleDraft(SubtitleSession(), uri, next, restored, SubtitleCharsetHelper())
+        assertEquals(SubtitleEncoding.BIG5, draft.initialEncoding)
+        assertEquals("再見", runBlocking { draft.decode(draft.initialEncoding) }.text)
+        assertEquals(saved, restored.savedChoice())
+        check(!File(root, "selection.json").readText().contains(root.path))
+    }
+
+    fun restoredLocalAndArchiveEntriesNeverClaimDownloadsByTitle() = inDirectory { root, memory ->
+        val prefix = "0123456789abcdef01234567-"
+        val copy = memory.copySource(SubtitleSource("示例.srt", "123".encodeToByteArray()))
+        for (uri in listOf(Uri.fromFile(File(root, "online/${prefix}pack.zip")), Uri.fromFile(File(root, prefix + "示例.srt")),
+            Uri.fromFile(File(root, "online/invalid-示例.srt")), Uri.parse("content://docs/online/${prefix}示例.srt"))) {
+            val track = SubtitleSession.Track(File(root, "play.srt"), uri, "示例.srt", SubtitleEncoding.AUTO, null)
+            track.cachedSource = copy
+            val saved = track.savedChoice() as SavedSubtitle.Imported
+            check(saved.downloadId == null)
+            check(!track.matchesRestoredDownload(Uri.fromFile(File(root, "online/${prefix}示例.srt"))))
+        }
     }
 
     fun cleanupLeavesARecoverableSelectionWhenTheMainFileIsDamaged() = inDirectory { root, memory ->

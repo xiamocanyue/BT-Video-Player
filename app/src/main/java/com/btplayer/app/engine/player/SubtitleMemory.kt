@@ -26,7 +26,12 @@ internal sealed interface SavedSubtitle {
     @Serializable data object Off : SavedSubtitle
     @Serializable data class Embedded(val id: Long) : SavedSubtitle
     @Serializable data class Bt(val index: Int, val encoding: SubtitleEncoding) : SavedSubtitle
-    @Serializable data class Imported(val source: String, val name: String, val encoding: SubtitleEncoding) : SavedSubtitle
+    @Serializable data class Imported(
+        val source: String,
+        val name: String,
+        val encoding: SubtitleEncoding,
+        val downloadId: String? = null,
+    ) : SavedSubtitle
 }
 
 /** Blocking I/O in the video's private subtitle directory. No document URI or archive is persisted. */
