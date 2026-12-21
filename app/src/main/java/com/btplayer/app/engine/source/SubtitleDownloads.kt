@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.domain.DownloadedSubtitle
 import com.btplayer.app.domain.SubtitleCandidate
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import java.io.File
@@ -16,12 +17,20 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     private val timing = Regex("""\d{1,2}:\d{2}(?::\d{2})?[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}""")
     private val invalidName = Regex("""[^\p{L}\p{N} ._()\[\]-]+""")
 
-    fun list(directory: File): List<File> {
+    fun list(directory: File): List<DownloadedSubtitle> {
         val folder = File(directory, "online")
         if (!Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS)) return emptyList()
-        return folder.listFiles().orEmpty().filter {
-            saved.matches(it.name) && Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) && it.length() > 0
-        }.sortedByDescending { it.lastModified() }
+        return folder.listFiles().orEmpty().mapNotNull { file ->
+            if (!saved.matches(file.name) || !Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) return@mapNotNull null
+            val size = file.length()
+            if (size > 0) DownloadedSubtitle(file, size, file.lastModified()) else null
+        }.sortedByDescending { it.modifiedMs }
+    }
+
+    // Resolve the file from this video's current downloads, never delete a caller-supplied path.
+    fun remove(directory: File, item: DownloadedSubtitle): Boolean {
+        val current = list(directory).firstOrNull { it == item } ?: return false
+        return Files.deleteIfExists(current.file.toPath())
     }
 
     fun prefix(candidate: SubtitleCandidate): String =

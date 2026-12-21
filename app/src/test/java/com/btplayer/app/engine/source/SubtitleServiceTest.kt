@@ -76,11 +76,29 @@ class SubtitleServiceTest {
         check(requests.single().header("Connection") == "close")
         check(results.single() == sample)
         val file = (api.fetch(sample, key) as SourceResult.Success).value
-        check(file.parentFile.name == "online" && file.readBytes().contentEquals(gbk))
-        check(api.downloaded(key).single() == file && api.downloaded("LOCAL:other").isEmpty())
+        val folder = requireNotNull(file.parentFile)
+        check(folder.name == "online" && file.readBytes().contentEquals(gbk))
+        val saved = api.downloaded(key).single()
+        check(saved.file == file && saved.sizeBytes == gbk.size.toLong() && saved.modifiedMs == file.lastModified())
+        check(saved.displayName == file.name.substringAfter('-') && api.downloaded("LOCAL:other").isEmpty())
         check((api.fetch(sample, key) as SourceResult.Success).value == file)
         check(requests.size == 3 && requests.none { it.header("Api-Key") != null })
         check(requests.last().header("Connection") == "close")
+
+        val other = "BT:another:0"
+        val sibling = (api.fetch(sample, other) as SourceResult.Success).value
+        val temp = File(folder, ".subtitle-upload.part").apply { writeText("unrelated") }
+        val unmanaged = File(folder, "manual.srt").apply { writeText(cue) }
+        check(!api.removeDownload(other, saved) && !api.removeDownload("bad", saved))
+        check(!api.removeDownload(key, DownloadedSubtitle(unmanaged, unmanaged.length(), unmanaged.lastModified())))
+        check(!api.removeDownload(key, saved.copy(modifiedMs = saved.modifiedMs - 1)))
+        check(api.downloaded(key) == listOf(saved) && file.exists())
+        check(api.removeDownload(key, saved) && !api.removeDownload(key, saved))
+        check(!file.exists() && api.downloaded(key).isEmpty())
+        check(temp.exists() && unmanaged.exists() && sibling.readBytes().contentEquals(gbk))
+        check(requests.size == 5)
+        check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(gbk))
+        check(requests.size == 7)
     }
 
     fun openSubtitlesUsesFileIdAndIsolatesCredentials() = test("test-key") { api ->
@@ -135,6 +153,11 @@ class SubtitleServiceTest {
         check(api.downloaded(key).isEmpty())
         content = zip("folder/ok.srt")
         check((api.fetch(sample, key) as SourceResult.Success).value.extension == "zip")
+        val archive = api.downloaded(key).single()
+        archive.file.appendBytes(byteArrayOf(1))
+        check(!api.removeDownload(key, archive))
+        check(api.removeDownload(key, api.downloaded(key).single()))
+        check(api.downloaded(key).isEmpty())
     }
 
     fun subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement() {

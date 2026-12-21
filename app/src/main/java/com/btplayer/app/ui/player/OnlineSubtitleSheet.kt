@@ -9,6 +9,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,6 +22,8 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.source.WEBSITE
 import com.btplayer.app.ui.components.FilterChipPill
+import com.btplayer.app.ui.components.formatBytes
+import com.btplayer.app.ui.components.formatRelativeTime
 import com.btplayer.app.ui.settings.SubtitleSourcesDialog
 import com.btplayer.app.ui.theme.LocalBtPalette
 import java.io.File
@@ -47,11 +50,13 @@ internal fun OnlineSubtitleSheet(
     var query by remember { mutableStateOf(subtitleKeyword(title)) }
     var provider by remember { mutableStateOf(WEBSITE) }
     var results by remember { mutableStateOf<List<SubtitleCandidate>?>(null) }
-    var saved by remember { mutableStateOf<List<File>>(emptyList()) }
+    var saved by remember(mediaKey, offline) { mutableStateOf<List<DownloadedSubtitle>?>(null) }
+    var pendingRemoval by remember(mediaKey, offline) { mutableStateOf<DownloadedSubtitle?>(null) }
     var language by remember { mutableStateOf("全部") }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var canCancel by remember { mutableStateOf(true) }
     val idle = status == null
 
     fun reset() {
@@ -59,8 +64,9 @@ internal fun OnlineSubtitleSheet(
         error = null
         language = "全部"
     }
-    fun runRequest(label: String, action: suspend () -> Unit) {
+    fun runRequest(label: String, cancellable: Boolean = true, action: suspend () -> Unit) {
         if (status != null) return
+        canCancel = cancellable
         focus.clearFocus()
         status = label
         error = null
@@ -102,25 +108,57 @@ internal fun OnlineSubtitleSheet(
             is SourceResult.Failure -> error = result.error.subtitleMessage()
         }
     }
-    LaunchedEffect(offline, mediaKey) {
-        if (offline) {
-            try {
-                saved = api.downloaded(mediaKey)
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: Exception) {
-                error = "无法读取当前视频的字幕目录"
-            }
+    suspend fun refreshDownloads() {
+        try {
+            saved = api.downloaded(mediaKey)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            saved = null
+            error = "无法读取当前视频的字幕目录"
         }
+    }
+    LaunchedEffect(offline, mediaKey) {
+        if (offline) refreshDownloads()
     }
     LaunchedEffect(providers) {
         if (providers.isNotEmpty() && provider !in providers) {
-            job?.cancel()
+            if (!offline) job?.cancel()
             provider = providers.keys.first()
             reset()
         }
     }
     if (settings) SubtitleSourcesDialog(providers, saveKey) { settings = false }
+    pendingRemoval?.let { item ->
+        AlertDialog(
+            onDismissRequest = { pendingRemoval = null },
+            containerColor = palette.cardSurface,
+            title = { Text("删除已下载字幕？") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(item.displayName, style = MaterialTheme.typography.titleSmall)
+                    Text("仅删除本视频的这份下载文件（" + formatBytes(item.sizeBytes) +
+                        "）。已加载的字幕可继续播放，之后调整编码可能需要重新下载。")
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingRemoval = null
+                    runRequest("正在删除字幕…", cancellable = false) {
+                        try {
+                            if (!api.removeDownload(mediaKey, item)) error = "文件已变更或已移除，请核对列表"
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            error = "删除失败，请检查存储是否可用"
+                        }
+                        refreshDownloads()
+                    }
+                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingRemoval = null }) { Text("取消") } },
+        )
+    }
     val visible = remember(results, language) {
         results.orEmpty().filter { language == "全部" || subtitleLanguage(it.languageCode) == language }
     }
@@ -144,7 +182,7 @@ internal fun OnlineSubtitleSheet(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text(message, Modifier.weight(1f).padding(start = 10.dp))
-                    TextButton(onClick = { job?.cancel() }) { Text("取消") }
+                    if (canCancel) TextButton(onClick = { job?.cancel() }) { Text("取消") }
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
@@ -155,11 +193,21 @@ internal fun OnlineSubtitleSheet(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 if (offline) {
-                    item { Hint(if (saved.isEmpty()) "当前视频还没有下载过字幕" else "仅显示当前视频的字幕，可离线加载") }
-                    items(saved) { file ->
-                        SubtitleRow(file.nameWithoutExtension.substringAfter('-'), file.extension.uppercase(),
-                            "加载", idle) {
-                            runRequest("正在加载…") { loadFile(file) }
+                    val downloads = saved
+                    if (downloads == null) {
+                        if (error == null) item { Hint("正在读取已下载字幕…") }
+                    } else {
+                        item {
+                            Hint(if (downloads.isEmpty()) "当前视频还没有下载过字幕" else
+                                "本视频共 " + downloads.size + " 份 · " + formatBytes(downloads.sumOf { it.sizeBytes }) + " · 可离线加载")
+                        }
+                        items(downloads, key = { it.file.name }) { entry ->
+                            val detail = listOf(entry.file.extension.uppercase(), formatBytes(entry.sizeBytes),
+                                formatRelativeTime(entry.modifiedMs)).joinToString(" · ")
+                            SubtitleRow(entry.displayName.substringBeforeLast('.'), detail, "加载", idle,
+                                remove = { pendingRemoval = entry }) {
+                                runRequest("正在加载…") { loadFile(entry.file) }
+                            }
                         }
                     }
                 } else {
@@ -221,13 +269,20 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun SubtitleRow(title: String, detail: String, action: String, enabled: Boolean, click: () -> Unit) {
+private fun SubtitleRow(
+    title: String, detail: String, action: String, enabled: Boolean, remove: (() -> Unit)? = null, click: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Hint(detail)
         }
         TextButton(enabled = enabled, onClick = click) { Text(action) }
+        if (remove != null) {
+            IconButton(enabled = enabled, onClick = remove) {
+                Icon(Icons.Outlined.DeleteOutline, "删除下载的字幕 $title", tint = LocalBtPalette.current.inkSecondary)
+            }
+        }
     }
     HorizontalDivider(color = LocalBtPalette.current.hairline, modifier = Modifier.padding(top = 8.dp))
 }
