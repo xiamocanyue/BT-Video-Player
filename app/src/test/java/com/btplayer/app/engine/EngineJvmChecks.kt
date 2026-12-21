@@ -78,6 +78,7 @@ object EngineJvmChecks {
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::unsupportedArchivesAreIdentifiedBeforeSubtitlePreview,
+            SubtitleCharsetTest()::renamedZipUsesArchiveSelectionAndValidation,
             SubtitleCharsetTest()::archiveProbePreservesShortReadsAndOtherFailures,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,

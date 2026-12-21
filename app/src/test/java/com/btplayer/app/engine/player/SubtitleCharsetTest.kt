@@ -26,6 +26,22 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun renamedZipUsesArchiveSelectionAndValidation() {
+        val first = cue("第一条").encodeToByteArray()
+        val second = cue("第二条").toByteArray(charset("GBK"))
+        val zip = archive("first.ass" to first, "sub/second.srt" to second)
+        for (name in listOf("renamed.srt", "download")) {
+            check(helper.readSource(zip.inputStream(), name, false).name == "first.ass")
+            check(helper.readSource(zip.inputStream(), name, true).bytes.contentEquals(second))
+            val chosen = helper.readSource(zip.inputStream(), name, false, "sub/second.srt")
+            check(chosen.name == "sub/second.srt" && chosen.bytes.contentEquals(second))
+            assertThrows<IOException> { helper.readSource(zip.inputStream(), name, false, "missing.srt") }
+        }
+        val bad = archive("ok.srt" to first, "../bad.srt" to second)
+        assertThrows<IOException> { helper.readSource(bad.inputStream(), "bad.srt", false) }
+        assertThrows<IOException> { helper.readSource(zip.copyOf(4).inputStream(), "short.srt", false) }
+    }
+
     fun archiveProbePreservesShortReadsAndOtherFailures() {
         val bytes = cue("片尾").toByteArray(charset("GBK"))
         for (name in listOf("movie.rar.srt", "movie.7z.zip")) {

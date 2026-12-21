@@ -70,12 +70,15 @@ class SubtitleCharsetHelper {
         val header = ByteArray(4) { stream.read().toByte() }
         stream.reset()
         if (unsupportedArchiveHeader(header)) throw UnsupportedSubtitleArchive()
-        return readSupportedSource(stream, name, srtOnly, entryName)
+        val zipped = name.endsWith(".zip", true) || header.startsWith(0x50, 0x4b, 0x03, 0x04)
+        return readSupportedSource(stream, name, srtOnly, entryName, zipped)
     }
 
-    private fun readSupportedSource(input: InputStream, name: String, srtOnly: Boolean, entryName: String?): SubtitleSource {
+    private fun readSupportedSource(
+        input: InputStream, name: String, srtOnly: Boolean, entryName: String?, zipped: Boolean,
+    ): SubtitleSource {
         fun supported(path: String) = if (srtOnly) extension(path) == "srt" else extension(path) in extensions
-        if (!name.endsWith(".zip", true)) {
+        if (!zipped) {
             require(supported(name)) { "Unsupported subtitle type" }
             return SubtitleSource(name, readBounded(input, MAX_FILE))
         }
