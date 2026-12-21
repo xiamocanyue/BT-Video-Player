@@ -176,6 +176,16 @@ class SubtitleServiceTest {
         check(!query.toString().contains(query.keyword))
     }
 
+    fun subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels() {
+        check(subtitleKeyword("Example.Show.Episode.12.1080p.mp4") == "Example Show Episode 12")
+        check(subtitleKeyword("示例剧集_EP03_720p.mkv") == "示例剧集 EP03")
+        check(subtitleKeyword("/private/Sample.Movie.Part.02.2024.1080p.mkv") == "Sample Movie Part 02 2024")
+        check(subtitleKeyword("Classic Film Disc 01.mkv") == "Classic Film Disc 01")
+        check(subtitleKeyword("Show.S01E02.720p.mkv") == "Show S01E02")
+        check(subtitleKeyword("ep02.mkv") == "EP-02")
+        check(subtitleKeyword("Example.ABC-123.1080p.mp4") == "ABC-123")
+    }
+
     fun subtitleKeywordKeepsMultipartCodesDistinct() {
         check(subtitleKeyword("[1pondo-123456_001_1080p].mp4") == "1PONDO-123456_001")
         check(subtitleKeyword("1PONDO-123456_002.mkv") == "1PONDO-123456_002")
