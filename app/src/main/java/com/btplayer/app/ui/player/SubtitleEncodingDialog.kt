@@ -47,7 +47,7 @@ internal fun SubtitleEncodingDialog(
     val entries = draft.source.archiveEntries
     val path = draft.source.name
     var previewPath by remember(draft.uri) {
-        mutableStateOf(if (draft.replacing == null) null else draft.source.name)
+        mutableStateOf(if (draft.editing == null) null else draft.source.name)
     }
     if (entries.size > 1 && previewPath != path) {
         // Keep the picker open until the requested bytes arrive. An old preview cannot be applied.

@@ -11,10 +11,14 @@ internal class SubtitleDraft(
     val session: SubtitleSession,
     val uri: Uri,
     val source: SubtitleSource,
-    val replacing: SubtitleSession.Track?,
+    replacing: SubtitleSession.Track?,
     private val helper: SubtitleCharsetHelper,
 ) {
-    val initialEncoding = replacing?.encoding ?: SubtitleEncoding.AUTO
+    // Editing a specific track keeps its identity across previews. Fresh imports match
+    // each entry independently, so previewing an existing language never pins the next one.
+    val editing = replacing
+    val replacing = editing ?: if (source.archiveEntries.isNotEmpty()) session.archiveTrack(uri, source.name) else null
+    val initialEncoding = this.replacing?.encoding ?: SubtitleEncoding.AUTO
 
     suspend fun decode(encoding: SubtitleEncoding): DecodedSubtitle = withContext(Dispatchers.Default) {
         helper.decodeWithCharset(source.bytes, encoding.charsetOrNull())
@@ -27,6 +31,10 @@ internal class SubtitleSession {
 
     private val imports = mutableListOf<Track>()
     val tracks: List<Track> get() = imports
+
+    // A single download can contain several languages with identical basenames.
+    fun archiveTrack(uri: Uri, path: String): Track? =
+        imports.firstOrNull { it.uri == uri && it.entryName == path }
 
     suspend fun install(
         draft: SubtitleDraft,

@@ -119,6 +119,40 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun archiveEntriesReuseOnlyTheirOwnTrackAndEncoding() = runBlocking {
+        val dir = Files.createTempDirectory("bt-zip-tracks").toFile()
+        val session = SubtitleSession()
+        val zh = "繁體/Episode 01.srt"
+        val en = "English/Episode 01.srt"
+        val zip = archive(zh to cue("謝謝").toByteArray(charset("Big5")), en to cue("Thanks").toByteArray())
+        fun pick(path: String, editing: SubtitleSession.Track? = null): SubtitleDraft {
+            val source = helper.readSource(zip.inputStream(), "download.zip", false, path)
+            return SubtitleDraft(session, Uri.EMPTY, source, editing, helper)
+        }
+        suspend fun install(draft: SubtitleDraft, encoding: SubtitleEncoding) =
+            session.install(draft, encoding, draft.decode(encoding), dir, helper) {}
+        try {
+            val first = install(pick(zh), SubtitleEncoding.BIG5)
+            val preview = pick(zh)
+            check(preview.editing == null && preview.replacing === session.tracks.single())
+            val english = pick(en, preview.editing)
+            check(english.replacing == null)
+            val edited = pick(en, session.tracks.single())
+            check(edited.editing === session.tracks.single() && edited.replacing === edited.editing)
+            assertEquals(SubtitleEncoding.AUTO, english.initialEncoding)
+            val second = install(english, SubtitleEncoding.UTF8)
+            assertEquals(listOf(zh, en), session.tracks.map { it.entryName })
+            val again = pick(zh)
+            assertEquals(SubtitleEncoding.BIG5, again.initialEncoding)
+            val refreshed = install(again, again.initialEncoding)
+            assertEquals(listOf(refreshed, second), session.tracks.map { it.file })
+            check(!first.exists() && "謝謝" in refreshed.readText() && "Thanks" in second.readText())
+            assertEquals(SubtitleEncoding.UTF8, pick(en).initialEncoding)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun replacementRollsBackAndRejectsStaleDrafts() = runBlocking {
         val dir = Files.createTempDirectory("bt-subtitle-track").toFile()
         val session = SubtitleSession()

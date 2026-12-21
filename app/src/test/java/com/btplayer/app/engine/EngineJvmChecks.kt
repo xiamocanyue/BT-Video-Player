@@ -83,6 +83,7 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
+            SubtitleCharsetTest()::archiveEntriesReuseOnlyTheirOwnTrackAndEncoding,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,

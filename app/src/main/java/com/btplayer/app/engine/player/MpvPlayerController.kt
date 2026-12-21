@@ -550,7 +550,8 @@ class MpvPlayerController(
             val item = media ?: throw IOException("No playback session")
             if (host != null && activeHost !== host) throw IOException("Player changed")
             if (downloadedFor != null && item.target.mediaKey.encoded != downloadedFor) throw IOException("Player changed")
-            val previous = if (downloadedFor != null) {
+            // A downloaded archive has no single previous track. Resolve it after selecting an entry.
+            val previous = if (downloadedFor != null && uri?.lastPathSegment?.endsWith(".zip", true) != true) {
                 item.subtitles.tracks.firstOrNull { it.uri == uri }
             } else trackId?.let { id ->
                 val file = backend?.externalSubtitles()?.get(id)
@@ -571,7 +572,10 @@ class MpvPlayerController(
                 subtitles.readSource(input, name, srtOnly, previous?.entryName)
             } ?: throw IOException("Cannot read subtitle")
         }
-        return SubtitleDraft(session, original, source, previous, subtitles)
+        return operation {
+            if (media?.subtitles !== session || (host != null && activeHost !== host)) throw IOException("Player changed")
+            SubtitleDraft(session, original, source, previous, subtitles)
+        }
     }
 
     /** Reopen the archive and validate every entry again without retaining other entries' contents. */
@@ -586,7 +590,10 @@ class MpvPlayerController(
                 subtitles.readSource(it, "archive.zip", srtOnly, path)
             } ?: throw IOException("Cannot reopen archive")
         }
-        return SubtitleDraft(draft.session, draft.uri, source, draft.replacing, subtitles)
+        return operation {
+            if (activeHost !== host || media?.subtitles !== draft.session) throw IOException("Player changed")
+            SubtitleDraft(draft.session, draft.uri, source, draft.editing, subtitles)
+        }
     }
 
     internal suspend fun applySubtitle(draft: SubtitleDraft, encoding: SubtitleEncoding, decoded: DecodedSubtitle) = operation {
