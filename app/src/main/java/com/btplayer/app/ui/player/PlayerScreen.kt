@@ -56,10 +56,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +76,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -87,6 +90,7 @@ import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
 import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
+import com.btplayer.app.engine.player.secondarySubtitlePosition
 import com.btplayer.app.ui.playbackBufferDetail
 import com.btplayer.app.ui.playbackPlayableLabel
 import com.btplayer.app.ui.playbackWaitingTitle
@@ -137,6 +141,7 @@ fun PlayerScreen(
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onPinDownload: () -> Unit,
+    onSecondaryPosition: suspend (Int) -> Unit,
     onSelectSecondarySubtitle: ((Long?) -> Unit)?,
     onSelectSubtitleTrack: (Long?) -> Unit,
     onPickLocalSubtitle: () -> Unit,
@@ -166,6 +171,13 @@ fun PlayerScreen(
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
     var previewSnappedToCached by remember { mutableStateOf(false) }
     var hudOverlayHint by remember { mutableStateOf<String?>(null) }
+
+    var overlayHeight by remember { mutableIntStateOf(0) }
+    var topBarHeight by remember { mutableIntStateOf(0) }
+    if (subtitleTracks.any { it.isSecondary }) {
+        val position = secondarySubtitlePosition(overlayHeight, topBarHeight)
+        LaunchedEffect(position) { onSecondaryPosition(position) }
+    }
 
     val durationMs = state.durationMs?.takeIf { it > 0L } ?: 0L
     val shownPositionMs = if (draggingSlider) previewSeekMs else state.positionMs
@@ -514,13 +526,15 @@ fun PlayerScreen(
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlayHeight = it.height }) {
                 if (!isLocked) {
                     // Top Bar
+                    DisposableEffect(Unit) { onDispose { topBarHeight = 0 } }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
+                            .onSizeChanged { topBarHeight = it.height }
                             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
                             .statusBarsPadding()
                             .padding(horizontal = 8.dp, vertical = 8.dp),

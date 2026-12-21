@@ -300,7 +300,11 @@ internal class MpvBackend private constructor(
     var secondary: SecondarySubtitle? = null
         private set
 
-    suspend fun selectSecondary(id: Long?) = withContext(Dispatchers.IO) {
+    suspend fun positionSecondary(percent: Int) = withContext(Dispatchers.IO) {
+        if (secondary != null) setting("secondary-sub-pos", percent.toString())
+    }
+
+    suspend fun selectSecondary(id: Long?, position: Int) = withContext(Dispatchers.IO) {
         val choice = id?.let {
             val track = subtitleTracks().secondaryChoices().firstOrNull { it.trackId == id }
                 ?: throw IOException("Subtitle track changed")
@@ -310,8 +314,7 @@ internal class MpvBackend private constructor(
             SecondarySubtitle(id, file)
         }
         if (id != null) {
-            // Keep ordinary text below the status bar in landscape.
-            setting("secondary-sub-pos", "15")
+            setting("secondary-sub-pos", position.toString())
             // A delay can already be active before the user picks a second track.
             applySubtitleDelay(requestedOptions.delayMs, includeSecondary = true, ::setting)
         }

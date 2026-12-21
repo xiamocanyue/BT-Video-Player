@@ -327,6 +327,9 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onSecondaryPosition = { percent ->
+                        container.playerController.setSecondaryPosition(playbackHost, percent)
+                    },
                     onSelectSecondarySubtitle = if (platformPlayer) null else { id ->
                         scope.launch {
                             if (!container.playerController.selectSecondarySubtitle(playbackHost, id)) {

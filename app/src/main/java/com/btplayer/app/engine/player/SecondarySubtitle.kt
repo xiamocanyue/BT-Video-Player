@@ -15,6 +15,16 @@ internal data class SecondarySubtitle(val id: Long, val file: File?) {
     }
 }
 
+// mpv places the bottom of the secondary text at this percentage of the surface.
+// Reserve two lines below the toolbar, keeping the lower half for the primary track.
+internal const val SECONDARY_POSITION = 15
+
+internal fun secondarySubtitlePosition(playerHeight: Int, topBarHeight: Int): Int {
+    if (playerHeight <= 0 || topBarHeight <= 0) return SECONDARY_POSITION
+    val toolbarPercent = (topBarHeight * 100L + playerHeight - 1) / playerHeight
+    return (SECONDARY_POSITION + toolbarPercent).coerceAtMost(45).toInt()
+}
+
 internal fun List<SubtitleTrackInfo>.secondaryChoices(): List<SubtitleTrackInfo> =
     if (none { it.isSelected }) emptyList() else filterNot { it.isSelected }
 

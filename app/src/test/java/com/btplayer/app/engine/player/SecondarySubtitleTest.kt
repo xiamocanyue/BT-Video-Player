@@ -32,6 +32,15 @@ class SecondarySubtitleTest {
         assertEquals(60, indexedSubtitleWindowSeconds(Long.MAX_VALUE))
     }
 
+    fun secondaryPositionClearsTheToolbarAndResetsWhenHidden() {
+        assertEquals(15, secondarySubtitlePosition(1184, 0))
+        assertEquals(15, secondarySubtitlePosition(0, 188))
+        assertEquals(31, secondarySubtitlePosition(1184, 188))
+        assertEquals(42, secondarySubtitlePosition(720, 188))
+        assertEquals(45, secondarySubtitlePosition(480, 240))
+        assertEquals(15, secondarySubtitlePosition(720, 0))
+    }
+
     fun onlyDistinctTracksCanBeSecondary() {
         check(listOf(primary).secondaryChoices().isEmpty())
         check(listOf(second, imported).secondaryChoices().isEmpty())

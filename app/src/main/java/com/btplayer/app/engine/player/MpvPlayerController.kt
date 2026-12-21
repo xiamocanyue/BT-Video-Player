@@ -538,12 +538,23 @@ class MpvPlayerController(
         }
     }
 
+    internal suspend fun setSecondaryPosition(host: Any, percent: Int) = operation {
+        val item = media ?: return@operation
+        if (activeHost !== host) return@operation
+        item.secondaryPosition = percent
+        try {
+            (backend as? MpvBackend)?.positionSecondary(percent)
+        } catch (_: IOException) {
+            DiagnosticLog.w("BtPlayer", "Cannot reposition secondary subtitle")
+        }
+    }
+
     internal suspend fun selectSecondarySubtitle(host: Any, id: Long?): Boolean = operation {
         val item = media ?: return@operation false
         val current = backend as? MpvBackend ?: return@operation false
         if (activeHost !== host || !item.loaded || item.reopenStartedMs != null) return@operation false
         try {
-            current.selectSecondary(id)
+            current.selectSecondary(id, item.secondaryPosition)
             item.pendingSecondary = null
             mutableTracks.value = current.displayTracks()
             true
@@ -905,7 +916,7 @@ class MpvPlayerController(
                 if (current is MpvBackend) {
                     try {
                         val id = saved.resolve(current.subtitleTracks(), current.externalSubtitles())
-                        current.selectSecondary(id)
+                        current.selectSecondary(id, item.secondaryPosition)
                     } catch (_: IOException) {
                         DiagnosticLog.w("BtPlayer", "Cannot restore secondary subtitle")
                     }
@@ -1226,6 +1237,7 @@ class MpvPlayerController(
         val subtitles = SubtitleSession()
         val byteTime = PlaybackByteTime()
         var pendingSecondary: SecondarySubtitle? = null
+        var secondaryPosition = SECONDARY_POSITION
         var cachedBytes = emptyList<CachedRangeSegment>()
         var cachedRangeJob: Job? = null
         var indexJob: Job? = null
