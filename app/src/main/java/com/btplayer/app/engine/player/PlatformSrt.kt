@@ -53,21 +53,35 @@ internal class PlatformSrt(lines: Sequence<String>) {
     private val latestEnd: LongArray
 
     init {
-        val input = lines.iterator()
-        while (input.hasNext()) {
-            val header = input.next().trim().removePrefix("\uFEFF")
-            val match = timing.matchEntire(header) ?: continue
-            val start = timeMs(match, 1)
-            val end = timeMs(match, 5)
-            val text = buildString {
-                while (input.hasNext()) {
-                    val line = input.next()
-                    if (line.isBlank()) break
-                    if (isNotEmpty()) append('\n')
-                    append(line)
-                }
+        var header: MatchResult? = null
+        var number: Int? = null
+        var pending: String? = null
+        val text = StringBuilder()
+        // A timing line also starts a cue when the usual blank separator is missing.
+        for (line in lines + "") {
+            val next = if ("-->" in line) timing.matchEntire(line.trim().removePrefix("\uFEFF")) else null
+            // Hold one line back. Inside a cue only a consecutive index immediately
+            // before a timing line counts as numbering, other digits are dialogue.
+            val index = if (next == null) null else pending?.trim()?.removePrefix("\uFEFF")
+                ?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+                ?.takeIf { header == null || number == it - 1 }
+            if (header != null && pending != null && index == null) {
+                if (text.isNotEmpty()) text.append('\n')
+                text.append(pending)
             }
-            if (end > start && text.isNotEmpty()) cues.add(Cue(start, end, text))
+            if (next == null && line.isNotBlank()) {
+                pending = line
+                continue
+            }
+            if (header != null && text.isNotEmpty()) {
+                val start = timeMs(header, 1)
+                val end = timeMs(header, 5)
+                if (end > start) cues.add(Cue(start, end, text.toString()))
+            }
+            text.setLength(0)
+            pending = null
+            header = next
+            number = index
         }
         if (cues.isEmpty()) throw IOException("No playable SRT cues")
         cues.sortBy { it.start }

@@ -21,6 +21,45 @@ class PlatformSrtTest {
         check(srt.frameAt(10_000).text == "傍晚的列车\nEvening train")
     }
 
+    fun missingBlankLinesDoNotLeakSequenceNumbersOrFollowingCues() {
+        val srt = PlatformSrt((
+            "\uFEFF17\r\n00:00:00,000 --> 00:00:10,000\r\n站台\r\n2026\r\n" +
+                " 018 \r\n00:00:11,000 --> 00:00:15,000\r\n下一站\r\nNext stop\r\n" +
+                "19\r\n00:00:15,000 --> 00:00:20,000\r\n终点"
+            ).lineSequence())
+        check(srt.frameAt(0) == PlatformSrt.Frame("站台\n2026", 10_000))
+        check(srt.frameAt(10_000) == PlatformSrt.Frame(null, 11_000))
+        check(srt.frameAt(11_000) == PlatformSrt.Frame("下一站\nNext stop", 15_000))
+        check(srt.frameAt(15_000).text == "终点")
+        check(srt.frameAt(11_125, 125).text == "下一站\nNext stop")
+        check(srt.frameAt(9_999).text == "站台\n2026")
+    }
+
+    fun unnumberedCuesKeepNumericDialogueAndArrows() {
+        val srt = PlatformSrt("""
+            00:00:01,000 --> 00:00:04,000
+            出口 --> 右侧
+            42
+            00:00:04,000 --> 00:00:06,000
+            7
+            00:00:06,000 --> 00:00:07,000
+            8
+
+            1
+            00:00:07,000 --> 00:00:08,000
+            2
+
+            2
+            00:00:08,000 --> 00:00:09,000
+            3
+        """.trimIndent().lineSequence())
+        check(srt.frameAt(1_000).text == "出口 --> 右侧\n42")
+        check(srt.frameAt(4_000).text == "7")
+        check(srt.frameAt(6_000).text == "8")
+        check(srt.frameAt(7_000).text == "2")
+        check(srt.frameAt(8_000).text == "3")
+    }
+
     fun delayMovesBothCueBoundariesAndResetUsesTheSamePosition() {
         val srt = PlatformSrt("""
             00:00:00,000 --> 00:00:20,000
