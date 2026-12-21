@@ -32,6 +32,24 @@ class SubtitleCharsetTest {
         assertEquals(cue("François"), draft.decode(SubtitleEncoding.WINDOWS_1252).text)
     }
 
+    fun westernFallbackRequiresMoreThanAnAdjacentMultibyteRun() {
+        val western = charset("windows-1252")
+        for ((line, cs) in listOf("Hello你好" to charset("GBK"), "ABC世界" to Charsets.UTF_8)) {
+            val original = cue(line).trimEnd().toByteArray(cs)
+            val truncated = original.copyOf(original.size - 1)
+            assertThrows<IOException> { helper.decode(truncated) }
+            assertThrows<IOException> { helper.decode(truncated + "\r\n".encodeToByteArray()) }
+            assertEquals(String(truncated, western), helper.decode(truncated, western))
+        }
+        // A standalone dash forces the legacy multibyte decoders to fail without supplying
+        // an ASCII neighbour of its own. The word must supply the evidence for the fallback.
+        for (line in listOf("Café", "“Été”", "¿Qué tal?", "It’s fine!")) {
+            val text = cue("— $line")
+            val bytes = text.toByteArray(western)
+            assertEquals(text, helper.decode(bytes))
+        }
+    }
+
     private fun cue(text: String) = "1\r\n00:00:01,000 --> 00:00:03,000\r\n$text\r\n\r\n"
 
     fun ambiguousGbkIsNotMistakenForMixedScriptUtf8() {

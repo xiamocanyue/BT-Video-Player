@@ -166,10 +166,16 @@ class SubtitleCharsetHelper {
 
     private fun hasWesternText(text: String): Boolean {
         fun Char?.asciiLetter() = this != null && (this in 'a'..'z' || this in 'A'..'Z')
+        val punctuation = "‘’“”–—…"
+        // A truncated multibyte run after an ASCII word can look like "HelloÄãº".
+        // Count isolated accents and smart punctuation, including an accent next to a quote.
+        fun Char?.boundary() = this == null || code < 128 || this in punctuation
         return text.indices.any { i ->
             val c = text[i]
-            c.code > 127 && (c.isLetter() || c in "‘’“”–—…") &&
-                (text.getOrNull(i - 1).asciiLetter() || text.getOrNull(i + 1).asciiLetter())
+            if (c.code < 128 || !(c.isLetter() || c in punctuation)) return@any false
+            val before = text.getOrNull(i - 1)
+            val after = text.getOrNull(i + 1)
+            (before.asciiLetter() && after.boundary()) || (after.asciiLetter() && before.boundary())
         }
     }
 
