@@ -90,6 +90,7 @@ internal class SubtitleService(
     private suspend fun searchWebsite(keyword: String): List<SubtitleCandidate> {
         val url = website.newBuilder().addPathSegments("search/subtitles").addQueryParameter("title", keyword).build()
         return getJson(WEBSITE, url, websiteSearchHeaders).rows("data").mapNotNull { row ->
+            if (row !is JsonObject) return@mapNotNull null
             val id = row.string("id")?.takeIf(documentId::matches) ?: return@mapNotNull null
             val title = row.string("release") ?: row.string("film_title") ?: return@mapNotNull null
             SubtitleCandidate(WEBSITE, id, title.take(200), (row["language"] as? JsonObject)?.string("code"),
@@ -116,14 +117,11 @@ internal class SubtitleService(
         val url = openApi.newBuilder().addPathSegment("subtitles").addQueryParameter("query", keyword).build()
         val data = getJson(OPEN_SUBTITLES, url, openHeaders()).rows("data")
         return buildList {
-            var malformedFiles = false
+            var emptyReleases = 0
             for (row in data) {
-                val attributes = row["attributes"] as? JsonObject ?: continue
-                val files = attributes["files"] as? JsonArray
-                if (files == null) {
-                    malformedFiles = true
-                    continue
-                }
+                val attributes = (row as? JsonObject)?.get("attributes") as? JsonObject ?: continue
+                val files = attributes["files"] as? JsonArray ?: continue
+                if (files.isEmpty()) emptyReleases++
                 for (file in files) {
                     if (file !is JsonObject) continue
                     val id = file.string("file_id")?.toLongOrNull()?.takeIf { it > 0 } ?: continue
@@ -132,8 +130,8 @@ internal class SubtitleService(
                         "srt", attributes.string("download_count")?.toLongOrNull()))
                 }
             }
-            // Keep usable matches from other releases, but don't report a broken page as no matches.
-            if (isEmpty() && malformedFiles) throw SubtitleProblem("OpenSubtitles 未返回有效的字幕文件列表")
+            // Only an empty page or explicitly empty file lists mean there are no matches.
+            if (isEmpty() && emptyReleases != data.size) throw SubtitleProblem("OpenSubtitles 未返回有效的字幕文件列表")
         }
     }
 
@@ -216,5 +214,5 @@ private fun <T> SourceResult<T>.valueOrThrow(): T = when (this) {
 
 private fun SourceHttpResponse.json() = Json.parseToJsonElement(decodeText()).jsonObject
 private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
-private fun JsonObject.rows(key: String) = (get(key) as? JsonArray)?.filterIsInstance<JsonObject>()
+private fun JsonObject.rows(key: String) = get(key) as? JsonArray
     ?: throw SubtitleProblem("字幕源返回了无法识别的数据")

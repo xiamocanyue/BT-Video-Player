@@ -65,7 +65,7 @@ class SubtitleServiceTest {
         val gbk = cue.toByteArray(charset("GBK"))
         respond = { request, response ->
             val body = when (request.url.encodedPath) {
-                "/strapi/api/search/subtitles" -> """{"data":[{"id":"id_1","release":"../不可作为路径","language":{"code":"zh"},"format":"srt"}]}""".toResponseBody()
+                "/strapi/api/search/subtitles" -> """{"data":[null,{"id":"id_1","release":"../不可作为路径","language":{"code":"zh"},"format":"srt"}]}""".toResponseBody()
                 "/strapi/api/search/download/id_1" -> """{"download_url":"/uploads/demo.srt"}""".toResponseBody()
                 else -> gbk.toResponseBody()
             }
@@ -143,6 +143,26 @@ class SubtitleServiceTest {
             check(api.search(search) is SourceResult.Failure)
         }
         check(requests.size == 4 && requests.all { it.method == "GET" })
+    }
+
+    fun openSubtitlesRejectsPagesWithOnlyUnusableEntries() = test("test-key") { api ->
+        val search = query.copy(sourceId = OPEN_SUBTITLES)
+        val badRows = listOf(
+            """null,42""",
+            """{},{"attributes":null}""",
+            """{"attributes":{"files":[null,{"file_id":0},{"file_id":"bad","file_name":"错误"}]}}""",
+            """{"attributes":{"files":[]}},{"attributes":{"files":[{"file_id":12}]}}""",
+        )
+        for (rows in badRows) {
+            respond = { _, response -> response.body("""{"data":[$rows]}""".toResponseBody()).build() }
+            val result = api.search(search)
+            check(result is SourceResult.Failure && result.error is SourceError.Blocked) { "Invalid page: $rows" }
+        }
+        val valid = """{"attributes":{"language":"en","files":[{"file_id":31,"file_name":"OK"}]}}"""
+        val mixed = """{"data":[${badRows.joinToString(",")},$valid]}"""
+        respond = { _, response -> response.body(mixed.toResponseBody()).build() }
+        check((api.search(search) as SourceResult.Success).value.single().candidateId == "31")
+        check((api.search(search.copy(languageCodes = setOf("zh"))) as SourceResult.Success).value.isEmpty())
     }
 
     fun rejectsKeyRedirectAndUntrustedDownloadLinks() = test("test-key") { api ->
