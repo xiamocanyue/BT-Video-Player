@@ -1,0 +1,92 @@
+package com.btplayer.app.engine.player
+
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+
+class PlatformSrtTest {
+    fun cuesClearInGapsAndFollowSeeksInBothDirections() {
+        val srt = PlatformSrt((
+            "\uFEFF1\r\n00:00:20,010 --> 00:03:40,000\r\n下一站\r\n\r\n" +
+                "2\r\n0:00:00.5 --> 0:00:20,000 X1:100\r\n傍晚的列车\r\nEvening train"
+            ).lineSequence())
+        check(srt.frameAt(499) == PlatformSrt.Frame(null, 500))
+        check(srt.frameAt(500) == PlatformSrt.Frame("傍晚的列车\nEvening train", 20_000))
+        check(srt.frameAt(20_000) == PlatformSrt.Frame(null, 20_010))
+        check(srt.frameAt(20_010) == PlatformSrt.Frame("下一站", 220_000))
+        check(srt.frameAt(220_000) == PlatformSrt.Frame(null, null))
+        check(srt.frameAt(41_000).text == "下一站")
+        check(srt.frameAt(10_000).text == "傍晚的列车\nEvening train")
+    }
+
+    fun overlapsSurviveShortCuesAndInvalidBlocks() {
+        val srt = PlatformSrt("""
+            00:00:00 --> 00:00:10
+            长句
+
+            00:00:01,000 --> 00:00:02,000
+            短句
+
+            00:00:08 --> 00:00:02
+            倒置
+
+            00:60:00 --> 00:61:00
+            无效
+
+            00:00:01,500 --> 00:00:03,000
+            同时显示
+        """.trimIndent().lineSequence())
+        check(srt.frameAt(1_500) == PlatformSrt.Frame("长句\n短句\n同时显示", 2_000))
+        check(srt.frameAt(2_500) == PlatformSrt.Frame("长句\n同时显示", 3_000))
+        check(srt.frameAt(3_000) == PlatformSrt.Frame("长句", 10_000))
+        check(srt.frameAt(10_000) == PlatformSrt.Frame(null, null))
+    }
+
+    fun switchingAtTheSamePositionAndLateImportsRespectSelection() = withFiles { first, second ->
+        val tracks = PlatformSrtTracks()
+        var deselections = 0
+        val disable = { deselections += 1 }
+        tracks.install(first, null, true, disable)
+        tracks.install(second, null, false, disable)
+        val (a, b) = tracks.tracks()
+        check(a.trackId > Int.MAX_VALUE && a.isExternal && a.isSelected && !b.isSelected)
+        check(deselections == 1 && tracks.timeline?.frameAt(42_000)?.text == "Next stop")
+        for (track in listOf(b, b, a, b)) {
+            tracks.select(track.trackId, disable)
+            check(tracks.tracks().single { it.isSelected }.trackId == track.trackId)
+            check(tracks.timeline?.frameAt(42_000)?.text == if (track == b) "下一站" else "Next stop")
+        }
+        check(deselections == 4)
+        tracks.clearSelection()
+        tracks.install(first, null, false, disable)
+        check(tracks.timeline == null && tracks.tracks().none { it.isSelected })
+        tracks.select(a.trackId, disable)
+        check(tracks.timeline?.frameAt(42_000)?.text == "Next stop")
+    }
+
+    fun replacementKeepsThePreviousCueAndFileOnFailure() = withFiles { first, second ->
+        val tracks = PlatformSrtTracks()
+        tracks.install(first, null, true) {}
+        val id = tracks.files().keys.single()
+        val valid = second.readText()
+        second.writeText("1\n00:00:10 --> 00:00:10\n空\n")
+        val error = runCatching { tracks.install(second, id, true) { error("Must not switch") } }
+        check(error.exceptionOrNull() is IOException)
+        check(tracks.files() == mapOf(id to first) && tracks.timeline?.frameAt(42_000)?.text == "Next stop")
+        second.writeText(valid)
+        tracks.install(second, id, true) {}
+        check(tracks.files() == mapOf(id to second) && tracks.timeline?.frameAt(42_000)?.text == "下一站")
+    }
+
+    private fun withFiles(test: (File, File) -> Unit) {
+        val directory = Files.createTempDirectory("platform-srt").toFile()
+        try {
+            val header = "1\n00:00:20,010 --> 00:03:40,000\n"
+            val first = File(directory, "en.srt").apply { writeText(header + "Next stop") }
+            val second = File(directory, "zh.srt").apply { writeText(header + "下一站") }
+            test(first, second)
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+}
