@@ -233,6 +233,7 @@ class PlayerActivity : ComponentActivity() {
                     downloadDiagnostics = downloadDiagnostics,
                     subtitleTracks = subtitleTracks,
                     platformSubtitle = if (platformPlayer) subtitleText else null,
+                    supportsSubtitleSync = !platformPlayer,
                     onChangeSubtitleEncoding = { prepareSubtitle(trackId = it) },
                     isPinnedToBookshelf = isPinned,
                     isDownloadPausedWhileStreaming = isDownloadPausedWhileStreaming,

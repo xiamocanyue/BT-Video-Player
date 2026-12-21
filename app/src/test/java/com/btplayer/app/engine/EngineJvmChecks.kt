@@ -54,6 +54,8 @@ import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
+import com.btplayer.app.ui.player.preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds
+import com.btplayer.app.ui.player.subtitleNudgesPreservePrecisionAndStopAtBothLimits
 import java.io.File
 
 /** Standalone JVM suite so engine tests can run without changing the app's Gradle dependencies. */
@@ -157,6 +159,8 @@ object EngineJvmChecks {
             ::staleReconnectRequiresSameOffsetWithinWindow,
             ::reopensAtMostOncePerSeek,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
+            ::preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds,
+            ::subtitleNudgesPreservePrecisionAndStopAtBothLimits,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,
             HashNormalizerTest()::capsUniqueHintsAfterValidation,
