@@ -36,6 +36,7 @@ import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PlaybackTicket
 import com.btplayer.app.engine.stream.StaleCommittedReadMode
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -686,7 +687,7 @@ class MpvPlayerController(
     internal suspend fun prepareSubtitle(
         host: Any?, uri: Uri? = null, trackId: Long? = null, downloadedFor: String? = null,
     ): SubtitleDraft {
-        val (session, previous, srtOnly) = operation {
+        val (item, previous, srtOnly) = operation {
             val item = media ?: throw IOException("No playback session")
             if (host != null && activeHost !== host) throw IOException("Player changed")
             if (downloadedFor != null && item.target.mediaKey.encoded != downloadedFor) throw IOException("Player changed")
@@ -696,24 +697,31 @@ class MpvPlayerController(
                 val file = backend?.externalSubtitles()?.get(id)
                 item.subtitles.tracks.firstOrNull { it.file == file } ?: throw IOException("Subtitle changed")
             }
-            Triple(item.subtitles, previous, backend is PlatformPlaybackBackend)
+            Triple(item, previous, backend is PlatformPlaybackBackend)
         }
+        val session = item.subtitles
         previous?.btFile?.let { ref ->
             val source = coordinator.readBtSubtitle(ref, subtitles)
             return SubtitleDraft(session, previous.uri, source, previous, subtitles)
         }
         val original = previous?.uri ?: requireNotNull(uri)
         require(original.scheme == "content" || original.scheme == "file")
-        val display = displayName(original) ?: throw IOException("Subtitle name is unavailable")
-        val name = when {
-            downloadedFor != null -> display.substringAfter('-')
-            previous != null && !display.endsWith(".zip", true) -> previous.entryName
-            else -> display
-        }
         val source = withContext(Dispatchers.IO) {
-            app.contentResolver.openInputStream(original)?.use { input ->
-                subtitles.readSource(input, name, srtOnly, previous?.entryName)
-            } ?: throw IOException("Cannot read subtitle")
+            suspend fun readDocument(): SubtitleSource {
+                val display = displayName(original) ?: throw FileNotFoundException("Subtitle name is unavailable")
+                val name = when {
+                    downloadedFor != null -> display.substringAfter('-')
+                    previous != null && !display.endsWith(".zip", true) -> previous.entryName
+                    else -> display
+                }
+                return app.contentResolver.openInputStream(original)?.use { input ->
+                    subtitles.readSource(input, name, srtOnly, previous?.entryName)
+                } ?: throw FileNotFoundException("Cannot read subtitle")
+            }
+            val memory = item.memory
+            if (trackId != null && downloadedFor == null && previous != null && memory != null) {
+                memory.readForEncoding(previous, srtOnly, ::readDocument)
+            } else readDocument()
         }
         return SubtitleDraft(session, original, source, previous, subtitles)
     }

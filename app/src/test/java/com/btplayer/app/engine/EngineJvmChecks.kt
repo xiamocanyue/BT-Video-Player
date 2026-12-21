@@ -80,6 +80,8 @@ object EngineJvmChecks {
             SubtitleMemoryTest()::settingsArePerVideoAndResetRestoresDefaults,
             SubtitleMemoryTest()::damagedSettingsFallBackWithoutOpeningArbitraryFiles,
             SubtitleMemoryTest()::importedSourcePreservesEncodingAndOnlyTheChosenEntry,
+            SubtitleMemoryTest()::missingDocumentUsesOnlyTheCurrentTracksOriginalBytes,
+            SubtitleMemoryTest()::cachedSubtitleDoesNotOverrideLiveFilesOrValidationErrors,
             SubtitleMemoryTest()::rememberedBtIndexBeatsAutomaticLanguageButNotNewUserChoices,
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,

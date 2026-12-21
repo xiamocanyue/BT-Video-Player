@@ -69,7 +69,7 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 182 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
 ## BT 同名字幕
 
@@ -83,7 +83,9 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 播放器分别记住每个视频的字幕延迟、字号、手动选择的字幕轨和关闭状态。再次播放时，BT 同名字幕通过校验后会恢复上次选择和编码。未经手动选择的字幕仍跟随全局语言偏好。
 
-手动加载本地或在线字幕后，应用会在该视频的私有目录保留所选字幕的原始内容和编码。ZIP 只保留选中的字幕文件。播放结束时清理多余副本，原文件和已下载的字幕不受影响。清除缓存或移除 BT 任务可能同时清除该视频的字幕记忆。
+手动加载本地或在线字幕后，应用会在该视频的私有目录保留所选字幕的原始内容和编码。播放中若原文件已移除或读取权限失效，仍可用这份副本更改编码。ZIP 只保留选中的字幕文件，改选其他条目仍需要原压缩包。
+
+播放结束时清理多余副本，原文件和已下载的字幕不受影响。清除缓存或移除 BT 任务可能同时清除该视频的字幕记忆。
 
 点「字幕 → 重置本片字幕」可恢复自动选择、零延迟和默认字号，其他视频的设置保持不变。
 

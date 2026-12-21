@@ -2,6 +2,7 @@ package com.btplayer.app.engine.player
 
 import com.btplayer.app.data.storage.AtomicSnapshot
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -80,6 +81,26 @@ internal class SubtitleMemory(private val directory: File, private val snapshots
         val bytes = snapshots.read(file, SubtitleCharsetHelper.MAX_FILE) { it.isNotEmpty() }
             ?: throw IOException("Subtitle source unavailable")
         return file to SubtitleSource(saved.name, bytes)
+    }
+
+    /** Editing still prefers the live document, including its current ZIP entry list. */
+    suspend fun readForEncoding(
+        track: SubtitleSession.Track,
+        srtOnly: Boolean,
+        readDocument: suspend () -> SubtitleSource,
+    ): SubtitleSource = try {
+        readDocument()
+    } catch (failure: Exception) {
+        // A missing document or expired provider grant need not force a player restart.
+        // Never mask malformed archives, size limits, cancellation or a missing ZIP entry.
+        if (failure !is FileNotFoundException && failure !is SecurityException) throw failure
+        if (track.cachedSource?.parentFile != directory || (srtOnly && !track.entryName.endsWith(".srt", true))) {
+            throw failure
+        }
+        val choice = track.savedChoice() as? SavedSubtitle.Imported ?: throw failure
+        val (_, source) = original(choice)
+        // Keep the full entry path for a later retry, but only the selected bytes are available.
+        SubtitleSource(track.entryName, source.bytes)
     }
 
     // Only the current choice survives playback. Never delete downloaded files or torrent payloads.

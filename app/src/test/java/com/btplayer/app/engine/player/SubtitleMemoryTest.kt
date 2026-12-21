@@ -5,7 +5,10 @@ import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.data.storage.AtomicSnapshot
 import com.btplayer.app.engine.assertEquals
 import java.io.File
+import java.io.FileNotFoundException
+import java.io.IOException
 import java.nio.file.Files
+import kotlinx.coroutines.runBlocking
 
 class SubtitleMemoryTest {
     private fun inDirectory(test: (File, SubtitleMemory) -> Unit) {
@@ -69,6 +72,39 @@ class SubtitleMemoryTest {
         memory.prune()
         check(!copy.exists() && unrelated.exists())
         check(runCatching { memory.original(saved) }.isFailure)
+    }
+
+    fun missingDocumentUsesOnlyTheCurrentTracksOriginalBytes() = inDirectory { root, memory ->
+        val source = SubtitleSource("繁體/Episode 01.srt", "等等".toByteArray(charset("Big5")))
+        val track = SubtitleSession.Track(File(root, "converted.srt"), android.net.Uri.EMPTY, source.name, SubtitleEncoding.BIG5, null)
+        track.cachedSource = memory.copySource(source)
+        val other = memory.copySource(SubtitleSource("英文/Episode 01.srt", "English".encodeToByteArray()))
+        memory.write(SubtitleSettings(choice = SavedSubtitle.Imported(other.name, "Episode 01.srt", SubtitleEncoding.AUTO)))
+        runBlocking {
+            for (failure in listOf(FileNotFoundException(), SecurityException())) {
+                val reopened = memory.readForEncoding(track, true) { throw failure }
+                assertEquals(source.name, reopened.name)
+                check(source.bytes.contentEquals(reopened.bytes))
+                assertEquals("等等", SubtitleCharsetHelper().decode(reopened.bytes, charset("Big5")))
+            }
+            check(requireNotNull(track.cachedSource).delete())
+            check(runCatching { memory.readForEncoding(track, true) { throw FileNotFoundException() } }.isFailure)
+        }
+    }
+
+    fun cachedSubtitleDoesNotOverrideLiveFilesOrValidationErrors() = inDirectory { root, memory ->
+        val source = SubtitleSource("episode.ass", "original".encodeToByteArray())
+        val track = SubtitleSession.Track(File(root, "converted.ass"), android.net.Uri.EMPTY, source.name, SubtitleEncoding.AUTO, null)
+        track.cachedSource = memory.copySource(source)
+        val changed = SubtitleSource(source.name, "updated".encodeToByteArray())
+        runBlocking {
+            check(memory.readForEncoding(track, false) { changed } === changed)
+            val unsafe = IOException("Unsafe subtitle archive path")
+            check(runCatching { memory.readForEncoding(track, false) { throw unsafe } }.exceptionOrNull() === unsafe)
+            check(runCatching { memory.readForEncoding(track, true) { throw SecurityException() } }.isFailure)
+            val other = SubtitleMemory(File(root, "other"), AtomicSnapshot())
+            check(runCatching { other.readForEncoding(track, false) { throw FileNotFoundException() } }.isFailure)
+        }
     }
 
     fun rememberedBtIndexBeatsAutomaticLanguageButNotNewUserChoices() = inDirectory { _, memory ->
