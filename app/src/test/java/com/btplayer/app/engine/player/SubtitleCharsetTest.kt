@@ -26,6 +26,35 @@ class SubtitleCharsetTest {
         assertEquals(cue("Ƭβ"), helper.decode(byteArrayOf(-17, -69, -65) + bytes))
     }
 
+    fun unnumberedSrtGetsIndicesOnlyInThePlaybackCopy() = runBlocking {
+        val original = "00:00:00,000 --> 00:00:20,000\r\n出口 --> 右侧\r\n42\r\n" +
+            "00:00:20,000 --> 00:00:45,000\r\n7\r\n00:00:45,000 --> 00:03:40,000\r\n8"
+        val source = original.toByteArray(charset("GBK"))
+        val dir = Files.createTempDirectory("bt-srt-playback").toFile()
+        try {
+            val output = helper.convert(source.inputStream(), "test.SRT", dir, charset("GBK"))
+            val expected = "1\n00:00:00,000 --> 00:00:20,000\n出口 --> 右侧\n42\n\n" +
+                "2\n00:00:20,000 --> 00:00:45,000\n7\n\n3\n00:00:45,000 --> 00:03:40,000\n8"
+            assertEquals(expected, output.readText())
+            assertEquals(original, helper.decode(source, charset("GBK")))
+            assertEquals(expected, helper.playbackSrt(expected))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun srtNumberingHandlesWholeSecondsAndKeepsExistingIndices() {
+        val start = "00:00:01 --> 00:00:02\n<i>你好</i>\n\n"
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n<i>你好</i>\n\n"
+        val next = "00:00:02,000 --> 00:00:04,000\n再见"
+        assertEquals(first + "2\n" + next, helper.playbackSrt("\r\n" + start + next))
+        assertEquals(first + "2\n" + next, helper.playbackSrt(start + "2\n" + next))
+        val numbered = "27\r\n" + next.replace("\n", "\r\n")
+        assertEquals(numbered, helper.playbackSrt(numbered))
+        val malformed = "00:00:01,000 --> 00:72:00,000\ninvalid"
+        assertEquals(malformed, helper.playbackSrt(malformed))
+    }
+
     fun traditionalChineseAndManualOverrideUseOriginalBytes() {
         val big5 = charset("Big5")
         for (line in listOf("等等", "媽媽", "掌聲", "從前", "電影", "今天星期五", "請坐")) {

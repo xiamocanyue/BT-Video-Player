@@ -78,6 +78,8 @@ object EngineJvmChecks {
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
+            SubtitleCharsetTest()::unnumberedSrtGetsIndicesOnlyInThePlaybackCopy,
+            SubtitleCharsetTest()::srtNumberingHandlesWholeSecondsAndKeepsExistingIndices,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
