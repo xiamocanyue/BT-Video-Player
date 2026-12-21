@@ -70,6 +70,17 @@ class SubtitleCharsetTest {
         assertEquals("ass", helper.detectFormat(prefix + "Format: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,你好"))
     }
 
+    fun lateDialogueAfterLongMetadataIsStillDetected() {
+        val notes = "Production note\n".repeat(9_000)
+        val vtt = "WEBVTT\n\nNOTE\n" + notes + "00:01.000 --> 00:03.000\n注释\n"
+        assertEquals(null, helper.detectFormat(vtt))
+        assertEquals("vtt", helper.detectFormat(vtt + "\n00:01.000 --> 00:03.000\n对白"))
+        val ass = "[Script Info]\n[Events]\n" +
+            "Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,note\n".repeat(3_000)
+        assertEquals(null, helper.detectFormat(ass))
+        assertEquals("ass", helper.detectFormat(ass + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,对白"))
+    }
+
     fun unicodeSubtitlesRespectBomAndStrictDecoding() {
         for (text in listOf("再见！", "簡體 / 繁體", "Ελληνικά", "Beyoncé — Здравствуйте", "こんにちは 🎞")) {
             val srt = cue(text)

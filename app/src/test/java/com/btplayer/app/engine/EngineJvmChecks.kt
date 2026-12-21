@@ -85,6 +85,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::detectsOnlyCompleteIncreasingRangesWithDialogue,
             SubtitleCharsetTest()::webVttNotesAndStyleBlocksCannotSupplyCues,
             SubtitleCharsetTest()::assNeedsTimedDialogueInTheEventsSection,
+            SubtitleCharsetTest()::lateDialogueAfterLongMetadataIsStillDetected,
+            SubtitleServiceTest()::longSubtitleHeadersSurviveDownloadAndOfflineReuse,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
