@@ -60,11 +60,11 @@ internal class PlatformSrt(lines: Sequence<String>) {
         // A timing line also starts a cue when the usual blank separator is missing.
         for (line in lines + "") {
             val next = if ("-->" in line) timing.matchEntire(line.trim().removePrefix("\uFEFF")) else null
-            // Hold one line back. Inside a cue only a consecutive index immediately
-            // before a timing line counts as numbering, other digits are dialogue.
+            // Hold one line back to distinguish dialogue from the next index.
+            // Even a consecutive number can be the cue's only line of dialogue.
             val index = if (next == null) null else pending?.trim()?.removePrefix("\uFEFF")
                 ?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
-                ?.takeIf { header == null || number == it - 1 }
+                ?.takeIf { header == null || (text.isNotEmpty() && number == it - 1) }
             if (header != null && pending != null && index == null) {
                 if (text.isNotEmpty()) text.append('\n')
                 text.append(pending)

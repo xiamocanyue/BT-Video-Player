@@ -35,6 +35,28 @@ class PlatformSrtTest {
         check(srt.frameAt(9_999).text == "站台\n2026")
     }
 
+    fun consecutiveNumberAsOnlyDialogueSurvivesMissingSeparator() {
+        val srt = PlatformSrt((
+            "1\r\n00:00:00,000 --> 00:00:20,000\r\n2\r\n" +
+                "00:00:21,000 --> 00:00:45,000\r\n3\r\n" +
+                "00:00:45,000 --> 00:03:40,000\r\n4"
+            ).lineSequence())
+        check(srt.frameAt(0) == PlatformSrt.Frame("2", 20_000))
+        check(srt.frameAt(20_000) == PlatformSrt.Frame(null, 21_000))
+        check(srt.frameAt(21_000) == PlatformSrt.Frame("3", 45_000))
+        check(srt.frameAt(45_000) == PlatformSrt.Frame("4", 220_000))
+        check(srt.frameAt(20_250, 500) == PlatformSrt.Frame("2", 20_500))
+
+        // Two identical numbers can be dialogue followed by the next real index.
+        val numbered = PlatformSrt((
+            "1\n00:00:00,000 --> 00:00:20,000\n2\n2\n" +
+                "00:00:21,000 --> 00:00:45,000\n3\n3\n00:00:45,000 --> 00:03:40,000\n4"
+            ).lineSequence())
+        for (position in listOf(0L, 20_000L, 21_000L, 45_000L)) {
+            check(numbered.frameAt(position) == srt.frameAt(position))
+        }
+    }
+
     fun unnumberedCuesKeepNumericDialogueAndArrows() {
         val srt = PlatformSrt("""
             00:00:01,000 --> 00:00:04,000

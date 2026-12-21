@@ -101,6 +101,7 @@ object EngineJvmChecks {
             PlaybackRecoveryTest()::missingPieceArrivalAutoResumesOnlyWhenUnpausedAndForbidsFallback,
             PlatformSrtTest()::cuesClearInGapsAndFollowSeeksInBothDirections,
             PlatformSrtTest()::missingBlankLinesDoNotLeakSequenceNumbersOrFollowingCues,
+            PlatformSrtTest()::consecutiveNumberAsOnlyDialogueSurvivesMissingSeparator,
             PlatformSrtTest()::unnumberedCuesKeepNumericDialogueAndArrows,
             PlatformSrtTest()::delayMovesBothCueBoundariesAndResetUsesTheSamePosition,
             PlatformSrtTest()::overlapsSurviveShortCuesAndInvalidBlocks,
