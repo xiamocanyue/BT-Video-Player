@@ -6,9 +6,12 @@ import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.zip.ZipEntry
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -80,6 +83,25 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
         }
     }
 
+    // ZipInputStream can finish successfully when the download stops between two entries.
+    // Check the end record and its optional comment before trusting any readable episode.
+    private fun hasZipEnd(bytes: ByteArray): Boolean {
+        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val last = bytes.size - ZipEntry.ENDHDR
+        for (end in last downTo maxOf(0, last - 0xffff)) {
+            if (data.getInt(end).toLong() != ZipEntry.ENDSIG) continue
+            val commentSize = data.getShort(end + ZipEntry.ENDCOM).toInt() and 0xffff
+            if (commentSize != last - end) continue
+            val directory = data.getInt(end + ZipEntry.ENDOFF)
+            val size = data.getInt(end + ZipEntry.ENDSIZ)
+            if (directory in ZipEntry.LOCHDR..(end - ZipEntry.CENHDR) &&
+                size in ZipEntry.CENHDR..(end - directory) &&
+                data.getInt(directory).toLong() == ZipEntry.CENSIG
+            ) return true
+        }
+        return false
+    }
+
     private fun validate(bytes: ByteArray, fileName: String, hint: String?): String {
         fun magic(vararg signature: Int) = bytes.size >= signature.size &&
             signature.indices.all { (bytes[it].toInt() and 255) == signature[it] }
@@ -88,6 +110,7 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
             throw SubtitleProblem("不支持 RAR 或 7z，请选择单文件或 ZIP")
         }
         val zipped = magic(80, 75, 3, 4)
+        if (zipped && !hasZipEnd(bytes)) throw SubtitleProblem("字幕 ZIP 不完整，请重新下载")
         val source = helper.readSource(bytes.inputStream(), if (zipped) "source.zip" else "source.srt", false)
         val text = helper.decode(source.bytes).trimStart().take(128 * 1024)
         val actual = when {

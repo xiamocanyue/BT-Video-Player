@@ -121,6 +121,60 @@ class SubtitleServiceTest {
         check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
     }
 
+    private fun episodePack(): Pair<ByteArray, ByteArray> {
+        val output = ByteArrayOutputStream()
+        val firstOnly = ZipOutputStream(output).use { zip ->
+            zip.setComment("PK\u0005\u0006".padEnd(65_535, 'a'))
+            zip.putNextEntry(ZipEntry("第一集.srt"))
+            zip.write(cue.encodeToByteArray())
+            zip.closeEntry()
+            val partial = output.toByteArray()
+            zip.putNextEntry(ZipEntry("第二集.srt"))
+            zip.write(cue.replace("片尾", "第二集").encodeToByteArray())
+            zip.closeEntry()
+            partial
+        }
+        return firstOnly to output.toByteArray()
+    }
+
+    private fun Fixture.serveEpisodePack(content: () -> ByteArray) {
+        respond = { request, response ->
+            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content().toResponseBody()
+                else """{"download_url":"/uploads/episodes.zip"}""".toResponseBody()).build()
+        }
+    }
+
+    fun incompleteOnlineZipIsNotSavedEvenWhenTheFirstEpisodePlays() = test { api ->
+        val (firstOnly, full) = episodePack()
+        var content = firstOnly
+        serveEpisodePack { content }
+        val response = api.fetch(sample, key)
+        check(response is SourceResult.Failure && response.error is SourceError.Blocked)
+        content = full.copyOf(full.size - 1) // Last byte of the ZIP comment is missing.
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(api.downloaded(key).isEmpty())
+        content = full
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        check(file.extension == "zip" && file.readBytes().contentEquals(full))
+    }
+
+    fun interruptedEpisodePackIsRepairedOnlyFromACompleteDownload() = test { api ->
+        val (firstOnly, full) = episodePack()
+        var content = full
+        serveEpisodePack { content }
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        file.writeBytes(firstOnly)
+        check(api.downloaded(key).single().file == file && requests.size == 2)
+        content = full.copyOf(full.size - 1)
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(file.readBytes().contentEquals(firstOnly) && requests.size == 4)
+        content = full
+        check((api.fetch(sample, key) as SourceResult.Success).value == file)
+        val second = file.inputStream().use { SubtitleCharsetHelper().readSource(it, file.name, false, "第二集.srt") }
+        check(second.bytes.decodeToString().contains("第二集"))
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
+    }
+
     fun openSubtitlesUsesFileIdAndIsolatesCredentials() = test("test-key") { api ->
         respond = { request, response ->
             val content = when (request.url.encodedPath) {
