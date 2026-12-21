@@ -79,6 +79,33 @@ class SubtitleCharsetTest {
         assertEquals("出口 --> 右侧 42", subtitlePreview(ass))
     }
 
+    fun previewTreatsEventsInsideTimedCuesAsDialogue() {
+        val srt = cue("请打开 [Events] 选项\n[Events]\n返回")
+        assertEquals("请打开 [Events] 选项\n[Events]\n返回", subtitlePreview(srt))
+        val vtt = "WEBVTT\n\n00:00.000 --> 00:02.000\n[Events]\n\n00:02.000 --> 00:03.000\n继续"
+        assertEquals("[Events]\n继续", subtitlePreview(vtt))
+    }
+
+    fun previewSkipsEntireWebVttMetadataBlocks() {
+        val timing = "00:01.000 --> 00:03.000"
+        val header = "\uFEFFWEBVTT\n\nNOTE\t编辑\n$timing\n注释\n\nSTYLE\n$timing\n样式\n\n" +
+            "REGION\n$timing\n区域\n\nNOTE\n$timing\n忽略\n\n"
+        assertEquals("", subtitlePreview(header))
+        val text = header + "chapter\n$timing align:start\nNOTE 1\nSTYLE\nREGION"
+        assertEquals("NOTE 1\nSTYLE\nREGION", subtitlePreview(text.replace("\n", "\r\n")))
+    }
+
+    fun previewReadsAssTextFromTheDeclaredEventsFormat() {
+        val text = "[Script Info]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,标题\n" +
+            "[V4+ Styles]\nFormat: Name, Fontname\n[Events]\nFormat: Start, End, Text\n" +
+            "Comment: 0:00:01.00,0:00:02.00,注释\nDialogue: 0:00:01.00,0:00:02.00,{\\b1}你好,世界\\N再见\n" +
+            "Format: Layer, Start, End, TEXT\nDialogue: 0,0:00:02.00,0:00:03.00,第二行\n" +
+            "[Fonts]\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,忽略"
+        assertEquals("你好,世界 再见\n第二行", subtitlePreview(text))
+        val ssa = "Dialogue: Marked=0,0:00:01.00,0:00:03.00,Default,,0,0,0,,默认,格式"
+        assertEquals("默认,格式", subtitlePreview(ssa))
+    }
+
     fun previewKeepsComparisonsAndLiteralBrackets() {
         val text = "2 < 3 且 5 > 4\nA --> B\n<未知> <b>结束</b>"
         assertEquals("2 < 3 且 5 > 4\nA --> B\n<未知> 结束", subtitlePreview(cue(text)))

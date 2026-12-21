@@ -119,12 +119,14 @@ internal fun SubtitleEncodingDialog(
 internal fun subtitlePreview(text: String): String {
     val head = text.take(64 * 1024).removePrefix("\uFEFF").trimStart()
     val lines = head.lineSequence().map { it.trim() }
-    val webVtt = head.startsWith("WEBVTT")
-    val dialogue = if (head.contains("[Events]", true) || head.startsWith("Dialogue:", true)) {
-        lines.filter { it.startsWith("Dialogue:", true) }
-            .mapNotNull { it.split(',', limit = 10).getOrNull(9)?.replace("\\N", " ") }
-    } else {
-        previewCues(lines, webVtt)
+    val webVtt = head.startsWith("WEBVTT", ignoreCase = true)
+    val dialogue = when {
+        webVtt -> previewWebVtt(lines)
+        head.startsWith("Dialogue:", true) -> previewAss(lines)
+        // A literal [Events] in the body of a timed cue is dialogue, even on its own line.
+        lines.takeWhile { !isPreviewTiming(it) }.any { it.equals("[Events]", true) } ->
+            previewAss(lines.dropWhile { !it.equals("[Events]", true) }.drop(1))
+        else -> previewSrt(lines)
     }
     return dialogue.flatMap { line ->
         val sample = line.take(512)
@@ -136,7 +138,42 @@ internal fun subtitlePreview(text: String): String {
 private const val PREVIEW_TIME = """(?:\d{1,3}:[0-5]\d:[0-5]\d(?:[,.]\d{1,3})?|[0-5]\d:[0-5]\d[,.]\d{1,3})"""
 private val previewTiming = Regex("""$PREVIEW_TIME[ \t]*-->[ \t]*$PREVIEW_TIME(?:[ \t]+.*)?""")
 
-private fun previewCues(lines: Sequence<String>, webVtt: Boolean): Sequence<String> = sequence {
+private fun isPreviewTiming(line: String) = "-->" in line && previewTiming.matches(line)
+
+private fun previewAss(events: Sequence<String>): Sequence<String> = sequence {
+    var textColumn = 9 // Default for ASS and SSA when there is no Format declaration.
+    for (line in events) {
+        if (line.startsWith('[') && line.endsWith(']')) break
+        if (line.startsWith("Format:", true)) {
+            textColumn = line.substringAfter(':').split(',').indexOfFirst { it.trim().equals("Text", true) }
+        } else if (textColumn >= 0 && line.startsWith("Dialogue:", true)) {
+            // Text is the last field and may contain commas.
+            val text = line.substringAfter(':').split(',', limit = textColumn + 1).getOrNull(textColumn) ?: continue
+            yield(text.replace("\\N", " ").replace("\\n", " "))
+        }
+    }
+}
+
+private val vttBlock = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
+
+private fun previewWebVtt(lines: Sequence<String>): Sequence<String> = sequence {
+    var metadata = false
+    var inCue = false
+    for (line in lines) {
+        when {
+            line.isEmpty() -> {
+                metadata = false
+                inCue = false
+            }
+            metadata -> continue
+            !inCue && vttBlock.matches(line) -> metadata = true
+            isPreviewTiming(line) -> inCue = true
+            inCue -> yield(line)
+        }
+    }
+}
+
+private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
     var inCue = false
     var hasText = false
     var index: Int? = null
@@ -144,13 +181,12 @@ private fun previewCues(lines: Sequence<String>, webVtt: Boolean): Sequence<Stri
     // Hold one line until we know whether a timestamp follows it. In SRTs without
     // blank separators, only a consecutive number after dialogue starts a new cue.
     for (line in lines + "") {
-        val timing = "-->" in line && previewTiming.matches(line)
-        val number = if (timing && !webVtt) {
+        val timing = isPreviewTiming(line)
+        val number = if (timing) {
             pending?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
                 ?.takeIf { !inCue || (hasText && index == it - 1) }
         } else null
-        // WebVTT headers, comments and cue identifiers precede the timing line.
-        if (pending != null && number == null && (!webVtt || inCue)) {
+        if (pending != null && number == null) {
             yield(pending)
             hasText = true
         }
