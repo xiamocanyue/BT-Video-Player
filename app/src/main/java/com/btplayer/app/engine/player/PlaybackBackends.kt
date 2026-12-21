@@ -63,6 +63,7 @@ internal class MpvBackend private constructor(
     private var loaded = false
     private var seekingBeforeLoad = position
     private var paused = true
+    private var redrawAfterResize = false
     private var failed = false
     private var nativeError: Int? = null
     private var ended = false
@@ -76,6 +77,12 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun poll(): BackendSnapshot = withContext(Dispatchers.IO) {
+        // A paused surface can retain the old subtitle layer after rotation. Request one
+        // redraw on the next poll, once the new size has settled, without seeking the stream.
+        if (redrawAfterResize) {
+            redrawAfterResize = false
+            if (paused && loaded) bridge.command(handle, arrayOf("show-text", " ", "1"))
+        }
         var seekCompleted = false
         for (index in 0 until 32) {
             val event = bridge.event(handle)
@@ -267,21 +274,54 @@ internal class MpvBackend private constructor(
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(Dispatchers.IO) {
         val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
+        val second = bridge.get(handle, "secondary-sid")?.toLongOrNull()
         (0 until count).mapNotNull { index ->
             val prefix = "track-list/$index/"
             if (bridge.get(handle, prefix + "type") != "sub") return@mapNotNull null
             val id = bridge.get(handle, prefix + "id")?.toLongOrNull() ?: return@mapNotNull null
             SubtitleTrackInfo(
                 id, bridge.get(handle, prefix + "title"), bridge.get(handle, prefix + "lang"),
-                bridge.get(handle, prefix + "external") == "yes", bridge.get(handle, prefix + "selected") == "yes",
+                isExternal = bridge.get(handle, prefix + "external") == "yes",
+                isSecondary = id == second,
+                // mpv reports both tracks as selected. Editing and the main picker only target sid.
+                isSelected = id != second && bridge.get(handle, prefix + "selected") == "yes",
             )
         }
     }
 
-    override suspend fun selectSubtitle(id: Long?) = withContext(Dispatchers.IO) { setting("sid", id?.toString() ?: "no") }
+    var secondary: SecondarySubtitle? = null
+        private set
+
+    suspend fun selectSecondary(id: Long?) = withContext(Dispatchers.IO) {
+        val choice = id?.let {
+            val track = subtitleTracks().secondaryChoices().firstOrNull { it.trackId == id }
+                ?: throw IOException("Subtitle track changed")
+            val file = if (track.isExternal) {
+                externalSubtitles()[id] ?: throw IOException("Missing external subtitle")
+            } else null
+            SecondarySubtitle(id, file)
+        }
+        // Keep ordinary text below the status bar in landscape.
+        if (id != null) setting("secondary-sub-pos", "15")
+        setting("secondary-sid", id?.toString() ?: "no")
+        secondary = choice
+    }
+
+    override suspend fun selectSubtitle(id: Long?) = withContext(Dispatchers.IO) {
+        val second = secondary?.takeIf { id == null || id == it.id }
+        if (second != null) setting("secondary-sid", "no")
+        try {
+            setting("sid", id?.toString() ?: "no")
+            if (second != null) secondary = null
+        } catch (failure: IOException) {
+            if (second != null) runCatching { setting("secondary-sid", second.id.toString()) }
+            throw failure
+        }
+    }
 
     suspend fun resizeSurface(width: Int, height: Int) = withContext(Dispatchers.IO) {
         bridge.set(handle, "android-surface-size", "${width}x$height")
+        redrawAfterResize = paused && loaded
     }
 
     override suspend fun close() = withContext(Dispatchers.IO) {

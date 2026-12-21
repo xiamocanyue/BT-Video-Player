@@ -362,6 +362,7 @@ class MpvPlayerController(
         val url = streams.nextPlaybackUrl(requireNotNull(item.ticket))
         item.backendEpoch++
         item.input = MediaInput.Http(url)
+        if (!retry) item.pendingSecondary = current.secondary
         current.reopenForSeek(url, target, if (item.loaded) item.subtitles.tracks.map { it.file } else emptyList(), retry)
         item.position = target
         item.retries.started()
@@ -534,6 +535,20 @@ class MpvPlayerController(
             mutableTracks.value = backend.displayTracks()
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
+        }
+    }
+
+    internal suspend fun selectSecondarySubtitle(host: Any, id: Long?): Boolean = operation {
+        val item = media ?: return@operation false
+        val current = backend as? MpvBackend ?: return@operation false
+        if (activeHost !== host || !item.loaded || item.reopenStartedMs != null) return@operation false
+        try {
+            current.selectSecondary(id)
+            item.pendingSecondary = null
+            mutableTracks.value = current.displayTracks()
+            true
+        } catch (_: IOException) {
+            false
         }
     }
 
@@ -747,6 +762,7 @@ class MpvPlayerController(
         val progress = current.poll()
         if (item.reopenStartedMs != null && !progress.reopening && progress.loaded && !progress.failed) {
             item.reopenStartedMs = null
+            lastTrackPoll = 0
         }
         if (progress.loaded && !progress.failed && !progress.reopening) {
             item.position = progress.positionMs
@@ -884,6 +900,17 @@ class MpvPlayerController(
             }
         }
         if (progress.loaded && now - lastTrackPoll >= 1_000) {
+            if (!progress.reopening) item.pendingSecondary?.let { saved ->
+                item.pendingSecondary = null
+                if (current is MpvBackend) {
+                    try {
+                        val id = saved.resolve(current.subtitleTracks(), current.externalSubtitles())
+                        current.selectSecondary(id)
+                    } catch (_: IOException) {
+                        DiagnosticLog.w("BtPlayer", "Cannot restore secondary subtitle")
+                    }
+                }
+            }
             mutableTracks.value = current.displayTracks()
             lastTrackPoll = now
         }
@@ -1145,6 +1172,9 @@ class MpvPlayerController(
         withContext(NonCancellable) {
             try {
                 val item = media
+                if (previous is MpvBackend && item != null && item.pendingSecondary == null) {
+                    item.pendingSecondary = previous.secondary
+                }
                 if (previous != null && item?.ticket != null) {
                     item.input = MediaInput.Http(streams.nextPlaybackUrl(item.ticket))
                 }
@@ -1195,6 +1225,7 @@ class MpvPlayerController(
     ) {
         val subtitles = SubtitleSession()
         val byteTime = PlaybackByteTime()
+        var pendingSecondary: SecondarySubtitle? = null
         var cachedBytes = emptyList<CachedRangeSegment>()
         var cachedRangeJob: Job? = null
         var indexJob: Job? = null

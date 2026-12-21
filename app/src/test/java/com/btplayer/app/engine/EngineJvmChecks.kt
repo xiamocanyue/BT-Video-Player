@@ -4,6 +4,7 @@ import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
+import com.btplayer.app.engine.player.SecondarySubtitleTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.SubtitleCharsetTest
 
@@ -83,6 +84,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
+            SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
+            SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
             PlaybackRecoveryTest()::missingDataDoesNotChoosePlatform,

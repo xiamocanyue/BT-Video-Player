@@ -1,0 +1,33 @@
+package com.btplayer.app.engine.player
+
+import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.engine.assertEquals
+import java.io.File
+
+class SecondarySubtitleTest {
+    private val primary = SubtitleTrackInfo(1, isSelected = true)
+    private val second = SubtitleTrackInfo(2, isSecondary = true)
+    private val imported = SubtitleTrackInfo(3, isExternal = true)
+
+    fun onlyDistinctTracksCanBeSecondary() {
+        check(listOf(primary).secondaryChoices().isEmpty())
+        check(listOf(second, imported).secondaryChoices().isEmpty())
+        assertEquals(listOf(second, imported), listOf(primary, second, imported).secondaryChoices())
+        val embedded = SecondarySubtitle(2, null)
+        assertEquals(2L, embedded.resolve(listOf(primary, second), emptyMap()))
+        check(embedded.resolve(listOf(primary, imported), emptyMap()) == null)
+        check(embedded.resolve(listOf(primary, imported.copy(trackId = 2)), emptyMap()) == null)
+        check(embedded.resolve(listOf(primary.copy(trackId = 2), imported), emptyMap()) == null)
+    }
+
+    fun externalSecondaryFollowsFileAcrossTrackRenumbering() {
+        val file = File("first/sub.srt")
+        val other = File("second/sub.srt")
+        val saved = SecondarySubtitle(2, file)
+        val tracks = listOf(primary, imported.copy(trackId = 2), imported)
+        assertEquals(3L, saved.resolve(tracks, mapOf(2L to other, 3L to file)))
+        check(saved.resolve(tracks, mapOf(2L to other)) == null)
+        check(saved.resolve(tracks, mapOf(2L to file, 3L to file)) == null)
+        check(saved.resolve(listOf(primary.copy(isExternal = true), imported), mapOf(1L to file)) == null)
+    }
+}

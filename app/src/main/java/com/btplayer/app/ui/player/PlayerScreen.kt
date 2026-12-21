@@ -137,6 +137,7 @@ fun PlayerScreen(
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onPinDownload: () -> Unit,
+    onSelectSecondarySubtitle: ((Long?) -> Unit)?,
     onSelectSubtitleTrack: (Long?) -> Unit,
     onPickLocalSubtitle: () -> Unit,
     onChangeSubtitleEncoding: (Long) -> Unit,
@@ -825,6 +826,10 @@ fun PlayerScreen(
                             },
                         )
                     }
+                }
+
+                if (onSelectSecondarySubtitle != null && subtitleTracks.size >= 2) {
+                    SecondarySubtitlePicker(subtitleTracks, onSelectSecondarySubtitle)
                 }
 
                 // Track List
