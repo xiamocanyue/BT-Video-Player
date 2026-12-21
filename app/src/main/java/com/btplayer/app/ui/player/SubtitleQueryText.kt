@@ -16,12 +16,45 @@ internal fun subtitleKeyword(title: String): String {
     return (code ?: base).take(160)
 }
 
-internal fun subtitleLanguage(code: String?): String = when (code?.lowercase()) {
-    "zh", "chi", "zho", "zht", "zhe", "zh-cn", "zh-tw", "zh-hans", "zh-hant", "chs", "cht" -> "中文"
-    "en", "eng" -> "英语"
-    "ja", "jpn" -> "日语"
-    "ko", "kor" -> "韩语"
-    else -> code?.take(16)?.takeIf { it.isNotBlank() }?.let {
-        Locale.forLanguageTag(it).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).ifBlank { it }
-    } ?: "未知语言"
+private val chineseLabels = setOf("中文", "简体中文", "繁体中文")
+
+internal fun subtitleLanguage(code: String?): String {
+    val tag = code?.trim()?.takeIf { it.isNotEmpty() }?.replace('_', '-') ?: return "未知语言"
+    val locale = Locale.forLanguageTag(tag.take(32))
+    return when (locale.language) {
+        "chs" -> "简体中文"
+        "cht", "zht" -> "繁体中文"
+        "zhe" -> "中文"
+        "zh", "chi", "zho" -> when (locale.script) {
+            "Hans" -> "简体中文"
+            "Hant" -> "繁体中文"
+            "" -> when (locale.country) {
+                "CN", "SG" -> "简体中文"
+                "TW", "HK", "MO" -> "繁体中文"
+                else -> "中文"
+            }
+            else -> "中文"
+        }
+        "en", "eng" -> "英语"
+        "ja", "jpn" -> "日语"
+        "ko", "kor" -> "韩语"
+        else -> locale.getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).ifBlank { tag.take(16) }
+    }
 }
+
+internal fun subtitleLanguageFilters(labels: List<String>): List<String> {
+    val distinct = labels.toSet()
+    val chinese = chineseLabels.filter { it in distinct }
+    return buildList {
+        add("全部")
+        if (chinese.isNotEmpty()) add("中文")
+        // Only add narrower filters when they actually reduce the Chinese results.
+        if (chinese.size > 1) addAll(chinese - "中文")
+        if ("英语" in distinct) add("英语")
+        if ("日语" in distinct) add("日语")
+        addAll(distinct - chineseLabels - setOf("英语", "日语", "全部"))
+    }
+}
+
+internal fun matchesSubtitleLanguage(label: String, filter: String): Boolean =
+    filter == "全部" || label == filter || (filter == "中文" && label in chineseLabels)
