@@ -58,17 +58,35 @@ class SubtitleCharsetTest {
     fun zipPreviewPreservesEntryAndChecksRemainder() {
         val first = cue("等等").toByteArray(charset("Big5"))
         val second = cue("片尾").toByteArray(charset("GBK"))
-        val zip = archive("sub/a.ass" to first, "sub/b.srt" to second)
+        val zip = archive(
+            "sub/a.ass" to first,
+            "readme.txt" to byteArrayOf(1),
+            "sub/b.srt" to second,
+            "繁體/b.srt" to first,
+            "episode02.VTT" to second,
+        )
         val normal = helper.readSource(zip.inputStream(), "mixed.ZIP", false)
         val platform = helper.readSource(zip.inputStream(), "mixed.zip", true)
         assertEquals("sub/a.ass", normal.name)
         assertEquals("sub/b.srt", platform.name)
+        assertEquals(listOf("sub/a.ass", "sub/b.srt", "繁體/b.srt", "episode02.VTT"), normal.archiveEntries)
+        assertEquals(listOf("sub/b.srt", "繁體/b.srt"), platform.archiveEntries)
+        val sameName = helper.readSource(zip.inputStream(), "mixed.zip", true, "繁體/b.srt")
+        assertEquals("繁體/b.srt", sameName.name)
+        assertEquals(cue("等等"), helper.decode(sameName.bytes, charset("Big5")))
+        assertEquals(platform.archiveEntries, sameName.archiveEntries)
+        assertThrows<IOException> { helper.readSource(zip.inputStream(), "mixed.zip", true, "sub/a.ass") }
+        assertThrows<IOException> { helper.readSource(zip.inputStream(), "mixed.zip", false, "b.srt") }
+        assertEquals(emptyList<String>(), helper.readSource(first.inputStream(), "plain.srt", true).archiveEntries)
+        val only = archive("one.srt" to first, "readme.txt" to second)
+        assertEquals(listOf("one.srt"), helper.readSource(only.inputStream(), "one.zip", false).archiveEntries)
         assertEquals(cue("等等"), helper.decode(normal.bytes, charset("Big5")))
         val again = helper.readSource(zip.inputStream(), "mixed.zip", false, platform.name)
         assertEquals(cue("片尾"), helper.decode(again.bytes, charset("GBK")))
         assertThrows<IOException> { helper.readSource(zip.inputStream(), "a.zip", false, "gone.srt") }
         val bad = archive("ok.srt" to first, "../bad.srt" to second)
         assertThrows<IOException> { helper.readSource(bad.inputStream(), "bad.zip", false) }
+        assertThrows<IOException> { helper.readSource(bad.inputStream(), "bad.zip", false, "ok.srt") }
         val tooMany = archive(*Array(129) { "$it.srt" to first })
         assertThrows<IOException> { helper.readSource(tooMany.inputStream(), "many.zip", false) }
         assertThrows<IOException> {

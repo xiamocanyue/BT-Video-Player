@@ -574,6 +574,21 @@ class MpvPlayerController(
         return SubtitleDraft(session, original, source, previous, subtitles)
     }
 
+    /** Reopen the archive and validate every entry again without retaining other entries' contents. */
+    internal suspend fun pickSubtitleEntry(host: Any, draft: SubtitleDraft, path: String): SubtitleDraft {
+        require(path in draft.source.archiveEntries)
+        val srtOnly = operation {
+            if (activeHost !== host || media?.subtitles !== draft.session) throw IOException("Player changed")
+            backend is PlatformPlaybackBackend
+        }
+        val source = withContext(Dispatchers.IO) {
+            app.contentResolver.openInputStream(draft.uri)?.use {
+                subtitles.readSource(it, "archive.zip", srtOnly, path)
+            } ?: throw IOException("Cannot reopen archive")
+        }
+        return SubtitleDraft(draft.session, draft.uri, source, draft.replacing, subtitles)
+    }
+
     internal suspend fun applySubtitle(draft: SubtitleDraft, encoding: SubtitleEncoding, decoded: DecodedSubtitle) = operation {
         val item = media ?: throw IOException("No playback session")
         if (item.subtitles !== draft.session || item.reopenStartedMs != null) throw IOException("Player changed")
