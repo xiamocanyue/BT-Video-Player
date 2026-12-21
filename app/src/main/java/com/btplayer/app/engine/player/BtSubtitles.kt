@@ -53,15 +53,22 @@ internal fun btSubtitleCandidates(
     video: TorrentFileRef,
     files: List<TorrentFileLayout>,
     preference: BtSubtitlePreference,
+    remembered: SavedSubtitle.Bt? = null,
 ): List<BtSubtitle> {
     val stem = files.getOrNull(video.fileIndex)?.relativePath?.substringBeforeLast('.') ?: return emptyList()
-    // Bound both the number of live piece watches and the total number of external tracks.
-    return sameStemCompanions(files, video.fileIndex).map { files[it] }.filter {
+    val ranked = sameStemCompanions(files, video.fileIndex).map { files[it] }.filter {
         it.sizeBytes in 1L..SubtitleCharsetHelper.MAX_FILE.toLong() &&
             it.relativePath.substringAfterLast('.').lowercase() in SubtitleCharsetHelper.extensions
     }.sortedBy {
         languageRank(it.relativePath.substringBeforeLast('.').drop(stem.length), preference)
-    }.take(MAX_BT_SUBTITLE_TRACKS).mapIndexed { rank, file ->
+    }
+    // A change of language preference can push the saved track beyond the watch limit.
+    // Reserve the last slot only for an eligible match, keeping the normal order for reset.
+    val savedRank = remembered?.let { saved -> ranked.indexOfFirst { it.fileIndex == saved.index } } ?: -1
+    val watched = if (savedRank >= MAX_BT_SUBTITLE_TRACKS) {
+        ranked.take(MAX_BT_SUBTITLE_TRACKS - 1) + ranked[savedRank]
+    } else ranked.take(MAX_BT_SUBTITLE_TRACKS)
+    return watched.mapIndexed { rank, file ->
         BtSubtitle(TorrentFileRef(video.torrentId, file.fileIndex), rank, preference)
     }
 }

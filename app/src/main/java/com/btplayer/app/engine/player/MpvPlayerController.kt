@@ -624,7 +624,8 @@ class MpvPlayerController(
         try {
             val files = repository.files(video.torrentId).map { it.layout() }
             val preference = settings.settings.first().btSubtitlePreference
-            val candidates = btSubtitleCandidates(video, files, preference)
+            val remembered = subtitleSettings.value.choice as? SavedSubtitle.Bt
+            val candidates = btSubtitleCandidates(video, files, preference, remembered)
             operation { item.btCandidates = candidates }
             completedBtSubtitles(candidates, coordinator::observeFileCachedRanges).collect { candidate ->
                 try {

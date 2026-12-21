@@ -83,6 +83,7 @@ object EngineJvmChecks {
             SubtitleMemoryTest()::missingDocumentUsesOnlyTheCurrentTracksOriginalBytes,
             SubtitleMemoryTest()::cachedSubtitleDoesNotOverrideLiveFilesOrValidationErrors,
             SubtitleMemoryTest()::rememberedBtIndexBeatsAutomaticLanguageButNotNewUserChoices,
+            BtSubtitlesTest()::rememberedTrackSurvivesLanguageChangeWithinWatchLimit,
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
