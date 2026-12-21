@@ -3,8 +3,14 @@ package com.btplayer.app.engine.source
 import java.text.Normalizer
 import java.util.Locale
 
+// Filenames and result titles may replace the part separator with a dot or spaces.
+// Reject incomplete numeric parts instead of matching just the date. Keep tags like 720p separate.
+private const val fileSeparator = """(?:\.|[ \t]+)"""
+private const val multipartCode = """1PONDO[\s_.-]*([0-9]{2,9})""" +
+    """(?:(?:[_-]|$fileSeparator)([0-9]{3})|(?![_-][0-9]|$fileSeparator[0-9]+(?![A-Z0-9])))"""
+
 private val codeToken = Regex(
-    """(?<![A-Z0-9])(?:FC2[\s_-]*(?:PPV[\s_-]*)?([0-9]{3,9})|([A-Z]{2,12}|T28)[\s_-]*([0-9]{2,9})|1PONDO[\s_-]*([0-9]{2,9})(?:[_-]([0-9]{3})|(?![_-][0-9])))(?![A-Z0-9])""",
+    """(?<![A-Z0-9])(?:FC2[\s_-]*(?:PPV[\s_-]*)?([0-9]{3,9})|([A-Z]{2,12}|T28)[\s_-]*([0-9]{2,9})|$multipartCode)(?![A-Z0-9])""",
 )
 private val unicodeDash = Regex("[‐‑‒–—−]")
 

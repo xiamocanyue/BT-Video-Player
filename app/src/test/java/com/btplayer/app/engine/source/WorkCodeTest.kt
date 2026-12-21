@@ -15,6 +15,24 @@ class WorkCodeTest {
         assertEquals(emptySet<String>(), extractWorkCodes("1pondo-123456_0012"))
     }
 
+    fun pastedMultipartFilenamesKeepDistinctParts() {
+        val first = "1PONDO-123456_001"
+        val second = "1PONDO-123456_002"
+        assertEquals(first, searchWorkCode("[1pondo-123456.001.1080p].mkv"))
+        assertEquals(first, normalizeWorkCode("１ＰＯＮＤＯ　１２３４５６　００１"))
+        assertEquals(second, normalizeWorkCode("1pondo.123456.002"))
+        assertEquals(first, searchWorkCode("1pondo 123456  001 [1pondo-123456_001]"))
+        val both = "1pondo-123456.001.mp4 1pondo-123456 002.mp4"
+        assertEquals(setOf(first, second), extractWorkCodes(both))
+        assertEquals(null, searchWorkCode(both))
+        for (bad in listOf("1pondo-123456.0012", "1pondo 123456 01", "1pondo-123456_0012")) {
+            assertEquals(emptySet<String>(), extractWorkCodes(bad))
+        }
+        assertEquals("1PONDO-123456", searchWorkCode("1pondo-123456.720p.mp4"))
+        assertEquals("1PONDO-123456", searchWorkCode("1pondo-123456 1080p"))
+        assertEquals(null, normalizeWorkCode("ABC.123"))
+    }
+
     fun normalizesCommonNumberForms() {
         assertEquals("ABC-123", normalizeWorkCode("abc123"))
         assertEquals("ABC-00123", normalizeWorkCode(" ＡＢＣ　－　００１２３ "))
