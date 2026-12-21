@@ -55,6 +55,26 @@ class SubtitleCharsetTest {
         assertEquals(malformed, helper.playbackSrt(malformed))
     }
 
+    fun unnumberedSrtHandlesMixedTimestampPrecision() {
+        val mixed = "00:00:00 --> 00:00:20,900\r\n混合 开始\r\n00:00:20.90 --> 00:00:35\r\n精确 切换\r\n" +
+            "00:00:36 --> 00:03:40.5\r\n混合 结束"
+        val expected = "1\n00:00:00,000 --> 00:00:20,900\n混合 开始\n\n" +
+            "2\n00:00:20,900 --> 00:00:35,000\n精确 切换\n\n3\n00:00:36,000 --> 00:03:40,500\n混合 结束"
+        assertEquals(expected, helper.playbackSrt(mixed))
+        assertEquals(expected, helper.playbackSrt(expected))
+    }
+
+    fun numberedSrtPadsShortFractionsWithoutRewritingDialogue() {
+        val line = "00:00:02,05 --> 00:00:20.9 X1:20 X2:100"
+        val file = "27\r\n$line\r\n<i>时间 00:00:02,05 --> 00:00:20.9</i>\r\n\r\n" +
+            "28\r\n00:00:20,90 --> 00:00:35\r\n下半场\r\n"
+        val expected = file.replaceFirst(line, "00:00:02,050 --> 00:00:20,900 X1:20 X2:100")
+            .replace("00:00:20,90 --> 00:00:35", "00:00:20,900 --> 00:00:35,000")
+        assertEquals(expected, helper.playbackSrt(file))
+        val invalid = "27\n00:00:02,0512 --> 00:00:20.9\n00:00:20,90 --> 00:00:72\n"
+        assertEquals(invalid, helper.playbackSrt(invalid))
+    }
+
     fun traditionalChineseAndManualOverrideUseOriginalBytes() {
         val big5 = charset("Big5")
         for (line in listOf("等等", "媽媽", "掌聲", "從前", "電影", "今天星期五", "請坐")) {

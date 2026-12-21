@@ -66,6 +66,7 @@ object EngineJvmChecks {
         }
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
+            SubtitleServiceTest()::onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes,
             SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
             SubtitleServiceTest()::openSubtitlesUsesFileIdAndIsolatesCredentials,
             SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
@@ -80,6 +81,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
             SubtitleCharsetTest()::unnumberedSrtGetsIndicesOnlyInThePlaybackCopy,
             SubtitleCharsetTest()::srtNumberingHandlesWholeSecondsAndKeepsExistingIndices,
+            SubtitleCharsetTest()::unnumberedSrtHandlesMixedTimestampPrecision,
+            SubtitleCharsetTest()::numberedSrtPadsShortFractionsWithoutRewritingDialogue,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,

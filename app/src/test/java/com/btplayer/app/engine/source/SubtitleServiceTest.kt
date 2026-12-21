@@ -61,6 +61,17 @@ class SubtitleServiceTest {
         }
     }
 
+    fun onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes() = test { api ->
+        val bytes = "00:00:01 --> 00:00:02,5\n片尾\n".toByteArray(charset("GBK"))
+        respond = { request, response ->
+            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) bytes.toResponseBody()
+                else """{"download_url":"/uploads/mixed.srt"}""".toResponseBody()).build()
+        }
+        val result = api.fetch(sample, key)
+        check(result is SourceResult.Success) { "Expected a playable SRT, got $result" }
+        check(result.value.extension == "srt" && result.value.readBytes().contentEquals(bytes))
+    }
+
     fun websiteSearchAndOfflineReplayPreserveOriginalEncoding() = test { api ->
         val gbk = cue.toByteArray(charset("GBK"))
         respond = { request, response ->
