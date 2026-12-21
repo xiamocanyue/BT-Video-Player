@@ -153,6 +153,38 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun archiveEditsCannotDuplicateAnotherLoadedEntry() = runBlocking {
+        val dir = Files.createTempDirectory("bt-zip-edit").toFile()
+        val session = SubtitleSession()
+        val entries = listOf("zh/episode.srt", "en/episode.srt", "fr/episode.srt")
+        fun pick(path: String, editing: SubtitleSession.Track? = null) = SubtitleDraft(
+            session, Uri.EMPTY, SubtitleSource(path, cue(path).encodeToByteArray(), entries), editing, helper,
+        )
+        var attached = 0
+        suspend fun install(draft: SubtitleDraft) =
+            session.install(draft, SubtitleEncoding.UTF8, draft.decode(SubtitleEncoding.UTF8), dir, helper) { attached++ }
+        try {
+            val first = install(pick(entries[0]))
+            val editing = session.tracks.single()
+            val pendingEdit = pick(entries[1], editing)
+            val pendingImport = pick(entries[1])
+            val second = install(pick(entries[1]))
+            check(pendingEdit.entriesOnOtherTracks.isEmpty() && pick(entries[1]).entriesOnOtherTracks.isEmpty())
+            assertEquals(setOf(entries[1]), pick(entries[0], editing).entriesOnOtherTracks)
+            for (draft in listOf(pendingEdit, pendingImport, pick(entries[1], editing))) {
+                assertThrows<IOException> { install(draft) }
+            }
+            assertEquals(2, attached)
+            assertEquals(listOf(first, second), session.tracks.map { it.file })
+            assertEquals(setOf(first, second), dir.listFiles()!!.toSet())
+            val third = install(pick(entries[2], editing))
+            assertEquals(listOf(third, second), session.tracks.map { it.file })
+            check(!first.exists() && second.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun replacementRollsBackAndRejectsStaleDrafts() = runBlocking {
         val dir = Files.createTempDirectory("bt-subtitle-track").toFile()
         val session = SubtitleSession()

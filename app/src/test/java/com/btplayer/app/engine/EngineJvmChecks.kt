@@ -84,6 +84,7 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
             SubtitleCharsetTest()::archiveEntriesReuseOnlyTheirOwnTrackAndEncoding,
+            SubtitleCharsetTest()::archiveEditsCannotDuplicateAnotherLoadedEntry,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,

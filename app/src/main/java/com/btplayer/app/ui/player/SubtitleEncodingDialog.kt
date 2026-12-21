@@ -59,9 +59,10 @@ internal fun SubtitleEncodingDialog(
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(entries, key = { it }) { entry ->
                         val folder = entry.substringBeforeLast('/', "")
+                        val inUse = entry in draft.entriesOnOtherTracks
                         Column(
                             Modifier.fillMaxWidth().background(palette.insetSurface, RoundedCornerShape(12.dp))
-                                .clickable(enabled = !saving) {
+                                .clickable(enabled = !saving && !inUse) {
                                     previewPath = entry
                                     if (entry != path) onPickEntry(entry)
                                 }.padding(14.dp),
@@ -70,6 +71,9 @@ internal fun SubtitleEncodingDialog(
                             Text(entry.substringAfterLast('/'), color = palette.inkPrimary, style = MaterialTheme.typography.titleSmall)
                             if (folder.isNotEmpty()) {
                                 Text(folder, color = palette.inkSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (inUse) {
+                                Text("已加载，可在字幕控制中切换", color = palette.inkMuted, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
