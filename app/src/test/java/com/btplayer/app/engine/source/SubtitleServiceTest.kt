@@ -101,6 +101,26 @@ class SubtitleServiceTest {
         check(requests.size == 7)
     }
 
+    fun explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation() = test { api ->
+        var content = cue
+        respond = { request, response ->
+            val body = if (request.url.encodedPath == "/strapi/uploads/demo.srt") content
+                else """{"download_url":"/uploads/demo.srt"}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        file.writeText("1\n00:00:")
+        check(api.downloaded(key).single().file == file && requests.size == 2)
+
+        content = "<html>blocked</html>"
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(requests.size == 4 && file.readText() == "1\n00:00:")
+        content = cue
+        check((api.fetch(sample, key) as SourceResult.Success).value == file)
+        check(file.readText() == cue && api.downloaded(key).single().file == file)
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
+    }
+
     fun openSubtitlesUsesFileIdAndIsolatesCredentials() = test("test-key") { api ->
         respond = { request, response ->
             val content = when (request.url.encodedPath) {
@@ -154,6 +174,14 @@ class SubtitleServiceTest {
         content = zip("folder/ok.srt")
         check((api.fetch(sample, key) as SourceResult.Success).value.extension == "zip")
         val archive = api.downloaded(key).single()
+        val before = requests.size
+        check((api.fetch(sample, key) as SourceResult.Success).value == archive.file && requests.size == before)
+        archive.file.writeBytes(content.copyOf(16))
+        check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(content))
+        check(requests.size == before + 2)
+        java.io.RandomAccessFile(archive.file, "rw").use { it.setLength(MAX_SUBTITLE_DOWNLOAD_BYTES + 1L) }
+        check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(content))
+        check(requests.size == before + 4)
         archive.file.appendBytes(byteArrayOf(1))
         check(!api.removeDownload(key, archive))
         check(api.removeDownload(key, api.downloaded(key).single()))

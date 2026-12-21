@@ -80,8 +80,7 @@ internal class SubtitleService(
     override suspend fun fetch(candidate: SubtitleCandidate, mediaKey: String) = attempt {
         val key = PlaybackMediaKey.parse(mediaKey) ?: throw SubtitleProblem("无效的视频标识")
         downloading.withLock {
-            val prefix = files.prefix(candidate)
-            files.list(directory(key)).firstOrNull { it.file.name.startsWith(prefix) }?.let { return@withLock it.file }
+            files.reusable(directory(key), candidate)?.let { return@withLock it }
             val response = when (candidate.sourceId) {
                 WEBSITE -> downloadWebsite(candidate.candidateId)
                 OPEN_SUBTITLES -> downloadOpenSubtitles(candidate.candidateId)
@@ -173,7 +172,7 @@ internal class SubtitleService(
     private suspend fun download(
         id: String, url: HttpUrl, policy: SourceNetworkPolicy, headers: Headers = Headers.headersOf(),
     ): SourceHttpResponse = network.get("subtitle-file:" + id, url.toString(), policy, headers,
-        limitBytes = 8 * 1024 * 1024).checked()
+        limitBytes = MAX_SUBTITLE_DOWNLOAD_BYTES).checked()
 
     private fun SourceResult<SourceHttpResponse>.checked(): SourceHttpResponse {
         val response = valueOrThrow()

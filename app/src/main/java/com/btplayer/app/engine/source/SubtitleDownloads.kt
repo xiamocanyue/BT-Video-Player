@@ -3,6 +3,7 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.domain.DownloadedSubtitle
 import com.btplayer.app.domain.SubtitleCandidate
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -10,6 +11,8 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
+internal const val MAX_SUBTITLE_DOWNLOAD_BYTES = 8 * 1024 * 1024
 
 /** Keep the original encoding for offline replay and manual re-decoding. The player writes its own UTF-8 track. */
 internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
@@ -33,7 +36,29 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
         return Files.deleteIfExists(current.file.toPath())
     }
 
-    fun prefix(candidate: SubtitleCandidate): String =
+    // Only inspect matching files on an explicit download. Listing and deleting stay metadata-only.
+    fun reusable(directory: File, candidate: SubtitleCandidate): File? {
+        val prefix = prefix(candidate)
+        return list(directory).firstOrNull { it.file.name.startsWith(prefix) && isUsable(it) }?.file
+    }
+
+    private fun isUsable(item: DownloadedSubtitle): Boolean {
+        if (item.sizeBytes > MAX_SUBTITLE_DOWNLOAD_BYTES) return false
+        return try {
+            val bytes = ByteArray(item.sizeBytes.toInt())
+            DataInputStream(Files.newInputStream(item.file.toPath(), NOFOLLOW_LINKS)).use {
+                it.readFully(bytes)
+                if (it.read() != -1) return false
+            }
+            validate(bytes, item.file.name, null) == item.file.extension
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun prefix(candidate: SubtitleCandidate): String =
         sha256Hex((candidate.sourceId + "\n" + candidate.candidateId).encodeToByteArray()).take(24) + "-"
 
     suspend fun save(directory: File, candidate: SubtitleCandidate, bytes: ByteArray, fileName: String): File {
