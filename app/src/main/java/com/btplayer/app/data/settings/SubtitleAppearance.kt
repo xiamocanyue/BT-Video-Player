@@ -35,4 +35,11 @@ data class SubtitleAppearance(
 }
 
 /** Transient layout. Only the user's original SubtitleAppearance is persisted. */
-internal data class SubtitleRenderStyle(val color: SubtitleColor, val positionPercent: Int, val darkBackground: Boolean)
+internal data class SubtitleRenderStyle(val color: SubtitleColor, val positionPercent: Int, val darkBackground: Boolean) {
+    // Unlike mpv's percentage, the platform text box can respect both bars even if the
+    // speed picker takes more than half the screen. A resize may briefly leave no room.
+    fun platformHeightPx(playerHeight: Int, topHeight: Int, controlsHeight: Int): Int {
+        val anchor = (playerHeight * positionPercent.toLong() / 100).toInt()
+        return (minOf(anchor, playerHeight - controlsHeight) - topHeight).coerceAtLeast(0)
+    }
+}

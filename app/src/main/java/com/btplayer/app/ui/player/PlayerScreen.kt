@@ -162,6 +162,7 @@ internal fun PlayerScreen(
     var hudVisible by remember { mutableStateOf(true) }
     var playerHeight by remember { mutableIntStateOf(0) }
     var controlsHeight by remember { mutableIntStateOf(0) }
+    var platformTopHeight by remember { mutableIntStateOf(0) }
     val subtitleStyle = subtitleAppearance.renderStyle(playerHeight, controlsHeight)
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
@@ -264,7 +265,16 @@ internal fun PlayerScreen(
 
         // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
         if (!platformSubtitle.isNullOrBlank()) {
-            StyledSubtitle(platformSubtitle, subtitleStyle, subtitleScale)
+            val available = subtitleStyle.platformHeightPx(playerHeight, platformTopHeight, controlsHeight)
+            // BasicText can reuse the smaller font for an unchanged cue when the bars close.
+            key(available) {
+                StyledSubtitle(
+                    platformSubtitle, subtitleStyle, subtitleScale,
+                    Modifier.padding(top = with(density) { platformTopHeight.toDp() })
+                        .height(with(density) { available.toDp() })
+                        .padding(bottom = if (controlsHeight > 0) 8.dp else 36.dp),
+                )
+            }
         }
 
         // Gesture overlay with 24dp edge safe zone so system back swipe is never hijacked
@@ -522,6 +532,7 @@ internal fun PlayerScreen(
                     // Top Bar
                     Row(
                         modifier = Modifier
+                            .onSizeChanged { platformTopHeight = it.height }
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
                             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
@@ -563,7 +574,12 @@ internal fun PlayerScreen(
 
                     // Bottom Control Bar
                     // Wait for the fade-out to finish before returning captions to the saved position.
-                    DisposableEffect(Unit) { onDispose { controlsHeight = 0 } }
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            controlsHeight = 0
+                            platformTopHeight = 0
+                        }
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

@@ -6,6 +6,19 @@ import com.btplayer.app.data.settings.SubtitlePosition
 import com.btplayer.app.engine.assertEquals
 
 class SubtitleAppearanceTest {
+    fun platformTextFitsBetweenTheTitleAndPlaybackControls() {
+        val saved = SubtitleAppearance()
+        fun available(top: Int, bottom: Int) = saved.renderStyle(720, bottom).platformHeightPx(720, top, bottom)
+        assertEquals(720, available(0, 0))
+        assertEquals(316, available(188, 210))
+        assertEquals(215, available(188, 310))
+        assertEquals(132, available(188, 400))
+        assertEquals(0, available(188, 600))
+        val high = saved.copy(position = SubtitlePosition.HIGH).renderStyle(1184, 210)
+        assertEquals(640, high.platformHeightPx(1184, 188, 210))
+        assertEquals(0, high.platformHeightPx(0, 188, 210))
+    }
+
     fun storedStyleDefaultsAndValuesRoundTrip() {
         assertEquals(SubtitleAppearance(), SubtitleAppearance.decode(null, null, null))
         assertEquals(SubtitleAppearance(darkBackground = true), SubtitleAppearance.decode("invalid", "999", true))

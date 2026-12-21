@@ -79,6 +79,7 @@ object EngineJvmChecks {
             SubtitleAppearanceTest()::storedStyleDefaultsAndValuesRoundTrip,
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
+            SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,

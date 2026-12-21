@@ -4,6 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,6 +17,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.data.settings.SubtitleColor
@@ -30,18 +33,25 @@ internal fun BoxScope.StyledSubtitle(
     text: String,
     appearance: SubtitleRenderStyle,
     scale: Float,
-    preview: Boolean = false,
+    modifier: Modifier,
 ) {
     Box(
-        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-            .fillMaxHeight(appearance.positionPercent / 100f),
+        modifier = modifier.align(Alignment.TopCenter).fillMaxWidth(),
         contentAlignment = Alignment.BottomCenter,
     ) {
-        Text(
-            text, color = Color(appearance.color.argb), fontSize = (18 * scale).sp,
-            lineHeight = (23 * scale).sp, textAlign = TextAlign.Center,
-            style = TextStyle(shadow = Shadow(color = Color.Black, blurRadius = 5f)),
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = if (preview) 10.dp else 36.dp)
+        val requested = 18 * scale
+        BasicText(
+            text = text,
+            style = TextStyle(
+                color = Color(appearance.color.argb), fontSize = requested.sp,
+                lineHeight = (23f / 18f).em, textAlign = TextAlign.Center,
+                shadow = Shadow(color = Color.Black, blurRadius = 5f),
+            ),
+            // Keep the slider value as the ceiling and scale line spacing with the text.
+            autoSize = if (requested > 10.8f) TextAutoSize.StepBased(
+                minFontSize = 10.8.sp, maxFontSize = requested.sp, stepSize = 0.5.sp,
+            ) else null,
+            modifier = Modifier.padding(horizontal = 16.dp)
                 .background(if (appearance.darkBackground) Color(0xB8000000) else Color.Transparent, RoundedCornerShape(4.dp))
                 .padding(horizontal = 8.dp, vertical = 3.dp),
         )
@@ -71,7 +81,12 @@ internal fun SubtitleAppearanceDialog(
                         Brush.linearGradient(listOf(Color(0xFF203455), Color(0xFF658C9E), Color(0xFF33445A))),
                         RoundedCornerShape(12.dp),
                     ),
-                ) { StyledSubtitle("字幕效果预览", draft.renderStyle(), 1f, preview = true) }
+                ) {
+                    StyledSubtitle(
+                        "字幕效果预览", draft.renderStyle(), 1f,
+                        Modifier.fillMaxHeight(draft.position.percent / 100f).padding(vertical = 10.dp),
+                    )
+                }
                 Text("文字颜色", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SubtitleColor.entries.forEach { color ->
