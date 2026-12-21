@@ -556,7 +556,8 @@ class MpvPlayerController(
             is SavedSubtitle.Imported -> {
                 val file = subtitleIo {
                     val (original, source) = memory.original(choice)
-                    val draft = SubtitleDraft(item.subtitles, Uri.fromFile(original), source, null, subtitles)
+                    val origin = memory.downloadedArchive(choice) ?: original
+                    val draft = SubtitleDraft(item.subtitles, Uri.fromFile(origin), source, null, subtitles)
                     val decoded = draft.decode(choice.encoding)
                     item.subtitles.install(draft, choice.encoding, decoded, directory, subtitles) {}
                         .also {

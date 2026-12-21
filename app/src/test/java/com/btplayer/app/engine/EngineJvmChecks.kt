@@ -82,6 +82,8 @@ object EngineJvmChecks {
             SubtitleMemoryTest()::importedSourcePreservesEncodingAndOnlyTheChosenEntry,
             SubtitleMemoryTest()::restoredDownloadMatchesOnlyItsOwnFileAndRetainsManualEncoding,
             SubtitleMemoryTest()::restoredLocalAndArchiveEntriesNeverClaimDownloadsByTitle,
+            SubtitleMemoryTest()::downloadedZipRestoresTheExactMemberAndSurvivesArchiveRemoval,
+            SubtitleMemoryTest()::archiveMemoryRejectsUnsafeNamesAndUnmanagedSources,
             SubtitleMemoryTest()::cleanupLeavesARecoverableSelectionWhenTheMainFileIsDamaged,
             SubtitleMemoryTest()::cleanupProtectsTheFirstImportAndDoesNotUndoReset,
             SubtitleMemoryTest()::failedBackupDoesNotDiscardSourceFiles,

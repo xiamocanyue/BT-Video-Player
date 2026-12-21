@@ -112,6 +112,55 @@ class SubtitleMemoryTest {
         }
     }
 
+    fun downloadedZipRestoresTheExactMemberAndSurvivesArchiveRemoval() = inDirectory { root, memory ->
+        val archive = File(root, "online/0123456789abcdef01234567-列車合集.zip")
+        archive.parentFile.mkdirs()
+        val path = "第二集/列車.srt"
+        val bytes = "再見".toByteArray(charset("Big5"))
+        java.util.zip.ZipOutputStream(archive.outputStream()).use { zip ->
+            for (entry in listOf("第一集/列車.srt", path)) {
+                zip.putNextEntry(java.util.zip.ZipEntry(entry))
+                zip.write(if (entry == path) bytes else "first".encodeToByteArray())
+                zip.closeEntry()
+            }
+        }
+        val track = SubtitleSession.Track(File(root, "play.srt"), Uri.fromFile(archive), path, SubtitleEncoding.BIG5, null)
+        track.cachedSource = memory.copySource(SubtitleSource(path, bytes))
+        memory.write(SubtitleSettings(choice = track.savedChoice()))
+        memory.prune()
+        val reopened = SubtitleMemory(root, AtomicSnapshot())
+        val saved = reopened.read().choice as SavedSubtitle.Imported
+        assertEquals(archive.name, saved.archiveName)
+        assertEquals(path, saved.name)
+        assertEquals(archive, reopened.downloadedArchive(saved))
+        val helper = SubtitleCharsetHelper()
+        val selected = archive.inputStream().use { helper.readSource(it, archive.name, false, saved.name) }
+        assertEquals("再見", helper.decode(selected.bytes, saved.encoding.charsetOrNull()))
+        check(!File(root, "selection.json").readText().contains(root.path))
+        check(archive.delete())
+        check(reopened.downloadedArchive(saved) == null)
+        check(reopened.original(saved).second.bytes.contentEquals(bytes))
+    }
+
+    fun archiveMemoryRejectsUnsafeNamesAndUnmanagedSources() = inDirectory { root, memory ->
+        val zip = "0123456789abcdef01234567-pack.zip"
+        val entry = "en/sample.srt"
+        val copy = memory.copySource(SubtitleSource(entry, "text".encodeToByteArray()))
+        val saved = SavedSubtitle.Imported(copy.name, entry, SubtitleEncoding.AUTO, archiveName = zip)
+        for (bad in listOf("../$zip", "other/$zip", zip + ".txt", "pack.zip")) {
+            val invalid = saved.copy(archiveName = bad)
+            check(memory.downloadedArchive(invalid) == null)
+            check(runCatching { memory.write(SubtitleSettings(choice = invalid)) }.isFailure)
+        }
+        for (bad in listOf("/$entry", "../$entry", "a/../$entry", "a\\$entry", "C:/$entry")) {
+            check(runCatching { memory.write(SubtitleSettings(choice = saved.copy(name = bad))) }.isFailure)
+        }
+        val local = SubtitleSession.Track(File(root, "play.srt"), Uri.fromFile(File(root, zip)), entry, SubtitleEncoding.AUTO, null)
+        local.cachedSource = copy
+        val choice = local.savedChoice() as SavedSubtitle.Imported
+        check(choice.archiveName == null && choice.name == "sample.srt")
+    }
+
     fun cleanupLeavesARecoverableSelectionWhenTheMainFileIsDamaged() = inDirectory { root, memory ->
         val first = memory.copySource(SubtitleSource("first.srt", "English".encodeToByteArray()))
         memory.write(SubtitleSettings(choice = SavedSubtitle.Imported(first.name, "first.srt", SubtitleEncoding.AUTO)))

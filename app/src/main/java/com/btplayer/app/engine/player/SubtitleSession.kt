@@ -32,20 +32,29 @@ internal class SubtitleSession {
         // A restored track reads its private copy. Only an explicit download may reconnect
         // it to a live file, and only within this video's own directory.
         fun matchesRestoredDownload(request: Uri?): Boolean =
-            downloadId != null && downloadId == managedId(request)
+            downloadId != null && downloadId == managedId(managedName(request))
 
-        private fun managedId(request: Uri?): String? {
+        private fun managedName(request: Uri?): String? {
             val directory = cachedSource?.parentFile ?: return null
             val name = File(request?.path ?: return null).name
+            return name.takeIf { request == Uri.fromFile(File(File(directory, "online"), name)) }
+        }
+
+        private fun managedId(name: String?): String? {
+            if (name == null) return null
             val id = name.substringBefore('-')
-            if (!downloadPrefix.matches(id) || name != "$id-$entryName") return null
-            return id.takeIf { request == Uri.fromFile(File(File(directory, "online"), name)) }
+            return id.takeIf { downloadPrefix.matches(id) && name == "$id-$entryName" }
         }
 
         fun savedChoice(): SavedSubtitle? {
             btFile?.let { return SavedSubtitle.Bt(it.fileIndex, encoding) }
+            val copy = cachedSource ?: return null
+            val managed = managedName(uri)
+            if (managed != null && downloadedZipName.matches(managed)) {
+                return SavedSubtitle.Imported(copy.name, entryName, encoding, archiveName = managed)
+            }
             val name = entryName.substringAfterLast('/').substringAfterLast('\\').takeLast(512)
-            return cachedSource?.let { SavedSubtitle.Imported(it.name, name, encoding, downloadId ?: managedId(uri)) }
+            return SavedSubtitle.Imported(copy.name, name, encoding, downloadId ?: managedId(managed))
         }
 
         private companion object {

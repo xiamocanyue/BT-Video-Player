@@ -31,8 +31,13 @@ internal sealed interface SavedSubtitle {
         val name: String,
         val encoding: SubtitleEncoding,
         val downloadId: String? = null,
+        val archiveName: String? = null,
     ) : SavedSubtitle
 }
+
+// Only file names generated for this video's downloaded archives. An entry path is
+// used solely to look up a member, never to construct a file system path.
+internal val downloadedZipName = Regex("""[0-9a-f]{24}-[\p{L}\p{N} ._()\[\]-]{1,61}\.zip""")
 
 /** Blocking I/O in the video's private subtitle directory. No document URI or archive is persisted. */
 internal class SubtitleMemory(private val directory: File, private val snapshots: AtomicSnapshot) {
@@ -43,7 +48,14 @@ internal class SubtitleMemory(private val directory: File, private val snapshots
             val imported = it.choice as? SavedSubtitle.Imported
             if (imported != null) {
                 require(sourceName.matches(imported.source))
-                require(imported.name.length in 1..512 && imported.name.none { c -> c == '/' || c == '\\' })
+                require(imported.name.length in 1..512 && '\\' !in imported.name)
+                if (imported.archiveName == null) {
+                    require('/' !in imported.name)
+                } else {
+                    require(imported.downloadId == null && downloadedZipName.matches(imported.archiveName))
+                    require(imported.name.none { c -> c == ':' || c == '\u0000' })
+                    require(imported.name.split('/').none { part -> part.isEmpty() || part == "." || part == ".." })
+                }
                 require(imported.name.substringAfterLast('.').lowercase() in SubtitleCharsetHelper.extensions)
             }
         }
@@ -86,6 +98,16 @@ internal class SubtitleMemory(private val directory: File, private val snapshots
         val bytes = snapshots.read(file, SubtitleCharsetHelper.MAX_FILE) { it.isNotEmpty() }
             ?: throw IOException("Subtitle source unavailable")
         return file to SubtitleSource(saved.name, bytes)
+    }
+
+    // Do not read the archive during startup. Playback still uses the remembered bytes.
+    fun downloadedArchive(saved: SavedSubtitle.Imported): File? {
+        val name = saved.archiveName?.takeIf(downloadedZipName::matches) ?: return null
+        val folder = File(directory, "online")
+        val file = File(folder, name)
+        return file.takeIf {
+            Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS) && Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS)
+        }
     }
 
     /** Editing still prefers the live document, including its current ZIP entry list. */
