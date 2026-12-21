@@ -60,9 +60,9 @@ class SubtitleCharsetHelper {
         val text = decoded.trimStart().take(128 * 1024)
         return when {
             text.startsWith("<") && !text.startsWith("<i>", true) -> null
-            text.startsWith("WEBVTT", true) && timing.containsMatchIn(text) -> "vtt"
-            text.contains("[Events]", true) && text.contains("Dialogue:", true) -> "ass"
-            timing.containsMatchIn(playbackSrt(text)) -> "srt"
+            text.startsWith("WEBVTT", true) -> "vtt".takeIf { hasTimedCue(text, webVtt = true) }
+            text.contains("[Events]", true) && hasAssDialogue(text) -> "ass"
+            hasTimedCue(text, webVtt = false) -> "srt"
             else -> null
         }
     }
@@ -297,7 +297,6 @@ class SubtitleCharsetHelper {
     }
 
     internal companion object {
-        private val timing = Regex("""\d{1,2}:\d{2}(?::\d{2})?[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}""")
         private val emptyLeadingCue = Regex("""\A\s*\d+\s*\r?\n\d{1,2}:\d\d:\d\d[ \t]+-->[ \t]+\d{1,2}:\d\d:\d\d[ \t]*\r?\n(?:[ \t]*\r?\n)+(?=\d+[ \t]*\r?\n)""")
         private val wholeSeconds = Regex("""(?m)^(\d{1,2}:\d\d:\d\d)[ \t]+-->[ \t]+(\d{1,2}:\d\d:\d\d)(?=[ \t]*$)""")
         const val MAX_FILE = 4 * 1024 * 1024
