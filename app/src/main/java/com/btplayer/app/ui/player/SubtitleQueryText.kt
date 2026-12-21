@@ -17,12 +17,14 @@ internal fun subtitleKeyword(title: String): String {
 }
 
 private val chineseLabels = setOf("中文", "简体中文", "繁体中文")
+private val compactChineseTag = Regex("""^(zh|zho|chi)(cn|sg|tw|hk|mo|hans|hant)$""", RegexOption.IGNORE_CASE)
 
 internal fun subtitleLanguage(code: String?): String {
     val tag = code?.trim()?.takeIf { it.isNotEmpty() }?.replace('_', '-') ?: return "未知语言"
-    val locale = Locale.forLanguageTag(tag.take(32))
+    // Expand only whole subtitle aliases such as zhCN or zhHant before parsing the locale.
+    val locale = Locale.forLanguageTag(compactChineseTag.replace(tag.take(32), "$1-$2"))
     return when (locale.language) {
-        "chs" -> "简体中文"
+        "chs", "zhs" -> "简体中文"
         "cht", "zht" -> "繁体中文"
         "zhe" -> "中文"
         "zh", "chi", "zho" -> when (locale.script) {

@@ -18,6 +18,23 @@ internal fun subtitleLabelsRespectScriptBeforeRegion() {
     assertEquals("韩语", subtitleLanguage("kor"))
 }
 
+internal fun compactChineseSubtitleTagsStayInFilters() {
+    val labels = listOf("ZHS", "zhHant", "zh", "en", "zhCN", "zhTW").map(::subtitleLanguage)
+    fun indices(filter: String) = labels.indices.filter { matchesSubtitleLanguage(labels[it], filter) }
+    assertEquals(listOf(0, 1, 2, 4, 5), indices("中文"))
+    assertEquals(listOf(0, 4), indices("简体中文"))
+    assertEquals(listOf(1, 5), indices("繁体中文"))
+    assertEquals(listOf("全部", "中文", "简体中文", "繁体中文", "英语"), subtitleLanguageFilters(labels))
+    for (prefix in listOf("zh", "chi", "zho")) {
+        for (suffix in listOf("CN", "sg", "Hans", "TW", "hk", "MO", "Hant")) {
+            assertEquals(subtitleLanguage("$prefix-$suffix"), subtitleLanguage(prefix + suffix))
+        }
+    }
+    for (code in listOf("sc", "tc", "zhcnextra", "zhxx", "xzhhant")) {
+        check(!matchesSubtitleLanguage(subtitleLanguage(code), "中文"))
+    }
+}
+
 internal fun chineseSubtitleFiltersPreserveUnspecifiedResults() {
     val labels = listOf("ja", "zh-TW", null, "zh", "zh-CN", "en", "cht").map(::subtitleLanguage)
     assertEquals(listOf("全部", "中文", "简体中文", "繁体中文", "英语", "日语", "未知语言"),
