@@ -106,11 +106,12 @@ class AppContainer(context: Context) {
                 BuiltinRulesLoader.load(app.assets)
             }
             val subtitles = SubtitleService(sourceNetwork, settings.openSubtitlesKey, catalog.activeRules,
-                mirrors, subtitleCharsetHelper) { key ->
+                mirrors, subtitleCharsetHelper, storage.btSubtitleWrites) { key ->
                 when (key) {
                     is PlaybackMediaKey.Local -> storage.subtitleDirectory(key)
                     is PlaybackMediaKey.Bt -> {
-                        val task = torrents.find(key.torrentId) ?: throw java.io.IOException("Task unavailable")
+                        val task = torrents.find(key.torrentId)?.takeUnless { it.forgetRequested }
+                            ?: throw java.io.IOException("Task unavailable")
                         storage.subtitleDirectory(task.storageIdentity(), key.fileIndex)
                     }
                 }
