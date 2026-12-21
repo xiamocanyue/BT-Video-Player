@@ -539,7 +539,7 @@ class MpvPlayerController(
 
     override suspend fun loadSubtitle(uri: Uri) {
         val draft = prepareSubtitle(null, uri)
-        applySubtitle(draft, SubtitleEncoding.AUTO, draft.decode(SubtitleEncoding.AUTO))
+        applySubtitle(draft, draft.initialEncoding, draft.decode(draft.initialEncoding))
     }
 
     /** Read the original document, never a previously converted UTF-8 copy. No persistent URI grant. */

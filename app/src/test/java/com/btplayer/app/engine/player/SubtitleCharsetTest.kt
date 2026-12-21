@@ -159,7 +159,7 @@ class SubtitleCharsetTest {
         val zip = archive(zh to cue("謝謝").toByteArray(charset("Big5")), en to cue("Thanks").toByteArray())
         fun pick(path: String, editing: SubtitleSession.Track? = null): SubtitleDraft {
             val source = helper.readSource(zip.inputStream(), "download.zip", false, path)
-            return SubtitleDraft(session, Uri.EMPTY, source, editing, helper)
+            return SubtitleDraft(session, Uri.parse("content://docs/download.zip"), source, editing, helper)
         }
         suspend fun install(draft: SubtitleDraft, encoding: SubtitleEncoding) =
             session.install(draft, encoding, draft.decode(encoding), dir, helper) {}
@@ -190,7 +190,7 @@ class SubtitleCharsetTest {
         val session = SubtitleSession()
         val entries = listOf("zh/episode.srt", "en/episode.srt", "fr/episode.srt")
         fun pick(path: String, editing: SubtitleSession.Track? = null) = SubtitleDraft(
-            session, Uri.EMPTY, SubtitleSource(path, cue(path).encodeToByteArray(), entries), editing, helper,
+            session, Uri.parse("content://docs/pack.zip"), SubtitleSource(path, cue(path).encodeToByteArray(), entries), editing, helper,
         )
         var attached = 0
         suspend fun install(draft: SubtitleDraft) =
@@ -212,6 +212,52 @@ class SubtitleCharsetTest {
             val third = install(pick(entries[2], editing))
             assertEquals(listOf(third, second), session.tracks.map { it.file })
             check(!first.exists() && second.exists())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun repeatedDocumentsRefreshOnlyTheirOwnTrack() = runBlocking {
+        val dir = Files.createTempDirectory("bt-reimport").toFile()
+        val session = SubtitleSession()
+        fun pick(folder: String, text: String) = SubtitleDraft(
+            session, Uri.parse("content://docs/$folder/same.srt"),
+            SubtitleSource("same.srt", cue(text).toByteArray(charset("Big5"))), null, helper,
+        )
+        suspend fun load(draft: SubtitleDraft, encoding: SubtitleEncoding = draft.initialEncoding) =
+            session.install(draft, encoding, draft.decode(encoding), dir, helper) {}
+        try {
+            val pending = pick("a", "舊版")
+            val first = load(pick("a", "等等"), SubtitleEncoding.BIG5)
+            assertThrows<IOException> { load(pending) }
+            val other = pick("b", "謝謝")
+            assertEquals(SubtitleEncoding.AUTO, other.initialEncoding)
+            val second = load(other, SubtitleEncoding.BIG5)
+            val refresh = pick("a", "再見")
+            assertEquals(SubtitleEncoding.BIG5, refresh.initialEncoding)
+            check(refresh.editing == null && refresh.replacing === session.tracks.first())
+            assertEquals(cue("等等"), first.readText())
+            val updated = load(refresh)
+            assertEquals(listOf(updated, second), session.tracks.map { it.file })
+            assertEquals(cue("再見"), updated.readText())
+            assertEquals(cue("謝謝"), second.readText())
+            assertThrows<IOException> { load(refresh) }
+            assertEquals(setOf(updated, second), dir.listFiles()!!.toSet())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun missingDocumentUrisDoNotGroupUnrelatedTracks() = runBlocking {
+        val dir = Files.createTempDirectory("bt-unnamed").toFile()
+        val session = SubtitleSession()
+        try {
+            for (line in listOf("First", "Second")) {
+                val source = SubtitleSource("same.srt", cue(line).encodeToByteArray())
+                val draft = SubtitleDraft(session, Uri.EMPTY, source, null, helper)
+                session.install(draft, draft.initialEncoding, draft.decode(draft.initialEncoding), dir, helper) {}
+            }
+            assertEquals(listOf(cue("First"), cue("Second")), session.tracks.map { it.file.readText() })
         } finally {
             dir.deleteRecursively()
         }
