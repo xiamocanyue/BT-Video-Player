@@ -101,6 +101,62 @@ class SubtitleServiceTest {
         check(requests.last().header("Api-Key") == null && requests.last().url.host == "files.example")
     }
 
+    fun subtitleRuleDistinguishesBadLinksFromNoMatches() {
+        val rule = RuleCodec.decode(ruleText.encodeToByteArray())
+        test(rules = listOf(rule)) { api ->
+            val search = query.copy(sourceId = rule.sourceId)
+            for (page in listOf(
+                """<a href="#details"><b>详情</b></a>""",
+                """<a href="/file.srt"></a><a><b>缺少下载地址</b></a>""",
+                """<a href="https://other.example/file.srt"><b>其他来源</b></a>""",
+            )) {
+                respond = { _, response -> response.body(page.toResponseBody()).build() }
+                val result = api.search(search)
+                check(result is SourceResult.Failure && result.error is SourceError.RuleBroken)
+            }
+            respond = { _, response -> response.body("<p>无匹配</p>".toResponseBody()).build() }
+            check((api.search(search) as SourceResult.Success).value.isEmpty())
+            check(requests.size == 4 && requests.all { it.url.encodedPath == "/s" })
+        }
+    }
+
+    fun subtitleRuleKeepsOnlyUsableFilesAndPreservesQueryParameters() {
+        val jsonRule = ruleText.substringBefore("\"endpoints\"") + """
+            "endpoints":{"search":{"path":"/s?q={query}","format":"json","list":"rows"}},
+            "lists":{"rows":{"item":{"json":"$.items[*]"},"fields":{
+                "title":{"json":"$.title"},"downloadUrl":{"json":"$.url"},"language":{"json":"$.lang"},
+                "format":{"json":"$.format"},"downloads":{"json":"$.count"}
+            }}}
+        }
+        """
+        val rule = RuleCodec.decode(jsonRule.encodeToByteArray())
+        test(rules = listOf(rule)) { api ->
+            val search = query.copy(sourceId = rule.sourceId)
+            val bad = """{"title":false,"url":"/bad.srt"},{"title":"错误链接","url":true},{"title":"空","url":null}"""
+            var rows = bad
+            respond = { request, response ->
+                val body = if (request.url.encodedPath == "/s") """{"items":[$rows]}""" else cue
+                response.body(body.toResponseBody()).build()
+            }
+            val invalid = api.search(search)
+            check(invalid is SourceResult.Failure && invalid.error is SourceError.RuleBroken)
+            rows = """
+                {"title":"第一集","url":"/file?part=1#top","lang":"zh","format":"srt","count":12},
+                $bad,
+                {"title":"重复","url":"/file?part=1#bottom"},
+                {"title":"第二集","url":"file?part=2&name=A%23B","lang":false,"format":true,"count":"8"}
+            """
+            val files = (api.search(search) as SourceResult.Success).value
+            check(files == listOf(
+                SubtitleCandidate(rule.sourceId, "https://example.org/file?part=1", "第一集", "zh", "srt", 12),
+                SubtitleCandidate(rule.sourceId, "https://example.org/file?part=2&name=A%23B", "第二集", downloadCount = 8),
+            ))
+            check((api.search(search.copy(languageCodes = setOf("ja"))) as SourceResult.Success).value.isEmpty())
+            check(api.fetch(files.last(), key) is SourceResult.Success)
+            check(requests.size == 4 && requests.last().url.toString() == files.last().candidateId)
+        }
+    }
+
     fun websiteDistinguishesUnusableRowsFromAnEmptyPage() = test { api ->
         for (rows in listOf("null,42", """{},{"id":"bad/id","release":"无效编号"}""",
             """{"id":true,"release":"错误"},{"id":"missing","release":false}""")) {

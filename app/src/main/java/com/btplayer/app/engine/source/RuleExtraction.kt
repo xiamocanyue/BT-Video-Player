@@ -144,13 +144,14 @@ internal class RuleReader(private val budget: RuleRegex.Budget) {
         return node.select(selector)
     }
 
-    fun values(node: RuleNode, selector: RuleSelector): List<String> {
+    fun values(node: RuleNode, selector: RuleSelector, textOnly: Boolean = false): List<String> {
         val results = select(node, selector).asSequence().mapNotNull { match ->
             when (match) {
                 is RuleNode.Html -> selector.attr?.let { attribute ->
                     match.node.attr(attribute).takeIf { match.node.hasAttr(attribute) }
                 } ?: if (selector.attr == null) match.node.text() else null
-                is RuleNode.Structured -> (match.node as? JsonPrimitive)?.takeUnless { it is JsonNull }?.content
+                is RuleNode.Structured -> (match.node as? JsonPrimitive)
+                    ?.takeIf { it !is JsonNull && (!textOnly || it.isString) }?.content
             }
         }.map(String::trim).filter(String::isNotEmpty).flatMap { value ->
             selector.regex?.let { budget.find(it, value, selector.all).asSequence() } ?: sequenceOf(value)
@@ -158,7 +159,8 @@ internal class RuleReader(private val budget: RuleRegex.Budget) {
         return if (selector.all) results.take(MAX_ROWS).toList() else results.take(1).toList()
     }
 
-    fun field(node: RuleNode, selector: RuleSelector?) = selector?.let { values(node, it).firstOrNull() }
+    fun field(node: RuleNode, selector: RuleSelector?, textOnly: Boolean = false) =
+        selector?.let { values(node, it, textOnly).firstOrNull() }
 }
 
 private fun limitRuleDocument(input: String): String {

@@ -74,6 +74,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::openSubtitlesKeepsUsableMatchesAroundBrokenFileLists,
             SubtitleServiceTest()::openSubtitlesDistinguishesEmptyResultsFromMalformedResponses,
             SubtitleServiceTest()::openSubtitlesRejectsPagesWithOnlyUnusableEntries,
+            SubtitleServiceTest()::subtitleRuleDistinguishesBadLinksFromNoMatches,
+            SubtitleServiceTest()::subtitleRuleKeepsOnlyUsableFilesAndPreservesQueryParameters,
             SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
             SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
             SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
