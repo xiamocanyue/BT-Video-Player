@@ -35,11 +35,14 @@ internal class RuleV1(
         actorSearch = "actorSearch" in endpoints,
         actorWorks = "actorWorks" in endpoints,
         magnetSearch = RuleKind.MAGNET in kinds && "search" in endpoints,
+        subtitleSearch = RuleKind.SUBTITLE in kinds && "search" in endpoints,
     )
 }
 
 @Serializable
-internal enum class RuleKind { @SerialName("media") MEDIA, @SerialName("magnet") MAGNET }
+internal enum class RuleKind {
+    @SerialName("media") MEDIA, @SerialName("magnet") MAGNET, @SerialName("subtitle") SUBTITLE,
+}
 
 @Serializable
 internal class RuleOrigin(val repo: String, val commit: String, val license: String)

@@ -4,10 +4,13 @@ import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
+import com.btplayer.app.engine.player.AssSubtitleFontsTest
+import com.btplayer.app.engine.player.SubtitleCharsetTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.BuiltinRulesTest
 import com.btplayer.app.engine.source.SearchRuleExtensionTest
+import com.btplayer.app.engine.source.SubtitleServiceTest
 import com.btplayer.app.ui.AggregateSearchTest
 import com.btplayer.app.ui.BrowserLinksTest
 import com.btplayer.app.engine.source.RuleSubscriptionTest
@@ -63,6 +66,23 @@ object EngineJvmChecks {
         }
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
+            SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
+            SubtitleServiceTest()::openSubtitlesUsesFileIdAndIsolatesCredentials,
+            SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
+            SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
+            SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
+            SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
+            SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
+            SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
+            AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
+            AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
+            AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
+            SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
+            SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
+            SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
+            SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
+            SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
+            SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
             PlaybackRecoveryTest()::missingDataDoesNotChoosePlatform,

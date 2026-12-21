@@ -1,0 +1,16 @@
+BT Subtitle Han Regular is a modified subset of Noto Sans CJK SC Regular 2.004.
+Original font copyright © 2014-2021 Adobe (http://www.adobe.com/).
+The font is distributed under the SIL Open Font License 1.1 (see OFL.txt).
+
+The subset retains basic CJK ideographs, kana, common Latin characters and
+punctuation. It is renamed, stripped of hinting and layout features, and
+recompressed. It is only used when a system CJK font cannot be registered.
+
+Original font
+https://raw.githubusercontent.com/notofonts/noto-cjk/165c01b46ea533872e002e0785ff17e44f6d97d8/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf
+
+License
+https://github.com/notofonts/noto-cjk/blob/f8d157532fbfaeda587e826d4cd5b21a49186f7c/Sans/LICENSE
+
+To regenerate from the original, run
+python tools/subset_ass_font.py NotoSansCJKsc-Regular.otf BTSubtitleHan-Regular.otf

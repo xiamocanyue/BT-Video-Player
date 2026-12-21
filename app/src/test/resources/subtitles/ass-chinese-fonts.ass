@@ -1,0 +1,21 @@
+[Script Info]
+Title: ASS font fallback test
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+ScaledBorderAndShadow: yes
+WrapStyle: 2
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Microsoft YaHei,34,&H00FFFFFF,&H000000FF,&H00182430,&H90000000,0,0,0,0,100,100,0,0,1,1,0,5,16,16,8,1
+Style: Sub,SimSun,34,&H0048DAFE,&H000000FF,&H00231C0D,&H90000000,-1,0,0,0,100,100,0,0,1,1,0,5,16,16,8,1
+Style: Missing,FakeFont_Missing_ZH,34,&H00D4ECC5,&H000000FF,&H00182430,&H90000000,0,0,0,0,100,100,0,0,1,1,0,5,16,16,8,1
+Style: Latin,Roboto,30,&H00FFFFFF,&H000000FF,&H00182430,&H90000000,0,0,0,0,100,100,0,0,1,1,0,5,16,16,8,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.10,0:03:58.00,Default,,0,0,0,,{\pos(320,82)}简体中文 · 你好，世界！
+Dialogue: 0,0:00:00.10,0:03:58.00,Sub,,0,0,0,,{\pos(320,146)}繁體中文 · 臺灣與香港
+Dialogue: 0,0:00:00.10,0:03:58.00,Missing,,0,0,0,,{\pos(320,210)}缺失字体 · 春风又绿江南岸
+Dialogue: 0,0:00:00.10,0:03:58.00,Latin,,0,0,0,,{\pos(320,274)}ASS 123  {\fn绝对不存在的字体\c&HFFDF7A&}行内切换{\rLatin}  混排 ABC

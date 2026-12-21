@@ -75,6 +75,11 @@ internal fun validateRule(rule: RuleV1) {
         checkRule(it.equals.length in 1..256, "镜像签名文本无效")
     }
     validateAccess(rule)
+    if (RuleKind.SUBTITLE in rule.kinds) {
+        checkRule(rule.kinds.size == 1 && rule.endpoints.keys == setOf("search") &&
+            rule.access.html == setOf(RuleAccessMode.OKHTTP) && !rule.domains.allowHttp,
+            "字幕源仅支持独立的 HTTPS 搜索端点")
+    }
     checkRule(rule.headers.userAgent.length in 1..512 &&
         rule.headers.userAgent.all { it.code in 32..126 }, "User-Agent 无效")
     rule.headers.referer?.let { validateTemplate(it, setOf("origin")) }
@@ -110,6 +115,8 @@ internal fun validateRule(rule: RuleV1) {
             val list = rule.lists[endpoint.list] ?: throw RuleInvalid("端点缺少列表定义")
             val keys = list.fields.keys
             when {
+                RuleKind.SUBTITLE in rule.kinds ->
+                    checkRule("title" in keys && "downloadUrl" in keys, "字幕列表需要 title 和 downloadUrl")
                 name == "actorSearch" -> checkRule("actorKey" in keys && "name" in keys, "演员列表字段缺失")
                 rule.isMagnetEndpoint(name) -> {
                     checkRule(("detailUrl" in keys) == (endpoint.magnetLink != null), "详情链接必须声明提取规则")

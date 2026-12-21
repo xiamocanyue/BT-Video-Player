@@ -12,6 +12,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +26,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AspectRatio
@@ -74,6 +77,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -107,6 +111,7 @@ fun PlayerScreen(
     title: String,
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
+    platformSubtitle: String?,
     isPinnedToBookshelf: Boolean,
     isDownloadPausedWhileStreaming: Boolean,
     brightnessFraction: Float,
@@ -134,6 +139,7 @@ fun PlayerScreen(
     onPinDownload: () -> Unit,
     onSelectSubtitleTrack: (Long?) -> Unit,
     onPickLocalSubtitle: () -> Unit,
+    onChangeSubtitleEncoding: (Long) -> Unit,
     onSubtitleDelayChange: (Long) -> Unit,
     onSubtitleScaleChange: (Float) -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
@@ -216,7 +222,9 @@ fun PlayerScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black),
+            .background(Color.Black)
+            // Keep both libmpv's in-surface subtitles and controls clear of bottom or side navigation.
+            .navigationBarsPadding(),
     ) {
         // Video SurfaceView with monotonic surface generation tracking
         key(surfaceEpoch) {
@@ -239,6 +247,19 @@ fun PlayerScreen(
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
+        if (!platformSubtitle.isNullOrBlank()) {
+            Text(
+                platformSubtitle,
+                modifier = Modifier.align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp, vertical = 36.dp)
+                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                color = Color.White, fontSize = (18 * subtitleScale).sp,
+                lineHeight = (23 * subtitleScale).sp, textAlign = TextAlign.Center,
             )
         }
 
@@ -542,7 +563,6 @@ fun PlayerScreen(
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
-                            .navigationBarsPadding()
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
                         if (showSpeedPicker) {
@@ -776,6 +796,7 @@ fun PlayerScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
@@ -784,7 +805,7 @@ fun PlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("字幕控制", style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
+                    Text("字幕控制", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompactPillButton(
                             label = "本地外挂",
@@ -807,7 +828,8 @@ fun PlayerScreen(
                 }
 
                 // Track List
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     FilterChipPill(
                         label = "关闭字幕",
                         selected = subtitleTracks.none { it.isSelected },
@@ -822,6 +844,20 @@ fun PlayerScreen(
                     }
                 }
 
+                val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
+                if (external != null) {
+                    CompactPillButton(
+                        label = "更改外挂字幕编码",
+                        primary = true,
+                        onClick = {
+                            showSubtitleSheet = false
+                            onChangeSubtitleEncoding(external.trackId)
+                        },
+                    )
+                } else {
+                    Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted)
+                }
                 HorizontalDivider(color = palette.hairline)
 
                 // Delay +/- 0.5s

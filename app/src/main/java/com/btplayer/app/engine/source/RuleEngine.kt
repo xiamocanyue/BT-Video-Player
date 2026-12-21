@@ -18,7 +18,11 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
-internal class RuleListExtraction(val feed: FeedPage, val magnets: List<MagnetCandidate> = emptyList())
+internal class RuleListExtraction(
+    val feed: FeedPage,
+    val magnets: List<MagnetCandidate> = emptyList(),
+    val subtitles: List<SubtitleCandidate> = emptyList(),
+)
 
 internal class RuleResponseDocument(val body: String, val url: HttpUrl)
 internal class RuleAuxiliaryRequest(val name: String, val url: HttpUrl, val format: RuleFormat)
@@ -41,6 +45,19 @@ internal class RuleEngine(
                 else field(document.root, selector).asBoolean() == true
             } ?: (endpoint.pageSize?.let { rows.size >= it } == true)
             when {
+                RuleKind.SUBTITLE in rule.kinds -> RuleListExtraction(
+                    FeedPage(emptyList(), hasMore = hasMore),
+                    subtitles = rows.mapNotNull { row ->
+                        fun value(name: String) = field(row, list.fields[name])
+                        val title = value("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                        val path = value("downloadUrl") ?: return@mapNotNull null
+                        val target = resourceUrl(rule, url, path, sameSource = true)
+                            ?.takeIf { sameOrigin(it, url) } ?: return@mapNotNull null
+                        SubtitleCandidate(rule.sourceId, target.toString(), title.take(200),
+                            value("language")?.take(24), value("format")?.take(12),
+                            value("downloads")?.toLongOrNull()?.takeIf { it >= 0 })
+                    },
+                )
                 endpointName == "actorSearch" -> RuleListExtraction(
                     FeedPage(emptyList(), hasMore = hasMore, actors = rows.mapNotNull { actor(rule, list, it, url) }),
                 )

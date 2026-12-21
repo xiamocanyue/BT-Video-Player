@@ -64,6 +64,38 @@
 
 真机对比直接输入、方括号和文件名粘贴，检查空结果重搜、切镜像重搜、点击结果进入解析。两个不同番号不应自动选中一个，1PONDO 不同尾号应分开。若仍漏结果，分别记录站点响应、规则匹配和镜像情况。
 
+## 在线字幕搜索与下载
+
+`feature/online-subtitles` 在字幕编码分支基础上接入 P2-18 和 P2-20。默认使用 [Subtitles.website 检索及下载接口](https://www.subtitles.website/docs/)，也可配置 [OpenSubtitles REST API](https://blog.opensubtitles.com/opensubtitles/how-to-build-a-movie-subtitle-finder-cli-with-python-and-the-opensubtitles-api)。只在用户提交时查询当前选中的源，按返回结果筛选语言，不上传视频、媒体标识或本地路径。OpenSubtitles 密钥仅用于其 API 同源请求，下载临时链接使用独立会话。
+
+### 字幕规则
+
+沿用 RuleV1 的来源、镜像和订阅校验。使用独立的 `"kinds":["subtitle"]`、HTTPS 镜像、`"access":{"html":["OKHTTP"]}` 和 `search` 列表端点。每行必填 `title` 和 `downloadUrl`，可选 `language`、`format`、`downloads`。下载地址可用相对路径，必须与列表同源，重定向也受此限制。完整测试规则见 `SubtitleServiceTest.kt`。
+
+### 存储与验证
+
+- 本地视频按媒体标识、BT 按任务和文件索引保存字幕原件。重新选择同一结果可复用已下载文件。写入前检查时间轴、文件类型和 ZIP 条目，临时文件写完后原子移动。仅对 SRT 播放副本处理开头的空时间轴和缺失的毫秒。
+- Android 11 模拟器用本地测试视频实测默认源搜索、按语言筛选、SRT 和 VTT 下载与热加载、已下载列表和密钥添加与清除。测试环境解析到 Fake-IP，使用应用现有的 DoH 配置完成联网。
+- 新增 8 项 JVM 检查，覆盖下载接口、密钥隔离、限流、文件验证、规则、缓存、片名提取和 SRT 修复。OpenSubtitles 使用模拟响应，仍需配实际密钥联测。真机 BT 边下边播和忘记任务后的目录清理待验证。
+
+## ASS 中文字体（P2-19）
+
+- `feature/ass-chinese-fonts` 在 mpv 初始化前设置 `sub-fonts-dir` 和 `sub-font`。优先链接系统 Noto Sans CJK 字体到独立目录，避免扫描整个系统字体目录。链接不可用时，在应用私有目录原子写入 4,822,872 字节的 BT Subtitle Han。准备失败时保留原有的系统字体发现机制。
+- [字体来源和许可](app/src/main/assets/subtitle-fonts/NOTICE.txt)及[裁剪脚本](tools/subset_ass_font.py)随仓库保存。更新内置字体时同步更新 `AssSubtitleFonts` 的字节数和缓存目录版本。Android 构建无需运行 Python。
+- [手测样例](app/src/test/resources/subtitles/ass-chinese-fonts.ass)可在本地视频播放时作为外挂加载。检查简体、繁体、缺失字体、行内换字体和中英文混排，确认四行的位置、颜色和粗体保留。
+- Android 11 模拟器在关闭 mpv 自动字体发现后，旧版能读出台词但画面缺字，新版内封及外挂 ASS 均能显示。模拟系统字体链接失败时，内置字体也能独立显示两种 ASS 和外挂 SRT。新增 3 项 JVM 检查。仍需在出现方块的真机和原片上复核。
+
+## 本地外挂字幕编码（P2-18 / P2-20 前置）
+
+> [实现·Codex 12-20] `feature/subtitle-encoding` 已完成本地外挂字幕预览、编码选择和播放中重新加载，待真机验证。
+
+- `SubtitleCharsetHelper` 优先识别 BOM，保留正常 UTF-8，改进简繁中文短句识别。两种编码可能对应同一组字节，预览时可手动指定编码。ZIP 沿用现有大小、条目数和路径校验。
+- `SubtitleSession` 在当前视频内关联外挂轨与原文件。重选编码会读取原始数据，确认后才更新轨道。原文件不可访问时需重新选择。系统播放器仅支持 SRT。
+- 已通过 Debug 构建、161 项 JVM 测试（含 6 项字幕专项）、14 个 APK 规则文件比对、16 KB 对齐检查和签名验证。
+- Android 11 模拟器用本地测试视频和系统文件选择器验证了 UTF-8、UTF-16LE、GBK、Big5 的 SRT 以及 ZIP 内的 Big5 字幕。相同字节按 Big5 显示“等等”，改成 GBK 预览为“单单”。取消保留原文，应用后播放画面随之变更，切回 Big5 仍只有一条轨道。
+- 设备测试发现并修复了 Android 正则解析字幕标签时的闪退。三键导航下复测竖屏字幕和横屏旋转按钮，二者均避开系统导航栏。
+- 真机复测时，在本地视频和 BT 播放中分别导入 UTF-8、GBK、Big5 字幕与 ZIP。检查预览、取消、换编码后继续播放、关闭字幕再选回、拖动和横竖屏切换。核对字幕延迟、字号、轨道数量和播放位置。
+
 ## 其他待办
 
 - **P2-33（用户新需求 · 2026-12-20 登记）下载重载续速**：每次重新加载（如重启应用、切换网络、退出重进或任务恢复）时，BT 下载速度都会从很慢重新爬坡，调研并落地延续之前下载速度的方案：

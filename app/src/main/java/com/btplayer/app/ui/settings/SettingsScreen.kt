@@ -191,7 +191,7 @@ fun SettingsScreen(
                     ShortcutCard(
                         icon = Icons.Outlined.Subtitles,
                         title = "字幕源管理",
-                        subtitle = "UTF-8 自动转码 · 热加载",
+                        subtitle = "在线搜索 · API Key",
                         onClick = onOpenSubtitleSources,
                         modifier = Modifier.weight(1f),
                     )

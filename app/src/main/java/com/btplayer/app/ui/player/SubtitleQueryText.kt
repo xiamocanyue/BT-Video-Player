@@ -1,0 +1,27 @@
+package com.btplayer.app.ui.player
+
+import com.btplayer.app.engine.source.searchWorkCode
+import java.util.Locale
+
+private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rmvb|ts|m2ts|mpg|mpeg)$""")
+private val technicalSuffix = Regex("""(?i)(?:^|\s)(?:480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45])\b.*""")
+private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
+
+internal fun subtitleKeyword(title: String): String {
+    if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
+    val base = title.substringAfterLast('/').substringAfterLast('\\').take(512)
+        .replace(mediaExtension, "").replace('.', ' ').replace('_', ' ')
+        .replace(technicalSuffix, "").trim()
+    val code = searchWorkCode(base)?.takeUnless { it.matches(yearOrResolution) }
+    return (code ?: base).take(160)
+}
+
+internal fun subtitleLanguage(code: String?): String = when (code?.lowercase()) {
+    "zh", "chi", "zho", "zht", "zhe", "zh-cn", "zh-tw", "zh-hans", "zh-hant", "chs", "cht" -> "中文"
+    "en", "eng" -> "英语"
+    "ja", "jpn" -> "日语"
+    "ko", "kor" -> "韩语"
+    else -> code?.take(16)?.takeIf { it.isNotBlank() }?.let {
+        Locale.forLanguageTag(it).getDisplayLanguage(Locale.SIMPLIFIED_CHINESE).ifBlank { it }
+    } ?: "未知语言"
+}
