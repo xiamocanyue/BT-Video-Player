@@ -176,6 +176,16 @@ class SubtitleServiceTest {
         check(!query.toString().contains(query.keyword))
     }
 
+    fun subtitleKeywordKeepsMultipartCodesDistinct() {
+        check(subtitleKeyword("[1pondo-123456_001_1080p].mp4") == "1PONDO-123456_001")
+        check(subtitleKeyword("1PONDO-123456_002.mkv") == "1PONDO-123456_002")
+        check(subtitleKeyword("1PONDO-123456-002.mkv") == "1PONDO-123456_002")
+        check(subtitleKeyword("1PONDO-123456_001 1PONDO-123456_002.mkv") == "1PONDO-123456 001 1PONDO-123456 002")
+        check(subtitleKeyword("1pondo-123456_0012.mp4") == "1pondo-123456 0012")
+        check(subtitleKeyword("ABC_123_1080p_BluRay.mp4") == "ABC-123")
+        check(subtitleKeyword("Sample_Movie_2024_1080p_x265.mkv") == "Sample Movie 2024")
+    }
+
     fun wholeSecondSrtCuesArePlayableWithoutChangingOtherText() {
         val helper = SubtitleCharsetHelper()
         val prelude = "0\r\n00:00:00 --> 00:00:10\r\n\r\n\r\n"
