@@ -828,9 +828,7 @@ fun PlayerScreen(
                 }
 
                 // Track List
-                val titleCounts = remember(subtitleTracks) {
-                    subtitleTracks.mapNotNull { it.title }.groupingBy { it }.eachCount()
-                }
+                val trackLabels = remember(subtitleTracks) { subtitleTrackLabels(subtitleTracks) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     FilterChipPill(
@@ -840,9 +838,7 @@ fun PlayerScreen(
                     )
                     subtitleTracks.forEach { track ->
                         FilterChipPill(
-                            label = track.title?.let { title ->
-                                if (titleCounts.getValue(title) > 1) "${track.trackId} · $title" else title
-                            } ?: track.language ?: "轨道 ${track.trackId}",
+                            label = trackLabels.getValue(track.trackId),
                             selected = track.isSelected,
                             onClick = { onSelectSubtitleTrack(track.trackId) },
                         )

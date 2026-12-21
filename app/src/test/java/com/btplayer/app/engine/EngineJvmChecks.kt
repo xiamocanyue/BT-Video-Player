@@ -53,6 +53,8 @@ import com.btplayer.app.engine.player.samplingKeepsBothAxesStrictlyMonotonic
 import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
+import com.btplayer.app.ui.player.subtitleLabelsDisambiguateLanguageAndMissingMetadata
+import com.btplayer.app.ui.player.subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
 import java.io.File
 
@@ -162,6 +164,8 @@ object EngineJvmChecks {
             ::committedReadRecoveryRequiresAllConditions,
             ::staleReconnectRequiresSameOffsetWithinWindow,
             ::reopensAtMostOncePerSeek,
+            ::subtitleLabelsDisambiguateLanguageAndMissingMetadata,
+            ::subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,
