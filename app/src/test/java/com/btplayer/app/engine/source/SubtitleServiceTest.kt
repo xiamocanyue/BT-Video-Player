@@ -101,6 +101,50 @@ class SubtitleServiceTest {
         check(requests.last().header("Api-Key") == null && requests.last().url.host == "files.example")
     }
 
+    fun openSubtitlesKeepsUsableMatchesAroundBrokenFileLists() = test("test-key") { api ->
+        val page = """
+            {"data":[
+              {"attributes":{"language":"en","files":[{"file_id":11,"file_name":"English"}]}},
+              {"attributes":{"files":null}},
+              {"attributes":{"release":"Missing files"}},
+              {"attributes":{"files":{}}},
+              {"attributes":{"language":"zh","release":"中文","files":[null,
+                {"file_id":0},{"file_id":23},{"file_id":24,"file_name":"另一版"}]}}
+            ]}
+        """.trimIndent()
+        respond = { request, response ->
+            val content = when (request.url.encodedPath) {
+                "/api/v1/subtitles" -> page
+                "/api/v1/download" -> """{"link":"https://files.example/sub.srt"}"""
+                else -> cue
+            }
+            response.body(content.toResponseBody()).build()
+        }
+        val search = query.copy(sourceId = OPEN_SUBTITLES)
+        val all = (api.search(search) as SourceResult.Success).value
+        check(all.map { it.candidateId } == listOf("11", "23", "24"))
+        val filtered = (api.search(search.copy(languageCodes = setOf("zh"))) as SourceResult.Success).value
+        check(filtered.map { it.title } == listOf("中文", "另一版"))
+        check(requests.size == 2 && requests.all { it.method == "GET" })
+        val file = (api.fetch(filtered.last(), key) as SourceResult.Success).value
+        check(file.readText() == cue && requests.size == 4)
+        check(Buffer().also { requests[2].body!!.writeTo(it) }.readUtf8().contains("\"file_id\":24"))
+        check(requests.last().header("Api-Key") == null)
+    }
+
+    fun openSubtitlesDistinguishesEmptyResultsFromMalformedResponses() = test("test-key") { api ->
+        val search = query.copy(sourceId = OPEN_SUBTITLES)
+        for (page in listOf("""{"data":[]}""", """{"data":[{"attributes":{"files":[]}}]}""")) {
+            respond = { _, response -> response.body(page.toResponseBody()).build() }
+            check((api.search(search) as SourceResult.Success).value.isEmpty())
+        }
+        for (page in listOf("""{"data":{}}""", """{"data":[{"attributes":{"files":null}}]}""")) {
+            respond = { _, response -> response.body(page.toResponseBody()).build() }
+            check(api.search(search) is SourceResult.Failure)
+        }
+        check(requests.size == 4 && requests.all { it.method == "GET" })
+    }
+
     fun rejectsKeyRedirectAndUntrustedDownloadLinks() = test("test-key") { api ->
         respond = { _, response -> response.code(302).header("Location", "https://other.example/").build() }
         check(api.search(query.copy(sourceId = OPEN_SUBTITLES)) is SourceResult.Failure)

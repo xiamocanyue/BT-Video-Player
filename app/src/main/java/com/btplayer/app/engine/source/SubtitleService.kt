@@ -116,15 +116,24 @@ internal class SubtitleService(
         val url = openApi.newBuilder().addPathSegment("subtitles").addQueryParameter("query", keyword).build()
         val data = getJson(OPEN_SUBTITLES, url, openHeaders()).rows("data")
         return buildList {
+            var malformedFiles = false
             for (row in data) {
                 val attributes = row["attributes"] as? JsonObject ?: continue
-                for (file in attributes.rows("files")) {
+                val files = attributes["files"] as? JsonArray
+                if (files == null) {
+                    malformedFiles = true
+                    continue
+                }
+                for (file in files) {
+                    if (file !is JsonObject) continue
                     val id = file.string("file_id")?.toLongOrNull()?.takeIf { it > 0 } ?: continue
                     val title = file.string("file_name") ?: attributes.string("release") ?: continue
                     add(SubtitleCandidate(OPEN_SUBTITLES, id.toString(), title.take(200), attributes.string("language"),
                         "srt", attributes.string("download_count")?.toLongOrNull()))
                 }
             }
+            // Keep usable matches from other releases, but don't report a broken page as no matches.
+            if (isEmpty() && malformedFiles) throw SubtitleProblem("OpenSubtitles 未返回有效的字幕文件列表")
         }
     }
 

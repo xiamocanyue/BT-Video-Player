@@ -68,6 +68,8 @@ object EngineJvmChecks {
         val tests = listOf(
             SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
             SubtitleServiceTest()::openSubtitlesUsesFileIdAndIsolatesCredentials,
+            SubtitleServiceTest()::openSubtitlesKeepsUsableMatchesAroundBrokenFileLists,
+            SubtitleServiceTest()::openSubtitlesDistinguishesEmptyResultsFromMalformedResponses,
             SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
             SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
             SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
