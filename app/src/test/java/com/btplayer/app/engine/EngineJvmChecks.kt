@@ -6,6 +6,7 @@ import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.BtSubtitlesTest
+import com.btplayer.app.engine.player.SubtitleMemoryTest
 import com.btplayer.app.engine.player.SubtitleCharsetTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
@@ -76,6 +77,10 @@ object EngineJvmChecks {
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
             BtSubtitlesTest()::matchesOnlyBoundedSupportedSiblings,
+            SubtitleMemoryTest()::settingsArePerVideoAndResetRestoresDefaults,
+            SubtitleMemoryTest()::damagedSettingsFallBackWithoutOpeningArbitraryFiles,
+            SubtitleMemoryTest()::importedSourcePreservesEncodingAndOnlyTheChosenEntry,
+            SubtitleMemoryTest()::rememberedBtIndexBeatsAutomaticLanguageButNotNewUserChoices,
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,

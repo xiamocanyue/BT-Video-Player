@@ -1,0 +1,89 @@
+package com.btplayer.app.engine.player
+
+import com.btplayer.app.data.storage.AtomicSnapshot
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+
+@Serializable
+internal data class SubtitleSettings(
+    val delayMs: Long = 0,
+    val scale: Float = 1f,
+    val choice: SavedSubtitle? = null,
+) {
+    init {
+        require(delayMs in -60_000L..60_000L && scale in 0.6f..1.8f)
+    }
+}
+
+// null means automatic. Never persist a backend's transient ID for an external track.
+@Serializable
+internal sealed interface SavedSubtitle {
+    @Serializable data object Off : SavedSubtitle
+    @Serializable data class Embedded(val id: Long) : SavedSubtitle
+    @Serializable data class Bt(val index: Int, val encoding: SubtitleEncoding) : SavedSubtitle
+    @Serializable data class Imported(val source: String, val name: String, val encoding: SubtitleEncoding) : SavedSubtitle
+}
+
+/** Blocking I/O in the video's private subtitle directory. No document URI or archive is persisted. */
+internal class SubtitleMemory(private val directory: File, private val snapshots: AtomicSnapshot) {
+    private val target = File(directory, "selection.json")
+
+    private fun decode(bytes: ByteArray): SubtitleSettings? = try {
+        Json.decodeFromString(SubtitleSettings.serializer(), bytes.decodeToString()).also {
+            val imported = it.choice as? SavedSubtitle.Imported
+            if (imported != null) {
+                require(sourceName.matches(imported.source))
+                require(imported.name.length in 1..512 && imported.name.none { c -> c == '/' || c == '\\' })
+                require(imported.name.substringAfterLast('.').lowercase() in SubtitleCharsetHelper.extensions)
+            }
+        }
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+
+    fun read(): SubtitleSettings {
+        val bytes = snapshots.read(target, LIMIT) { decode(it) != null }
+        return bytes?.let(::decode) ?: SubtitleSettings()
+    }
+
+    fun write(settings: SubtitleSettings) {
+        Files.createDirectories(directory.toPath())
+        val bytes = Json.encodeToString(SubtitleSettings.serializer(), settings).encodeToByteArray()
+        snapshots.write(target, bytes, LIMIT) { decode(it) != null }
+    }
+
+    fun copySource(source: SubtitleSource): File {
+        require(source.bytes.size in 1..SubtitleCharsetHelper.MAX_FILE)
+        val path = Files.createTempFile(directory.toPath(), "selected-", ".bin")
+        try {
+            Files.newOutputStream(path, NOFOLLOW_LINKS).use { it.write(source.bytes) }
+            return path.toFile()
+        } catch (failure: Exception) {
+            Files.deleteIfExists(path)
+            throw failure
+        }
+    }
+
+    fun original(saved: SavedSubtitle.Imported): Pair<File, SubtitleSource> {
+        require(sourceName.matches(saved.source))
+        val file = File(directory, saved.source)
+        val bytes = snapshots.read(file, SubtitleCharsetHelper.MAX_FILE) { it.isNotEmpty() }
+            ?: throw IOException("Subtitle source unavailable")
+        return file to SubtitleSource(saved.name, bytes)
+    }
+
+    // Only the current choice survives playback. Never delete downloaded files or torrent payloads.
+    fun prune() {
+        val keep = (read().choice as? SavedSubtitle.Imported)?.source
+        directory.listFiles()?.filter { it.name != keep && sourceName.matches(it.name) }?.forEach { it.delete() }
+    }
+
+    private companion object {
+        const val LIMIT = 8192
+        val sourceName = Regex("""selected--?\d+\.bin""")
+    }
+}

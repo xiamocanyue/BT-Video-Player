@@ -7,7 +7,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The original bytes exist only for the lifetime of the picker. Reopen the URI for later edits. */
+/** Keep the original bytes in memory only while previewing or applying an import. */
 internal class SubtitleDraft(
     val session: SubtitleSession,
     val uri: Uri,
@@ -25,7 +25,15 @@ internal class SubtitleDraft(
 
 /** One list per video, serialized by the controller. Only successful imports are replayed after a seek. */
 internal class SubtitleSession {
-    class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding, val btFile: TorrentFileRef?)
+    class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding, val btFile: TorrentFileRef?) {
+        var cachedSource: File? = null
+
+        fun savedChoice(): SavedSubtitle? {
+            btFile?.let { return SavedSubtitle.Bt(it.fileIndex, encoding) }
+            val name = entryName.substringAfterLast('/').substringAfterLast('\\').takeLast(512)
+            return cachedSource?.let { SavedSubtitle.Imported(it.name, name, encoding) }
+        }
+    }
 
     private val imports = mutableListOf<Track>()
     val tracks: List<Track> get() = imports

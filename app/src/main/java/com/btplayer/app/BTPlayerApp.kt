@@ -160,7 +160,7 @@ class AppContainer(context: Context) {
     val rangeServer by lazy { LocalRangeServer(engineScope, torrentEngine) }
     val subtitleCharsetHelper = SubtitleCharsetHelper()
     private val playerInstance = lazy {
-        MpvPlayerController(app, engineScope, rangeServer, torrentEngine, torrents, storage, subtitleCharsetHelper, settings)
+        MpvPlayerController(app, engineScope, rangeServer, torrentEngine, torrents, storage, subtitleCharsetHelper, settings, snapshots)
     }
     val playerController by playerInstance
     val previewEngine by lazy {

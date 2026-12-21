@@ -140,6 +140,7 @@ fun PlayerScreen(
     onVolumeChange: (Float) -> Unit,
     onPinDownload: () -> Unit,
     onSelectSubtitleTrack: (Long?) -> Unit,
+    onResetSubtitleSettings: () -> Unit,
     onPickLocalSubtitle: () -> Unit,
     onChangeSubtitleEncoding: (Long) -> Unit,
     onSubtitleDelayChange: (Long) -> Unit,
@@ -837,6 +838,7 @@ fun PlayerScreen(
                         selected = subtitleTracks.none { it.isSelected },
                         onClick = { onSelectSubtitleTrack(null) },
                     )
+                    FilterChipPill("重置本片字幕", selected = false, onClick = onResetSubtitleSettings)
                     subtitleTracks.filterNot { it.isBtCompanion }.forEach { track ->
                         FilterChipPill(
                             label = track.title ?: track.language ?: "轨道 ${track.trackId}",

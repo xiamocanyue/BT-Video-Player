@@ -21,9 +21,13 @@ import kotlinx.coroutines.withContext
 internal data class SubtitleChoice(val id: Long?, val file: File? = null, val autoRank: Int? = null)
 
 internal data class BtSubtitle(val file: TorrentFileRef, val rank: Int, val preference: BtSubtitlePreference) {
-    fun shouldSelect(current: SubtitleChoice?): Boolean =
-        preference != BtSubtitlePreference.MANUAL &&
-            (current == null || (current.autoRank != null && rank < current.autoRank))
+    fun rememberedBy(saved: SavedSubtitle?) = saved is SavedSubtitle.Bt && saved.index == file.fileIndex
+
+    fun shouldSelect(current: SubtitleChoice?, saved: SavedSubtitle? = null): Boolean {
+        if (current != null && current.autoRank == null) return false
+        if (rememberedBy(saved)) return true
+        return preference != BtSubtitlePreference.MANUAL && (current == null || rank < requireNotNull(current.autoRank))
+    }
 }
 
 private val simplified = Regex("""(?:^|[.\s_&-])(?:chs|zhs|zh[-_]?(?:cn|hans|sg)|sc)(?:$|[.\s_&-])|简体|簡體|简中|簡中""")
