@@ -74,6 +74,55 @@ class SubtitleMemoryTest {
         check(runCatching { memory.original(saved) }.isFailure)
     }
 
+    fun cleanupLeavesARecoverableSelectionWhenTheMainFileIsDamaged() = inDirectory { root, memory ->
+        val first = memory.copySource(SubtitleSource("first.srt", "English".encodeToByteArray()))
+        memory.write(SubtitleSettings(choice = SavedSubtitle.Imported(first.name, "first.srt", SubtitleEncoding.AUTO)))
+        val text = "歡迎觀看".toByteArray(charset("Big5"))
+        val second = memory.copySource(SubtitleSource("second.srt", text))
+        val saved = SavedSubtitle.Imported(second.name, "second.srt", SubtitleEncoding.BIG5)
+        val settings = SubtitleSettings(125, 1.2f, saved)
+        memory.write(settings)
+        memory.prune()
+        check(!first.exists() && second.isFile)
+
+        val primary = File(root, "selection.json")
+        primary.writeText("{")
+        val reopened = SubtitleMemory(root, AtomicSnapshot())
+        assertEquals(settings, reopened.read())
+        reopened.prune()
+        check(primary.isFile && reopened.original(saved).second.bytes.contentEquals(text))
+        assertEquals(settings, reopened.read())
+    }
+
+    fun failedBackupDoesNotDiscardSourceFiles() = inDirectory { root, memory ->
+        val extra = memory.copySource(SubtitleSource("old.srt", "previous".encodeToByteArray()))
+        val selected = memory.copySource(SubtitleSource("new.srt", "selected".encodeToByteArray()))
+        val saved = SavedSubtitle.Imported(selected.name, "new.srt", SubtitleEncoding.UTF8)
+        memory.write(SubtitleSettings(choice = saved))
+        val blocked = File(root, "selection.json.bak")
+        check(blocked.mkdir())
+        File(blocked, "occupied").writeText("keep")
+        check(runCatching { memory.prune() }.exceptionOrNull() is IOException)
+        check(extra.isFile && selected.isFile)
+        assertEquals(saved, memory.read().choice)
+    }
+
+    fun cleanupProtectsTheFirstImportAndDoesNotUndoReset() = inDirectory { root, memory ->
+        val copy = memory.copySource(SubtitleSource("first.srt", "Good morning".encodeToByteArray()))
+        val saved = SavedSubtitle.Imported(copy.name, "first.srt", SubtitleEncoding.UTF8)
+        val settings = SubtitleSettings(-500, 1.1f, saved)
+        memory.write(settings)
+        memory.prune()
+        val primary = File(root, "selection.json")
+        check(primary.delete())
+        assertEquals(settings, memory.read())
+        memory.write(SubtitleSettings())
+        memory.prune()
+        check(!copy.exists())
+        primary.writeText("damaged")
+        assertEquals(SubtitleSettings(), memory.read())
+    }
+
     fun missingDocumentUsesOnlyTheCurrentTracksOriginalBytes() = inDirectory { root, memory ->
         val source = SubtitleSource("繁體/Episode 01.srt", "等等".toByteArray(charset("Big5")))
         val track = SubtitleSession.Track(File(root, "converted.srt"), android.net.Uri.EMPTY, source.name, SubtitleEncoding.BIG5, null)

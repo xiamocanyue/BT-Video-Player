@@ -105,7 +105,10 @@ internal class SubtitleMemory(private val directory: File, private val snapshots
 
     // Only the current choice survives playback. Never delete downloaded files or torrent payloads.
     fun prune() {
-        val keep = (read().choice as? SavedSubtitle.Imported)?.source
+        // The previous selection can name a source we are about to delete. If updating
+        // the backup fails, leave the sources intact so either snapshot still works.
+        val bytes = snapshots.checkpoint(target, LIMIT) { decode(it) != null }
+        val keep = (bytes?.let(::decode)?.choice as? SavedSubtitle.Imported)?.source
         directory.listFiles()?.filter { it.name != keep && sourceName.matches(it.name) }?.forEach { it.delete() }
     }
 
