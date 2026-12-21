@@ -1,5 +1,7 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.core.model.isPlatformSrt
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -17,6 +19,24 @@ class PlatformSrtTest {
         check(srt.frameAt(220_000) == PlatformSrt.Frame(null, null))
         check(srt.frameAt(41_000).text == "下一站")
         check(srt.frameAt(10_000).text == "傍晚的列车\nEvening train")
+    }
+
+    fun delayMovesBothCueBoundariesAndResetUsesTheSamePosition() {
+        val srt = PlatformSrt("""
+            00:00:00,000 --> 00:00:20,000
+            傍晚的列车
+
+            00:00:20,010 --> 00:03:40,000
+            下一站
+        """.trimIndent().lineSequence())
+        check(srt.frameAt(0, 60_000) == PlatformSrt.Frame(null, 60_000))
+        check(srt.frameAt(20_250, 500) == PlatformSrt.Frame("傍晚的列车", 20_500))
+        check(srt.frameAt(20_500, 500) == PlatformSrt.Frame(null, 20_510))
+        check(srt.frameAt(20_250, 0) == PlatformSrt.Frame("下一站", 220_000))
+        check(srt.frameAt(19_750, -500) == PlatformSrt.Frame("下一站", 219_500))
+        check(srt.frameAt(19_750, 0) == PlatformSrt.Frame("傍晚的列车", 20_000))
+        check(srt.frameAt(19_885, -125) == PlatformSrt.Frame("下一站", 219_875))
+        check(srt.frameAt(160_000, -60_000) == PlatformSrt.Frame(null, null))
     }
 
     fun overlapsSurviveShortCuesAndInvalidBlocks() {
@@ -49,6 +69,10 @@ class PlatformSrtTest {
         tracks.install(first, null, true, disable)
         tracks.install(second, null, false, disable)
         val (a, b) = tracks.tracks()
+        check(a.isPlatformSrt && b.isPlatformSrt)
+        val mpv = SubtitleTrackInfo(1, "en.srt", "en", true, isSelected = true)
+        check(mpv.isExternal && mpv.isSelected && !mpv.isPlatformSrt)
+        check(!mpv.copy(trackId = Int.MAX_VALUE.toLong()).isPlatformSrt)
         check(a.trackId > Int.MAX_VALUE && a.isExternal && a.isSelected && !b.isSelected)
         check(deselections == 1 && tracks.timeline?.frameAt(42_000)?.text == "Next stop")
         for (track in listOf(b, b, a, b)) {

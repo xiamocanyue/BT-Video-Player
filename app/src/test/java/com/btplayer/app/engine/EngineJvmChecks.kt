@@ -100,6 +100,7 @@ object EngineJvmChecks {
             PlaybackRecoveryTest()::oldPathsCannotReattachToNewBackend,
             PlaybackRecoveryTest()::missingPieceArrivalAutoResumesOnlyWhenUnpausedAndForbidsFallback,
             PlatformSrtTest()::cuesClearInGapsAndFollowSeeksInBothDirections,
+            PlatformSrtTest()::delayMovesBothCueBoundariesAndResetUsesTheSamePosition,
             PlatformSrtTest()::overlapsSurviveShortCuesAndInvalidBlocks,
             PlatformSrtTest()::switchingAtTheSamePositionAndLateImportsRespectSelection,
             PlatformSrtTest()::replacementKeepsThePreviousCueAndFileOnFailure,

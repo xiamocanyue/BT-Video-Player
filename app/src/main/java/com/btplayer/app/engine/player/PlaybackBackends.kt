@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.FIRST_PLATFORM_SRT_ID
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import java.io.File
 import java.io.IOException
@@ -372,6 +373,7 @@ internal class PlatformPlaybackBackend private constructor(
     private var seekCompleted = false
     private var position = resumeAtMs
     private var targetSpeed = 1f
+    private var srtDelayMs = 0L
     private val external = PlatformSrtTracks()
     private val subtitleTick = Runnable { refreshSrt() }
     private var embeddedEnabled = true
@@ -470,6 +472,7 @@ internal class PlatformPlaybackBackend private constructor(
 
     override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) = withContext(worker) {
         targetSpeed = speed
+        srtDelayMs = subtitleDelayMs
         val mode = when (aspect) {
             AspectMode.FILL -> MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
             AspectMode.STRETCH, AspectMode.FIT, AspectMode.RATIO_16_9, AspectMode.RATIO_4_3 ->
@@ -513,7 +516,7 @@ internal class PlatformPlaybackBackend private constructor(
 
     override suspend fun selectSubtitle(id: Long?) = withContext(worker) {
         if (!prepared) return@withContext
-        if (id != null && id > Int.MAX_VALUE) {
+        if (id != null && id >= FIRST_PLATFORM_SRT_ID) {
             external.select(id, ::disableEmbedded)
             refreshSrt()
         } else {
@@ -540,7 +543,7 @@ internal class PlatformPlaybackBackend private constructor(
             return
         }
         val now = player.currentPosition.toLong().coerceAtLeast(0)
-        val frame = timeline.frameAt(now)
+        val frame = timeline.frameAt(now, srtDelayMs)
         onSubtitle(frame.text)
         // Re-read the media clock at each boundary. Never seek the video to force a cue.
         val next = frame.nextChangeMs ?: return

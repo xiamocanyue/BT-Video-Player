@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.core.model.FIRST_PLATFORM_SRT_ID
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import java.io.File
 import java.io.IOException
@@ -7,8 +8,7 @@ import java.io.IOException
 /** MediaPlayer may not resend the current cue on a switch or clear it at its end.
  * Keep only the selected UTF-8 sidecar in memory and follow the playback clock. */
 internal class PlatformSrtTracks {
-    // Native MediaPlayer indices are Ints. Sidecars must never alias an embedded track.
-    private var nextId = Int.MAX_VALUE + 1L
+    private var nextId = FIRST_PLATFORM_SRT_ID
     private val files = mutableMapOf<Long, File>()
     private var selected: Long? = null
     var timeline: PlatformSrt? = null
@@ -79,25 +79,28 @@ internal class PlatformSrt(lines: Sequence<String>) {
         }
     }
 
-    fun frameAt(positionMs: Long): Frame {
+    fun frameAt(positionMs: Long, delayMs: Long = 0L): Frame {
+        // A positive delay moves cues later. Before the first delayed cue the subtitle clock is negative.
+        val subtitleMs = positionMs - delayMs
         var low = 0
         var high = cues.size
         while (low < high) {
             val mid = (low + high) ushr 1
-            if (cues[mid].start <= positionMs) low = mid + 1 else high = mid
+            if (cues[mid].start <= subtitleMs) low = mid + 1 else high = mid
         }
         var next = cues.getOrNull(low)?.start ?: Long.MAX_VALUE
         val active = mutableListOf<String>()
         var i = low - 1
-        while (i >= 0 && latestEnd[i] > positionMs) {
+        while (i >= 0 && latestEnd[i] > subtitleMs) {
             val cue = cues[i--]
-            if (cue.end > positionMs) {
+            if (cue.end > subtitleMs) {
                 active.add(cue.text)
                 next = minOf(next, cue.end)
             }
         }
         val text = if (active.isEmpty()) null else active.asReversed().joinToString("\n")
-        return Frame(text, next.takeUnless { it == Long.MAX_VALUE })
+        // The backend schedules the next refresh against the video clock.
+        return Frame(text, next.takeUnless { it == Long.MAX_VALUE }?.plus(delayMs))
     }
 
     private companion object {
