@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import java.io.File
 import java.io.IOException
@@ -53,6 +54,15 @@ internal interface PlaybackBackend {
     suspend fun close()
 }
 
+// Keep native ASS styling and font selection intact. These are defaults for plain text subtitles.
+internal fun SubtitleAppearance.mpvStyleOptions() = mapOf(
+    "sub-color" to "#" + color.argb.toString(16).takeLast(6),
+    "sub-pos" to position.percent.toString(),
+    "sub-border-style" to if (darkBackground) "background-box" else "outline-and-shadow",
+    "sub-back-color" to "#B8000000",
+    "sub-shadow-offset" to if (darkBackground) "5" else "0",
+)
+
 internal class MpvBackend private constructor(
     private val bridge: NativeMpvBridge,
     private val handle: Long,
@@ -69,6 +79,7 @@ internal class MpvBackend private constructor(
     private var seekInProgress = false
     private var replacement: Replacement? = null
     private var requestedOptions = Options(1f, AspectMode.FIT, 0L, 1f)
+    private var subtitleAppearance = SubtitleAppearance()
 
     private data class Options(val speed: Float, val aspect: AspectMode, val delayMs: Long, val scale: Float)
     private class Replacement(val audio: String?, val subtitle: String?, val external: String?, val files: List<File>) {
@@ -102,6 +113,7 @@ internal class MpvBackend private constructor(
                     loaded = true
                     DiagnosticLog.i("BtMpv", "File loaded")
                     applyOptions()
+                    applySubtitleAppearance()
                     if (replacing != null) restoreTracks(replacing)
                     if (seekingBeforeLoad > 0) {
                         seekLoaded(seekingBeforeLoad)
@@ -214,6 +226,18 @@ internal class MpvBackend private constructor(
             requestedOptions = Options(speed, aspect, subtitleDelayMs, subtitleScale)
             if (loaded) applyOptions()
         }
+
+    suspend fun setSubtitleAppearance(value: SubtitleAppearance) = withContext(Dispatchers.IO) {
+        subtitleAppearance = value
+        if (loaded) applySubtitleAppearance()
+    }
+
+    private fun applySubtitleAppearance() {
+        for ((option, value) in subtitleAppearance.mpvStyleOptions()) {
+            // An unsupported visual option must not interrupt decoding or the other style options.
+            if (bridge.set(handle, option, value) < 0) DiagnosticLog.w("BtMpv", "Unsupported subtitle style $option")
+        }
+    }
 
     private fun seekLoaded(positionMs: Long) {
         // V7-36: keyframe seeks over HTTP land 0.2-3.3 s before the target. EXACT_HTTP_SEEK=false restores them.

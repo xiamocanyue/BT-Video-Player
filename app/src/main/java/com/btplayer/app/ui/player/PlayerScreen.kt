@@ -77,12 +77,12 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
@@ -109,6 +109,8 @@ private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
 @Composable
 fun PlayerScreen(
     title: String,
+    subtitleAppearance: SubtitleAppearance,
+    saveSubtitleAppearance: suspend (SubtitleAppearance) -> Unit,
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
     platformSubtitle: String?,
@@ -155,6 +157,7 @@ fun PlayerScreen(
     var hudVisible by remember { mutableStateOf(true) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
+    var showSubtitleAppearance by remember { mutableStateOf(false) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var isLongPressBoost by remember { mutableStateOf(false) }
     var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -252,15 +255,7 @@ fun PlayerScreen(
 
         // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
         if (!platformSubtitle.isNullOrBlank()) {
-            Text(
-                platformSubtitle,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 36.dp)
-                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                color = Color.White, fontSize = (18 * subtitleScale).sp,
-                lineHeight = (23 * subtitleScale).sp, textAlign = TextAlign.Center,
-            )
+            StyledSubtitle(platformSubtitle, subtitleAppearance, subtitleScale)
         }
 
         // Gesture overlay with 24dp edge safe zone so system back swipe is never hijacked
@@ -787,6 +782,9 @@ fun PlayerScreen(
         }
     }
 
+    if (showSubtitleAppearance) {
+        SubtitleAppearanceDialog(subtitleAppearance, saveSubtitleAppearance) { showSubtitleAppearance = false }
+    }
     if (showSubtitleSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSubtitleSheet = false },
@@ -845,18 +843,30 @@ fun PlayerScreen(
                 }
 
                 val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
-                if (external != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        if (external != null) {
+                            CompactPillButton(
+                                label = "更改外挂字幕编码",
+                                primary = true,
+                                onClick = {
+                                    showSubtitleSheet = false
+                                    onChangeSubtitleEncoding(external.trackId)
+                                },
+                            )
+                        } else {
+                            Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted)
+                        }
+                    }
                     CompactPillButton(
-                        label = "更改外挂字幕编码",
-                        primary = true,
+                        label = "字幕样式",
                         onClick = {
                             showSubtitleSheet = false
-                            onChangeSubtitleEncoding(external.trackId)
+                            showSubtitleAppearance = true
                         },
                     )
-                } else {
-                    Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted)
                 }
                 HorizontalDivider(color = palette.hairline)
 
