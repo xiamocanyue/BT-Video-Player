@@ -18,6 +18,13 @@ internal data class SecondarySubtitle(val id: Long, val file: File?) {
 internal fun List<SubtitleTrackInfo>.secondaryChoices(): List<SubtitleTrackInfo> =
     if (none { it.isSelected }) emptyList() else filterNot { it.isSelected }
 
+// mpv has separate clocks for the two tracks. The player exposes one shared offset.
+internal inline fun applySubtitleDelay(delayMs: Long, includeSecondary: Boolean, set: (String, String) -> Unit) {
+    val seconds = (delayMs / 1000.0).toString()
+    set("sub-delay", seconds)
+    if (includeSecondary) set("secondary-sub-delay", seconds)
+}
+
 // Only small local files fit entirely within the player's 32 MiB forward cache budget.
 // Keep a shorter indexed look-back for larger files, and leave streams at mpv's defaults.
 internal fun indexedSubtitleWindowSeconds(localBytes: Long?): Int? = when {

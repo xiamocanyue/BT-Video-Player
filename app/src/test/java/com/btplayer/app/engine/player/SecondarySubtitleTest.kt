@@ -9,6 +9,19 @@ class SecondarySubtitleTest {
     private val second = SubtitleTrackInfo(2, isSecondary = true)
     private val imported = SubtitleTrackInfo(3, isExternal = true)
 
+    fun sharedDelayFollowsBothTracksAndResetsToZero() {
+        val settings = mutableMapOf<String, String>()
+        fun apply(ms: Long, dual: Boolean) = applySubtitleDelay(ms, dual) { key, value -> settings[key] = value }
+        apply(-125, false)
+        assertEquals(mapOf("sub-delay" to "-0.125"), settings)
+        apply(-125, true)
+        assertEquals("-0.125", settings["secondary-sub-delay"])
+        apply(1500, true)
+        assertEquals(mapOf("sub-delay" to "1.5", "secondary-sub-delay" to "1.5"), settings)
+        apply(0, true)
+        assertEquals(mapOf("sub-delay" to "0.0", "secondary-sub-delay" to "0.0"), settings)
+    }
+
     fun indexedCueRecoveryBoundsLocalReadsAndSkipsStreams() {
         check(indexedSubtitleWindowSeconds(null) == null)
         check(indexedSubtitleWindowSeconds(-1) == null)

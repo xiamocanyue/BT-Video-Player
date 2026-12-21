@@ -247,7 +247,7 @@ internal class MpvBackend private constructor(
             AspectMode.RATIO_4_3 -> "4:3"
             else -> "-1"
         })
-        setting("sub-delay", (delayMs / 1000.0).toString())
+        applySubtitleDelay(delayMs, secondary != null, ::setting)
         setting("sub-scale", scale.toString())
         DiagnosticLog.i("BtMpv", "Playback options speed=$speed actualSpeed=${bridge.get(handle, "speed")} aspect=$aspect")
     }
@@ -309,8 +309,12 @@ internal class MpvBackend private constructor(
             } else null
             SecondarySubtitle(id, file)
         }
-        // Keep ordinary text below the status bar in landscape.
-        if (id != null) setting("secondary-sub-pos", "15")
+        if (id != null) {
+            // Keep ordinary text below the status bar in landscape.
+            setting("secondary-sub-pos", "15")
+            // A delay can already be active before the user picks a second track.
+            applySubtitleDelay(requestedOptions.delayMs, includeSecondary = true, ::setting)
+        }
         setting("secondary-sid", id?.toString() ?: "no")
         secondary = choice
     }
