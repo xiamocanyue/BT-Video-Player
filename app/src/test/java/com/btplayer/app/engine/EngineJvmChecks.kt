@@ -78,6 +78,7 @@ object EngineJvmChecks {
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
             SubtitleAppearanceTest()::storedStyleDefaultsAndValuesRoundTrip,
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
+            SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,

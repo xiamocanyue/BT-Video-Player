@@ -79,9 +79,6 @@ class PlayerActivity : ComponentActivity() {
         setContent {
             val scope = rememberCoroutineScope()
             val settings by container.settings.settings.collectAsState(initial = AppSettings())
-            LaunchedEffect(settings.subtitleAppearance) {
-                container.playerController.setSubtitleAppearance(playbackHost, settings.subtitleAppearance)
-            }
             val playbackState by container.playerController.state.collectAsState()
             val surfaceEpoch by container.playerController.surfaceEpoch.collectAsState()
             val subtitleTracks by container.playerController.tracks.collectAsState()
@@ -232,6 +229,7 @@ class PlayerActivity : ComponentActivity() {
                 PlayerScreen(
                     title = title,
                     subtitleAppearance = settings.subtitleAppearance,
+                    applySubtitleStyle = { style -> container.playerController.setSubtitleAppearance(playbackHost, style) },
                     saveSubtitleAppearance = { style -> container.settings.update { it.copy(subtitleAppearance = style) } },
                     state = playbackState,
                     torrentPlayback = torrentTarget != null,

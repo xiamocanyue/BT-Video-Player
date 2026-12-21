@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.sp
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.data.settings.SubtitleColor
 import com.btplayer.app.data.settings.SubtitlePosition
+import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
@@ -27,13 +28,13 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun BoxScope.StyledSubtitle(
     text: String,
-    appearance: SubtitleAppearance,
+    appearance: SubtitleRenderStyle,
     scale: Float,
     preview: Boolean = false,
 ) {
     Box(
         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()
-            .fillMaxHeight(appearance.position.percent / 100f),
+            .fillMaxHeight(appearance.positionPercent / 100f),
         contentAlignment = Alignment.BottomCenter,
     ) {
         Text(
@@ -70,7 +71,7 @@ internal fun SubtitleAppearanceDialog(
                         Brush.linearGradient(listOf(Color(0xFF203455), Color(0xFF658C9E), Color(0xFF33445A))),
                         RoundedCornerShape(12.dp),
                     ),
-                ) { StyledSubtitle("字幕效果预览", draft, 1f, preview = true) }
+                ) { StyledSubtitle("字幕效果预览", draft.renderStyle(), 1f, preview = true) }
                 Text("文字颜色", style = MaterialTheme.typography.titleSmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     SubtitleColor.entries.forEach { color ->

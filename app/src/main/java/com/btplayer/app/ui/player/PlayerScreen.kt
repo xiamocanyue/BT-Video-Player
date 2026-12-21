@@ -56,10 +56,12 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +76,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +86,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
@@ -107,9 +111,10 @@ private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerScreen(
+internal fun PlayerScreen(
     title: String,
     subtitleAppearance: SubtitleAppearance,
+    applySubtitleStyle: suspend (SubtitleRenderStyle) -> Unit,
     saveSubtitleAppearance: suspend (SubtitleAppearance) -> Unit,
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
@@ -155,6 +160,10 @@ fun PlayerScreen(
     val surfaceGenCounter = remember { AtomicLong(0L) }
 
     var hudVisible by remember { mutableStateOf(true) }
+    var playerHeight by remember { mutableIntStateOf(0) }
+    var controlsHeight by remember { mutableIntStateOf(0) }
+    val subtitleStyle = subtitleAppearance.renderStyle(playerHeight, controlsHeight)
+    LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
     var showSubtitleAppearance by remember { mutableStateOf(false) }
@@ -249,13 +258,13 @@ fun PlayerScreen(
                         })
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().onSizeChanged { playerHeight = it.height },
             )
         }
 
         // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
         if (!platformSubtitle.isNullOrBlank()) {
-            StyledSubtitle(platformSubtitle, subtitleAppearance, subtitleScale)
+            StyledSubtitle(platformSubtitle, subtitleStyle, subtitleScale)
         }
 
         // Gesture overlay with 24dp edge safe zone so system back swipe is never hijacked
@@ -553,10 +562,13 @@ fun PlayerScreen(
                     }
 
                     // Bottom Control Bar
+                    // Wait for the fade-out to finish before returning captions to the saved position.
+                    DisposableEffect(Unit) { onDispose { controlsHeight = 0 } }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
+                            .onSizeChanged { controlsHeight = it.height }
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {

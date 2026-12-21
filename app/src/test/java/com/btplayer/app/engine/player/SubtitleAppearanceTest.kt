@@ -13,7 +13,7 @@ class SubtitleAppearanceTest {
             for (background in listOf(true, false)) {
                 val appearance = SubtitleAppearance(color, position, background)
                 assertEquals(appearance, SubtitleAppearance.decode(color.name, position.name, background))
-                val options = appearance.mpvStyleOptions()
+                val options = appearance.renderStyle().mpvStyleOptions()
                 check(options.getValue("sub-color").matches(Regex("#[0-9a-f]{6}")))
                 check(options.getValue("sub-pos").toInt() in 70..100)
             }
@@ -21,16 +21,28 @@ class SubtitleAppearanceTest {
     }
 
     fun mpvStylesAreReversibleWithoutOverridingAss() {
-        val preset = SubtitleAppearance(SubtitleColor.YELLOW, SubtitlePosition.RAISED, true).mpvStyleOptions()
+        val preset = SubtitleAppearance(SubtitleColor.YELLOW, SubtitlePosition.RAISED, true).renderStyle().mpvStyleOptions()
         assertEquals("#ffdf70", preset["sub-color"])
         assertEquals("85", preset["sub-pos"])
         assertEquals("background-box", preset["sub-border-style"])
-        val defaults = SubtitleAppearance().mpvStyleOptions()
+        val defaults = SubtitleAppearance().renderStyle().mpvStyleOptions()
         assertEquals(preset.keys, defaults.keys)
         assertEquals("#ffffff", defaults["sub-color"])
         assertEquals("100", defaults["sub-pos"])
         assertEquals("outline-and-shadow", defaults["sub-border-style"])
         assertEquals("0", defaults["sub-shadow-offset"])
         check(preset.keys.none { "ass" in it || "font" in it || it == "sub-delay" || it == "sub-scale" })
+    }
+
+    fun controlsOnlyLiftSubtitlesWhenTheyOverlap() {
+        val saved = SubtitleAppearance(SubtitleColor.CYAN, SubtitlePosition.RAISED, true)
+        val original = saved.renderStyle()
+        assertEquals(original, saved.renderStyle(0, 200))
+        assertEquals(original, saved.renderStyle(1200, 120))
+        assertEquals(original.copy(positionPercent = 82), saved.renderStyle(1184, 210))
+        assertEquals("70", saved.renderStyle(720, 216).mpvStyleOptions()["sub-pos"])
+        assertEquals(original.copy(positionPercent = 50), saved.renderStyle(360, 450))
+        assertEquals(original, saved.renderStyle(720, 0))
+        assertEquals(SubtitlePosition.RAISED, saved.position)
     }
 }

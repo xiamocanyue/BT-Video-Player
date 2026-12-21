@@ -87,7 +87,7 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 打开「字幕控制 → 字幕样式」，可预览白色、暖黄或浅蓝文字，选择默认、上移或较高位置，并按需开启半透明黑底。点「应用」后所有视频共用这套样式。点「取消」保留当前设置，点「恢复默认」后再应用即可还原。
 
-这些设置适用于普通文本字幕。播放器保留 [mpv 的 ASS 样式处理](https://mpv.io/manual/stable/#options-sub-color)，带有独立排版的字幕可能继续使用自带颜色和位置。
+显示播放控制栏时，靠近底部的普通文本字幕会临时上移。控制栏收起后，字幕自动回到选定的位置。播放器保留 [mpv 的 ASS 样式处理](https://mpv.io/manual/stable/#options-sub-color)，带有独立排版的字幕可能继续使用自带颜色和位置。
 
 ## 在线字幕
 

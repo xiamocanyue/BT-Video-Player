@@ -16,6 +16,15 @@ data class SubtitleAppearance(
     val position: SubtitlePosition = SubtitlePosition.BOTTOM,
     val darkBackground: Boolean = false,
 ) {
+    // Use the measured player area (excluding system navigation). A very tall panel can
+    // consume most of the screen in landscape, so keep captions below the top controls.
+    internal fun renderStyle(playerHeight: Int = 0, controlsHeight: Int = 0): SubtitleRenderStyle {
+        val limit = if (playerHeight > 0 && controlsHeight > 0) {
+            ((playerHeight - controlsHeight) * 100L / playerHeight).toInt().coerceIn(50, 100)
+        } else 100
+        return SubtitleRenderStyle(color, minOf(position.percent, limit), darkBackground)
+    }
+
     companion object {
         internal fun decode(color: String?, position: String?, background: Boolean?) = SubtitleAppearance(
             color = SubtitleColor.entries.firstOrNull { it.name == color } ?: SubtitleColor.WHITE,
@@ -24,3 +33,6 @@ data class SubtitleAppearance(
         )
     }
 }
+
+/** Transient layout. Only the user's original SubtitleAppearance is persisted. */
+internal data class SubtitleRenderStyle(val color: SubtitleColor, val positionPercent: Int, val darkBackground: Boolean)

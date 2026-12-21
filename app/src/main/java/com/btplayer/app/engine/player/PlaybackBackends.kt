@@ -9,8 +9,9 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
-import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleRenderStyle
 import java.io.File
 import java.io.IOException
 import kotlin.math.roundToLong
@@ -55,9 +56,9 @@ internal interface PlaybackBackend {
 }
 
 // Keep native ASS styling and font selection intact. These are defaults for plain text subtitles.
-internal fun SubtitleAppearance.mpvStyleOptions() = mapOf(
+internal fun SubtitleRenderStyle.mpvStyleOptions() = mapOf(
     "sub-color" to "#" + color.argb.toString(16).takeLast(6),
-    "sub-pos" to position.percent.toString(),
+    "sub-pos" to positionPercent.toString(),
     "sub-border-style" to if (darkBackground) "background-box" else "outline-and-shadow",
     "sub-back-color" to "#B8000000",
     "sub-shadow-offset" to if (darkBackground) "5" else "0",
@@ -79,7 +80,7 @@ internal class MpvBackend private constructor(
     private var seekInProgress = false
     private var replacement: Replacement? = null
     private var requestedOptions = Options(1f, AspectMode.FIT, 0L, 1f)
-    private var subtitleAppearance = SubtitleAppearance()
+    private var subtitleAppearance = SubtitleAppearance().renderStyle()
 
     private data class Options(val speed: Float, val aspect: AspectMode, val delayMs: Long, val scale: Float)
     private class Replacement(val audio: String?, val subtitle: String?, val external: String?, val files: List<File>) {
@@ -227,13 +228,16 @@ internal class MpvBackend private constructor(
             if (loaded) applyOptions()
         }
 
-    suspend fun setSubtitleAppearance(value: SubtitleAppearance) = withContext(Dispatchers.IO) {
+    suspend fun setSubtitleAppearance(value: SubtitleRenderStyle) = withContext(Dispatchers.IO) {
+        val previous = subtitleAppearance
         subtitleAppearance = value
-        if (loaded) applySubtitleAppearance()
+        if (loaded) applySubtitleAppearance(previous)
     }
 
-    private fun applySubtitleAppearance() {
+    private fun applySubtitleAppearance(previous: SubtitleRenderStyle? = null) {
+        val applied = previous?.mpvStyleOptions()
         for ((option, value) in subtitleAppearance.mpvStyleOptions()) {
+            if (applied?.get(option) == value) continue
             // An unsupported visual option must not interrupt decoding or the other style options.
             if (bridge.set(handle, option, value) < 0) DiagnosticLog.w("BtMpv", "Unsupported subtitle style $option")
         }
