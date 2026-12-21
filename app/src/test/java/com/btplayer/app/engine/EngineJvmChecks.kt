@@ -81,6 +81,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
+            SubtitleCharsetTest()::zipNamesPreferUtf8AndSupportLegacyChineseWithoutChangingContents,
+            SubtitleCharsetTest()::zipNamesRejectInvalidUtf8FlagsAndUnsafeTrailingEntries,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,

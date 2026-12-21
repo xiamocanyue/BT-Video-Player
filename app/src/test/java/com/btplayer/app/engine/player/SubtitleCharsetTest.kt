@@ -6,6 +6,7 @@ import com.btplayer.app.engine.assertThrows
 import com.btplayer.app.ui.player.subtitlePreview
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.nio.charset.Charset
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -134,13 +135,41 @@ class SubtitleCharsetTest {
         }
     }
 
-    private fun archive(vararg entries: Pair<String, ByteArray>) = ByteArrayOutputStream().apply {
-        ZipOutputStream(this).use { zip ->
-            for ((name, bytes) in entries) {
-                zip.putNextEntry(ZipEntry(name))
-                zip.write(bytes)
-                zip.closeEntry()
+    fun zipNamesPreferUtf8AndSupportLegacyChineseWithoutChangingContents() {
+        val name = "sub/中文字幕/第01集.srt"
+        val payload = cue("等等").toByteArray(charset("Big5"))
+        val gbk = charset("GBK")
+        val zip = archive("first.srt" to cue("English").toByteArray(), name to payload, names = gbk)
+        val selected = helper.readSource(zip.inputStream(), "test.zip", true, name)
+        assertEquals(name, selected.name)
+        check(payload.contentEquals(selected.bytes))
+        assertEquals(cue("等等"), helper.decode(selected.bytes, charset("Big5")))
+
+        val utf8 = archive(name to payload)
+        assertEquals(name, helper.readSource(utf8.inputStream(), "test.zip", false).name)
+        // Clear the UTF-8 bit in the local header, as some older writers do.
+        utf8[7] = (utf8[7].toInt() and 0xF7).toByte()
+        assertEquals(name, helper.readSource(utf8.inputStream(), "test.zip", false).name)
+    }
+
+    fun zipNamesRejectInvalidUtf8FlagsAndUnsafeTrailingEntries() {
+        val data = cue("字幕").toByteArray()
+        val gbk = charset("GBK")
+        val flagged = archive("中文字幕.srt" to data, names = gbk)
+        flagged[7] = (flagged[7].toInt() or 0x08).toByte()
+        assertThrows<IOException> { helper.readSource(flagged.inputStream(), "test.zip", false) }
+        val unsafe = archive("字幕.srt" to data, "中文/../越界.srt" to data, names = gbk)
+        assertThrows<IOException> { helper.readSource(unsafe.inputStream(), "test.zip", false) }
+    }
+
+    private fun archive(vararg entries: Pair<String, ByteArray>, names: Charset = Charsets.UTF_8) =
+        ByteArrayOutputStream().apply {
+            ZipOutputStream(this, names).use { zip ->
+                for ((name, bytes) in entries) {
+                    zip.putNextEntry(ZipEntry(name))
+                    zip.write(bytes)
+                    zip.closeEntry()
+                }
             }
-        }
-    }.toByteArray()
+        }.toByteArray()
 }
