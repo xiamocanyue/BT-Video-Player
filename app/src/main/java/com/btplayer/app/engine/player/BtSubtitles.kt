@@ -45,16 +45,21 @@ private fun languageRank(suffix: String, preference: BtSubtitlePreference): Int 
     }
 }
 
+internal data class BtSubtitleTarget(val file: TorrentFileRef, val srtOnly: Boolean) {
+    val extensions = if (srtOnly) setOf("srt") else SubtitleCharsetHelper.extensions
+}
+
 internal fun btSubtitleCandidates(
-    video: TorrentFileRef,
+    target: BtSubtitleTarget,
     files: List<TorrentFileLayout>,
     preference: BtSubtitlePreference,
 ): List<BtSubtitle> {
+    val video = target.file
     val stem = files.getOrNull(video.fileIndex)?.relativePath?.substringBeforeLast('.') ?: return emptyList()
     // Bound both the number of live piece watches and the total number of external tracks.
     return sameStemCompanions(files, video.fileIndex).map { files[it] }.filter {
         it.sizeBytes in 1L..SubtitleCharsetHelper.MAX_FILE.toLong() &&
-            it.relativePath.substringAfterLast('.').lowercase() in SubtitleCharsetHelper.extensions
+            it.relativePath.substringAfterLast('.').lowercase() in target.extensions
     }.sortedBy {
         languageRank(it.relativePath.substringBeforeLast('.').drop(stem.length), preference)
     }.take(MAX_BT_SUBTITLE_TRACKS).mapIndexed { rank, file ->

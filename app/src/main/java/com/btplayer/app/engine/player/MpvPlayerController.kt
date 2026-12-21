@@ -20,7 +20,6 @@ import com.btplayer.app.engine.bt.TorrentCoordinator
 import com.btplayer.app.engine.bt.buildDualTrackPlan
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.SubtitleTrackInfo
-import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.core.storage.StorageManager
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.db.TorrentRepository
@@ -202,7 +201,6 @@ class MpvPlayerController(
             }
             media = item
             if (target is PlaybackTarget.Torrent) {
-                item.btSubtitleJob = scope.launch { watchBtSubtitles(item, target.file) }
                 item.pieceBytes = try {
                     repository.find(target.file.torrentId)?.pieceLength?.toLong()?.takeIf { it > 0 } ?: 0L
                 } catch (cancelled: CancellationException) {
@@ -534,9 +532,21 @@ class MpvPlayerController(
         }
     }
 
-    private suspend fun watchBtSubtitles(item: Media, video: TorrentFileRef) {
+    private fun startBtSubtitles(item: Media) {
+        val torrent = item.target as? PlaybackTarget.Torrent ?: return
+        val video = BtSubtitleTarget(torrent.file, srtOnly = backend is PlatformPlaybackBackend)
+        // Keep the same watches across seeks and Surface changes. A backend fallback
+        // changes the eligible formats and invalidates only the automatic ranks.
+        if (item.btSubtitleTarget == video) return
+        item.btSubtitleJob?.cancel()
+        if (selectedSubtitle?.autoRank != null) selectedSubtitle = null
+        item.btSubtitleTarget = video
+        item.btSubtitleJob = scope.launch { watchBtSubtitles(item, video) }
+    }
+
+    private suspend fun watchBtSubtitles(item: Media, video: BtSubtitleTarget) {
         try {
-            val files = repository.files(video.torrentId).map { it.layout() }
+            val files = repository.files(video.file.torrentId).map { it.layout() }
             val preference = settings.settings.first().btSubtitlePreference
             val candidates = btSubtitleCandidates(video, files, preference)
             completedBtSubtitles(candidates, coordinator::observeFileCachedRanges).collect { candidate ->
@@ -637,6 +647,18 @@ class MpvPlayerController(
     ) {
         val select = candidate?.shouldSelect(selectedSubtitle) ?: true
         val current = backend?.takeIf { item.loaded }
+        // A new backend may already have restored this SRT from the previous one.
+        if (candidate != null && current is PlatformPlaybackBackend) {
+            val restored = item.subtitles.tracks.firstOrNull { it.btFile == candidate.file }
+            if (restored != null) {
+                val id = current.externalSubtitles().entries.firstOrNull { it.value == restored.file }?.key
+                if (id == null) current.subtitle(restored.file, select = select)
+                else if (select) current.selectSubtitle(id)
+                if (select) selectedSubtitle = SubtitleChoice(id, restored.file, candidate.rank)
+                mutableTracks.value = current.displayTracks()
+                return
+            }
+        }
         val old = draft.replacing?.file
         val replaceId = if (old != null && current != null) {
             current.externalSubtitles().entries.firstOrNull { it.value == old }?.key
@@ -740,6 +762,7 @@ class MpvPlayerController(
         item.loaded = false
         item.subtitleReady.value = false
         item.backendEpoch++
+        startBtSubtitles(item)
         item.reopenStartedMs = null
         item.retries.started()
         item.interrupted = false
@@ -1265,6 +1288,7 @@ class MpvPlayerController(
         val subtitles = SubtitleSession()
         val subtitleReady = MutableStateFlow(false)
         var btSubtitleJob: Job? = null
+        var btSubtitleTarget: BtSubtitleTarget? = null
         val byteTime = PlaybackByteTime()
         var cachedBytes = emptyList<CachedRangeSegment>()
         var cachedRangeJob: Job? = null

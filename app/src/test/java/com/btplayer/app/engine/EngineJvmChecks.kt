@@ -80,6 +80,7 @@ object EngineJvmChecks {
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
+            BtSubtitlesTest()::platformFiltersUnsupportedFilesBeforeRankingAndCapping,
             BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,
             BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,

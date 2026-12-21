@@ -14,7 +14,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class BtSubtitlesTest {
-    private val video = TorrentFileRef("sample", 0)
+    private val video = BtSubtitleTarget(TorrentFileRef("sample", 0), srtOnly = false)
 
     private fun candidates(vararg paths: String, preference: BtSubtitlePreference = BtSubtitlePreference.SIMPLIFIED) =
         btSubtitleCandidates(video, (listOf("Season/Show.01.mkv") + paths).mapIndexed { index, name ->
@@ -37,6 +37,19 @@ class BtSubtitlesTest {
         val limited = candidates(*many.toTypedArray())
         assertEquals(12, limited.size)
         assertEquals(31, limited.first().file.fileIndex)
+    }
+
+    fun platformFiltersUnsupportedFilesBeforeRankingAndCapping() {
+        val unsupported = (1..12).map { "Show.chs.$it." + listOf("ass", "SSA", "vtt")[it % 3] }
+        val paths = listOf("Show.mp4") + unsupported + listOf("Show.en.srt", "Show.cht.srt", "Show.chs.SRT")
+        val files = paths.mapIndexed { index, path -> TorrentFileLayout(index, path, 128L, isPadding = false) }
+        val platform = BtSubtitleTarget(video.file, srtOnly = true)
+        fun order(target: BtSubtitleTarget, preference: BtSubtitlePreference) =
+            btSubtitleCandidates(target, files, preference).map { it.file.fileIndex }
+        assertEquals((1..12).toList(), order(video, BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(15, 14, 13), order(platform, BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(14, 15, 13), order(platform, BtSubtitlePreference.TRADITIONAL))
+        assertEquals(listOf(13, 15, 14), order(platform, BtSubtitlePreference.ENGLISH))
     }
 
     fun languageOrderUsesOnlyTheSuffixAndHonorsPreferences() {
