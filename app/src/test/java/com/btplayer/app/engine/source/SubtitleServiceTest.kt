@@ -5,6 +5,7 @@ import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
+import com.btplayer.app.ui.player.torrentSubtitleTitle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.file.Files
@@ -174,6 +175,19 @@ class SubtitleServiceTest {
         check(subtitleKeyword("ABC-123 720p sample.mp4") == "ABC-123")
         check(subtitleKeyword("content://private/secret.mkv").isEmpty())
         check(!query.toString().contains(query.keyword))
+    }
+
+    fun torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId() {
+        val id = "ad5d3327-2144-480b-8136-b6dddc0fd3bd"
+        fun keyword(file: String?, title: String) = subtitleKeyword(torrentSubtitleTitle(file, title, id))
+        check(keyword("Sample.Show.S01E02.1080p.mp4", id) == "Sample Show S01E02")
+        check(keyword("Sample.Show.S01E01.1080p.mp4", "剧集合集") == "Sample Show S01E01")
+        check(keyword("1PONDO-123456_002.mkv", "1PONDO-123456_001") == "1PONDO-123456_002")
+        check(keyword(null, id).isEmpty())
+        check(keyword(" ", "BT:$id:1").isEmpty())
+        check(keyword(id.uppercase() + ".mp4", "剧集合集") == "剧集合集")
+        check(keyword(null, "magnet:?xt=example").isEmpty())
+        check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
     }
 
     fun subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels() {

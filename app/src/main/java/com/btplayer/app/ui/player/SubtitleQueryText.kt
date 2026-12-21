@@ -9,6 +9,12 @@ private val technicalSuffix = Regex("""(?i)(?:^|[\s_])(?:480p|720p|1080[pi]|2160
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
 private val installmentLabels = setOf("SEASON", "EPISODE", "EP", "PART", "DISC", "DISK", "CD", "VOL", "VOLUME")
 
+// Home and preview may supply a collection title or the private task ID instead of an episode.
+internal fun torrentSubtitleTitle(fileName: String?, displayTitle: String, torrentId: String): String =
+    listOfNotNull(fileName, displayTitle).firstOrNull {
+        it.isNotBlank() && !it.contains(torrentId, ignoreCase = true)
+    }.orEmpty()
+
 internal fun subtitleKeyword(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
     val base = title.substringAfterLast('/').substringAfterLast('\\').take(512)

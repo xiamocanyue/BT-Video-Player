@@ -74,6 +74,7 @@ object EngineJvmChecks {
             SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::subtitleKeywordKeepsMultipartCodesDistinct,
+            SubtitleServiceTest()::torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId,
             SubtitleServiceTest()::subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
