@@ -26,7 +26,8 @@ internal enum class SubtitleEncoding(val label: String) {
 internal class SubtitleSource(val name: String, val bytes: ByteArray)
 internal class DecodedSubtitle(val text: String, val charset: Charset)
 
-private const val SRT_TIME = """(\d{1,3}:[0-5]\d:[0-5]\d)(?:[,.](\d{1,3}))?"""
+// Accept the short mm:ss.fraction form used by some downloads, but not bare clock ranges in dialogue.
+private const val SRT_TIME = """(\d{1,3}:[0-5]\d:[0-5]\d|[0-5]\d:[0-5]\d(?=[,.]))(?:[,.](\d{1,3}))?"""
 private val srtTimingLine = Regex("""(?m)^[ \t]*$SRT_TIME[ \t]*-->[ \t]*$SRT_TIME([ \t]+.*)?$""")
 
 // libmpv treats ,90 as 90 milliseconds. A decimal fraction of .90 means 900 ms.
@@ -34,14 +35,14 @@ private fun normalizeSrtTimes(text: String): String {
     var copied = 0
     var output: StringBuilder? = null
     for (cue in srtTimingLine.findAll(text)) {
-        val from = cue.groupValues[2]
-        val to = cue.groupValues[4]
-        if (from.length == 3 && to.length == 3) continue
+        val (start, from, end, to, settings) = cue.destructured
+        if (start.length > 5 && end.length > 5 && from.length == 3 && to.length == 3) continue
         val result = output ?: StringBuilder(text.length).also { output = it }
         result.append(text, copied, cue.range.first)
-            .append(cue.groupValues[1]).append(',').append(from.padEnd(3, '0'))
-            .append(" --> ").append(cue.groupValues[3]).append(',').append(to.padEnd(3, '0'))
-            .append(cue.groupValues[5])
+            .append(if (start.length == 5) "00:$start" else start).append(',').append(from.padEnd(3, '0'))
+            .append(" --> ")
+            .append(if (end.length == 5) "00:$end" else end).append(',').append(to.padEnd(3, '0'))
+            .append(settings)
         copied = cue.range.last + 1
     }
     return output?.append(text, copied, text.length)?.toString() ?: text

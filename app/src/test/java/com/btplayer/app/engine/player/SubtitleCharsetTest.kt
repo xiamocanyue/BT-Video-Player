@@ -64,6 +64,27 @@ class SubtitleCharsetTest {
         assertEquals(expected, helper.playbackSrt(expected))
     }
 
+    fun shortSrtTimestampsGainHoursBeforeNumbering() {
+        val raw = "00:00.000 --> 00:20,900\r\n站台入口\r\n00:20,90 --> 00:35.50\r\n候车大厅\r\n" +
+            "01:00,050 --> 03:40.5\r\n最后一站"
+        val expected = "1\n00:00:00,000 --> 00:00:20,900\n站台入口\n\n" +
+            "2\n00:00:20,900 --> 00:00:35,500\n候车大厅\n\n3\n00:01:00,050 --> 00:03:40,500\n最后一站"
+        assertEquals(expected, helper.playbackSrt(raw))
+        assertEquals(expected, helper.playbackSrt(expected))
+    }
+
+    fun mixedHourSrtKeepsIndicesAndClockText() {
+        val raw = "17\r\n00:00,000 --> 00:00:20,900 X1:20\r\n08:00 --> 12:00\r\n\r\n" +
+            "18\r\n00:00:20.9 --> 01:35,500\r\n时间 11:20.3 --> 12:00.5\r\n"
+        val expected = raw.replaceFirst("00:00,000", "00:00:00,000")
+            .replace("00:00:20.9 --> 01:35,500", "00:00:20,900 --> 00:01:35,500")
+        assertEquals(expected, helper.playbackSrt(raw))
+        for (line in listOf("60:00,000 --> 70:00,000", "00:01.000 --> 00:61.000", "01:02 --> 03:04,000",
+            "00:01,0000 --> 00:20,000", "00:01. --> 00:02.999")) {
+            assertEquals(line, helper.playbackSrt(line))
+        }
+    }
+
     fun numberedSrtPadsShortFractionsWithoutRewritingDialogue() {
         val line = "00:00:02,05 --> 00:00:20.9 X1:20 X2:100"
         val file = "27\r\n$line\r\n<i>时间 00:00:02,05 --> 00:00:20.9</i>\r\n\r\n" +
