@@ -364,6 +364,7 @@ private fun SourceCapabilities.labels() = buildList {
     if (actorSearch) add("演员搜索")
     if (actorWorks) add("演员作品")
     if (magnetSearch) add("磁力搜索")
+    if (subtitleSearch) add("字幕搜索")
 }.joinToString("、").ifEmpty { "—" }
 
 @Composable
@@ -457,6 +458,7 @@ internal fun alternativeRuleOrigin(source: SourceSummary): SourceOriginKind? =
 internal fun sourceCategoryLabels(capabilities: SourceCapabilities): List<String> = buildList {
     if (capabilities.search || capabilities.detail || capabilities.actorSearch || capabilities.actorWorks) add("资料站")
     if (capabilities.magnetSearch) add("磁力站")
+    if (capabilities.subtitleSearch) add("字幕源")
 }
 
 @Composable

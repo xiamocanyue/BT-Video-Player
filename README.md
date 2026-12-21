@@ -69,13 +69,29 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 161 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 172 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
 ## 外挂字幕编码
 
 在播放器打开「字幕 → 本地外挂」，选择 SRT、ASS、SSA、VTT 文件或包含字幕的 ZIP。先看预览，再点「加载字幕」。默认自动识别，简体中文乱码时可试 GBK 或 GB18030，繁体中文可试 Big5，也可选择 UTF-8、UTF-16LE 或 UTF-16BE。
 
 播放中选中已加载的外挂轨，点「更改外挂字幕编码」即可从原文件重新预览。点「应用编码」后生效，取消则保留原字幕。更改仅用于当前视频的这条外挂轨，不改写原文件。
+
+## ASS 中文字幕
+
+内封和外挂 ASS 字幕会自动使用可用的中文字体。字幕指定的字体缺失时，播放器优先使用系统 Noto Sans CJK SC，无法读取时使用内置的 [BT Subtitle Han 字体子集](app/src/main/assets/subtitle-fonts/NOTICE.txt)。无需联网或手动设置。部分生僻字和扩展区汉字仍依赖设备或视频自带的字体。
+
+如果预览里已经是乱码，可先更改外挂字幕编码。预览正确、播放时却显示方块，通常是字体缺字。
+
+## 在线字幕
+
+1. 在本地或 BT 播放器打开「字幕 → 搜在线字幕」。面板会预填片名或番号，确认关键词和来源后点「搜索」。这一步才向所选源发送关键词。
+2. 可以按语言筛选本次返回的结果。点「下载并加载」，播放器保存原件并以 UTF-8 加载。需要修正乱码时，在「字幕控制」中选择该轨并更改编码。
+3. 再次播放同一视频时，打开「搜在线字幕 → 已下载」，即可离线加载。原件保存在应用私有目录，BT 字幕按任务和文件索引分开存放，随任务移除。
+
+默认使用 [Subtitles.website](https://www.subtitles.website/docs/)，访客有请求限额。在「设置 → 字幕源管理」或播放器的「管理源」可填入自己的 [OpenSubtitles API Key](https://www.opensubtitles.com/en/consumers) 启用该源，清除密钥即可停用。支持在「源规则与域名」中启用 [字幕订阅规则](PHASE2_WORK.md#在线字幕搜索与下载)。
+
+支持 SRT、VTT、ASS、SSA 和 ZIP，系统播放器回退模式仅支持 SRT。下载体小于 8 MiB，单文件最多 4 MiB，ZIP 最多 128 项、解压总量最多 16 MiB。不支持 RAR、7z。
 
 ---
 

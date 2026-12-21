@@ -8,6 +8,7 @@ import android.os.Process
 import coil.Coil
 import com.btplayer.app.core.diagnostics.CrashLog
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.network.NetworkPolicyMonitor
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
@@ -35,7 +36,7 @@ import com.btplayer.app.engine.source.BuiltinRulesLoader
 import com.btplayer.app.engine.source.DataStoreMirrors
 import com.btplayer.app.engine.source.DataStoreSubscriptionPins
 import com.btplayer.app.engine.source.DiscoverService
-import com.btplayer.app.engine.source.NoOpSourceServices
+import com.btplayer.app.engine.source.SubtitleService
 import com.btplayer.app.engine.source.SourceCatalog
 import com.btplayer.app.engine.source.SourceMirrors
 import com.btplayer.app.engine.source.sourceCoverLoader
@@ -104,7 +105,17 @@ class AppContainer(context: Context) {
             val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope, mirrors) {
                 BuiltinRulesLoader.load(app.assets)
             }
-            SourceServices(catalog, DiscoverService(catalog, sourceNetwork, mirrors), NoOpSourceServices)
+            val subtitles = SubtitleService(sourceNetwork, settings.openSubtitlesKey, catalog.activeRules,
+                mirrors, subtitleCharsetHelper) { key ->
+                when (key) {
+                    is PlaybackMediaKey.Local -> storage.subtitleDirectory(key)
+                    is PlaybackMediaKey.Bt -> {
+                        val task = torrents.find(key.torrentId) ?: throw java.io.IOException("Task unavailable")
+                        storage.subtitleDirectory(task.storageIdentity(), key.fileIndex)
+                    }
+                }
+            }
+            SourceServices(catalog, DiscoverService(catalog, sourceNetwork, mirrors), subtitles)
         }
     }
     val sourceCatalog: SourceCatalogApi get() = sourceServices.catalog

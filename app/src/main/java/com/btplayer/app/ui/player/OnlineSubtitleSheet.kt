@@ -1,0 +1,241 @@
+package com.btplayer.app.ui.player
+
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.btplayer.app.domain.*
+import com.btplayer.app.engine.source.WEBSITE
+import com.btplayer.app.ui.components.FilterChipPill
+import com.btplayer.app.ui.settings.SubtitleSourcesDialog
+import com.btplayer.app.ui.theme.LocalBtPalette
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun OnlineSubtitleSheet(
+    title: String,
+    mediaKey: String,
+    api: SubtitleSearchApi,
+    saveKey: suspend (String) -> Unit,
+    load: suspend (File) -> Unit,
+    dismiss: () -> Unit,
+) {
+    val palette = LocalBtPalette.current
+    val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val providers by api.providers.collectAsState(initial = emptyMap())
+    var settings by remember { mutableStateOf(false) }
+    var offline by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf(subtitleKeyword(title)) }
+    var provider by remember { mutableStateOf(WEBSITE) }
+    var results by remember { mutableStateOf<List<SubtitleCandidate>?>(null) }
+    var saved by remember { mutableStateOf<List<File>>(emptyList()) }
+    var language by remember { mutableStateOf("全部") }
+    var error by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var job by remember { mutableStateOf<Job?>(null) }
+    val idle = status == null
+
+    fun reset() {
+        results = null
+        error = null
+        language = "全部"
+    }
+    fun runRequest(label: String, action: suspend () -> Unit) {
+        if (status != null) return
+        focus.clearFocus()
+        status = label
+        error = null
+        job = scope.launch {
+            try {
+                action()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "操作失败，请检查网络、字幕格式或视频是否仍在播放"
+            } finally {
+                status = null
+            }
+        }
+    }
+    fun search() {
+        if (query.isBlank() || !idle) return
+        reset()
+        runRequest("正在搜索…") {
+            when (val response = api.search(SubtitleQuery(query.trim(), sourceId = provider))) {
+                is SourceResult.Success -> results = response.value
+                is SourceResult.Failure -> error = response.error.subtitleMessage()
+            }
+        }
+    }
+    suspend fun loadFile(file: File) {
+        try {
+            load(file)
+            dismiss()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            error = "文件已保存，播放器未能加载。可在「已下载」重试，或改选 SRT 字幕。"
+        }
+    }
+    fun download(item: SubtitleCandidate) = runRequest("正在下载并加载字幕…") {
+        when (val result = api.fetch(item, mediaKey)) {
+            is SourceResult.Success -> loadFile(result.value)
+            is SourceResult.Failure -> error = result.error.subtitleMessage()
+        }
+    }
+    LaunchedEffect(offline, mediaKey) {
+        if (offline) {
+            try {
+                saved = api.downloaded(mediaKey)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                error = "无法读取当前视频的字幕目录"
+            }
+        }
+    }
+    LaunchedEffect(providers) {
+        if (providers.isNotEmpty() && provider !in providers) {
+            job?.cancel()
+            provider = providers.keys.first()
+            reset()
+        }
+    }
+    if (settings) SubtitleSourcesDialog(providers, saveKey) { settings = false }
+    val visible = remember(results, language) {
+        results.orEmpty().filter { language == "全部" || subtitleLanguage(it.languageCode) == language }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = { job?.cancel(); dismiss() },
+        containerColor = palette.cardSurface,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (offline) "已下载字幕" else "在线字幕", Modifier.weight(1f),
+                    color = palette.inkPrimary, style = MaterialTheme.typography.titleLarge)
+                TextButton(onClick = { settings = true }, enabled = idle) { Text("管理源") }
+                TextButton(onClick = { offline = !offline; error = null; focus.clearFocus() }, enabled = idle) {
+                    Text(if (offline) "在线搜索" else "已下载")
+                }
+                IconButton(onClick = { job?.cancel(); dismiss() }) { Icon(Icons.Outlined.Close, "关闭") }
+            }
+            status?.let { message ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(message, Modifier.weight(1f).padding(start = 10.dp))
+                    TextButton(onClick = { job?.cancel() }) { Text("取消") }
+                }
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(vertical = 8.dp)) }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(top = 6.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (offline) {
+                    item { Hint(if (saved.isEmpty()) "当前视频还没有下载过字幕" else "仅显示当前视频的字幕，可离线加载") }
+                    items(saved) { file ->
+                        SubtitleRow(file.nameWithoutExtension.substringAfter('-'), file.extension.uppercase(),
+                            "加载", idle) {
+                            runRequest("正在加载…") { loadFile(file) }
+                        }
+                    }
+                } else {
+                    item {
+                        OutlinedTextField(
+                            value = query, onValueChange = { query = it.take(160); reset() },
+                            singleLine = true, enabled = idle, modifier = Modifier.fillMaxWidth(),
+                            label = { Text("片名、番号或文件名") },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { search() }),
+                            trailingIcon = {
+                                TextButton(onClick = { search() }, enabled = idle && query.isNotBlank()) {
+                                    Icon(Icons.Outlined.Search, null, Modifier.size(18.dp))
+                                    Text("搜索")
+                                }
+                            },
+                        )
+                    }
+                    item {
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            providers.forEach { (id, name) ->
+                                FilterChipPill(name.take(32), id == provider, {
+                                    if (idle && provider != id) { provider = id; reset() }
+                                })
+                            }
+                        }
+                    }
+                    if (results == null && idle && error == null) {
+                        item { Hint("点击搜索后只向所选源发送关键词。下载的字幕会自动加载，并保存在当前视频的「已下载」中。") }
+                    } else if (results?.isEmpty() == true) {
+                        item { Hint("没有找到字幕，试试缩短片名、改用原名或更换字幕源。") }
+                    } else if (!results.isNullOrEmpty()) {
+                        item {
+                            val languages = results.orEmpty().map { subtitleLanguage(it.languageCode) }.distinct()
+                                .sortedBy { when (it) { "中文" -> 0; "英语" -> 1; "日语" -> 2; else -> 3 } }
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                (listOf("全部") + languages).forEach { label ->
+                                    FilterChipPill(label, language == label, { if (idle) language = label })
+                                }
+                            }
+                        }
+                        item { Hint("共 " + visible.size + " 条 · 下载并加载后可在字幕控制中更改编码") }
+                        items(visible) { item ->
+                            val detail = listOfNotNull(subtitleLanguage(item.languageCode),
+                                item.format?.take(12)?.uppercase(),
+                                item.downloadCount?.let { it.toString() + " 次下载" }).joinToString("  ·  ")
+                            SubtitleRow(item.title, detail, "下载并加载", idle) { download(item) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, color = LocalBtPalette.current.inkSecondary, style = MaterialTheme.typography.bodySmall)
+}
+
+@Composable
+private fun SubtitleRow(title: String, detail: String, action: String, enabled: Boolean, click: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Hint(detail)
+        }
+        TextButton(enabled = enabled, onClick = click) { Text(action) }
+    }
+    HorizontalDivider(color = LocalBtPalette.current.hairline, modifier = Modifier.padding(top = 8.dp))
+}
+
+private fun SourceError.subtitleMessage() = when (this) {
+    SourceError.Network -> "无法连接字幕源。请重试或检查网络和 DoH 设置。"
+    is SourceError.RateLimited -> "请求过于频繁或下载额度已用完，请稍后重试或更换字幕源"
+    is SourceError.Blocked -> reason
+    is SourceError.RuleBroken -> detail
+    is SourceError.Challenge -> "字幕源要求验证，请更换来源"
+}

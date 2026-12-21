@@ -26,7 +26,19 @@ internal object JniMpvBridge : NativeMpvBridge {
         }
     }
 
-    override external fun create(appContext: Context, surface: Surface, hardware: Boolean): Long
+    override fun create(appContext: Context, surface: Surface, hardware: Boolean): Long {
+        val font = AssSubtitleFonts.resolve(appContext)
+        return createPlayer(appContext, surface, hardware, font.family, font.directory?.absolutePath)
+    }
+
+    private external fun createPlayer(
+        appContext: Context,
+        surface: Surface,
+        hardware: Boolean,
+        fontFamily: String,
+        fontDirectory: String?,
+    ): Long
+
     override external fun command(handle: Long, args: Array<String>): Int
     override external fun set(handle: Long, key: String, value: String): Int
     override external fun get(handle: Long, key: String): String?
