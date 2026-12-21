@@ -116,18 +116,48 @@ internal fun SubtitleEncodingDialog(
 
 /** Omit timing and layout markup without changing the text written to the player. */
 internal fun subtitlePreview(text: String): String {
-    val head = text.take(64 * 1024)
-    val ass = head.contains("[Events]", ignoreCase = true)
-    return head.lineSequence().map { it.trim() }.mapNotNull { line ->
-        when {
-            line.isBlank() || "-->" in line || line.toLongOrNull() != null -> null
-            line.startsWith("Dialogue:", ignoreCase = true) ->
-                line.split(',', limit = 10).getOrNull(9)?.replace("\\N", " ")
-            ass || line.startsWith("WEBVTT") || line.startsWith("NOTE ") -> null
-            else -> line
-        }
-    }.map { it.take(512).replace(subtitleMarkup, "").trim() }
+    val head = text.take(64 * 1024).removePrefix("\uFEFF").trimStart()
+    val lines = head.lineSequence().map { it.trim() }
+    val dialogue = if (head.contains("[Events]", true) || head.startsWith("Dialogue:", true)) {
+        lines.filter { it.startsWith("Dialogue:", true) }
+            .mapNotNull { it.split(',', limit = 10).getOrNull(9)?.replace("\\N", " ") }
+    } else {
+        previewCues(lines, head.startsWith("WEBVTT"))
+    }
+    return dialogue.map { it.take(512).replace(subtitleMarkup, "").trim() }
         .filter { it.isNotEmpty() }.take(3).joinToString("\n")
+}
+
+private const val PREVIEW_TIME = """(?:\d{1,3}:[0-5]\d:[0-5]\d(?:[,.]\d{1,3})?|[0-5]\d:[0-5]\d[,.]\d{1,3})"""
+private val previewTiming = Regex("""$PREVIEW_TIME[ \t]*-->[ \t]*$PREVIEW_TIME(?:[ \t]+.*)?""")
+
+private fun previewCues(lines: Sequence<String>, webVtt: Boolean): Sequence<String> = sequence {
+    var inCue = false
+    var hasText = false
+    var index: Int? = null
+    var pending: String? = null
+    // Hold one line until we know whether a timestamp follows it. In SRTs without
+    // blank separators, only a consecutive number after dialogue starts a new cue.
+    for (line in lines + "") {
+        val timing = "-->" in line && previewTiming.matches(line)
+        val number = if (timing && !webVtt) {
+            pending?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+                ?.takeIf { !inCue || (hasText && index == it - 1) }
+        } else null
+        // WebVTT headers, comments and cue identifiers precede the timing line.
+        if (pending != null && number == null && (!webVtt || inCue)) {
+            yield(pending)
+            hasText = true
+        }
+        if (timing || line.isEmpty()) {
+            inCue = timing
+            hasText = false
+            index = number
+            pending = null
+        } else {
+            pending = line
+        }
+    }
 }
 
 // Android's ICU regex parser requires the literal closing brace to be escaped too.

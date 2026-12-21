@@ -55,6 +55,30 @@ class SubtitleCharsetTest {
         assertThrows<IOException> { helper.decode(byteArrayOf(0, 1, 2), Charsets.UTF_8) }
     }
 
+    fun previewKeepsArrowsAndNumbersInUnnumberedCues() {
+        val text = "00:00:00 --> 00:00:20,900\r\n出口 --> 右侧\r\n42\r\n" +
+            "00:00:20.90 --> 00:00:35\r\n7\r\n00:00:36 --> 00:03:40.5\r\n8"
+        assertEquals("出口 --> 右侧\n42\n7", subtitlePreview(text))
+        assertEquals("42", subtitlePreview(cue("42")))
+    }
+
+    fun previewDistinguishesSrtIndicesFromNumericDialogue() {
+        val text = "\uFEFF17\n00:00:00,000 --> 00:00:20,000\n站台\n2026\n 018 \n" +
+            "00:00:21,000 --> 00:00:45,000 X1:20 X2:100\n<i>下一站</i>"
+        assertEquals("站台\n2026\n下一站", subtitlePreview(text))
+        assertEquals("2\n3", subtitlePreview(cue("2") + "9\n00:00:03,000 --> 00:00:04,000\n3"))
+        val noSeparator = "1\n00:00:01,000 --> 00:00:02,000\n2\n00:00:02,000 --> 00:00:03,000\n3"
+        assertEquals("2\n3", subtitlePreview(noSeparator))
+    }
+
+    fun previewKeepsDialogueInWebVttAndAssWithoutCueMetadata() {
+        val vtt = "WEBVTT\n\nNOTE editor\nhidden\n\nintro\n00:01.000 --> 00:03.000 align:start\n" +
+            "<b>出口 --> 右侧</b>\n\n2\n00:03.000 --> 00:04.000\n42"
+        assertEquals("出口 --> 右侧\n42", subtitlePreview(vtt))
+        val ass = "[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\b1}出口 --> 右侧\\N42"
+        assertEquals("出口 --> 右侧 42", subtitlePreview(ass))
+    }
+
     fun zipPreviewPreservesEntryAndChecksRemainder() {
         val first = cue("等等").toByteArray(charset("Big5"))
         val second = cue("片尾").toByteArray(charset("GBK"))
