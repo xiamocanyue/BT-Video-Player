@@ -1,6 +1,22 @@
 package com.btplayer.app.ui.player
 
+import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.engine.assertEquals
+
+internal fun platformSyncRequiresASelectedAppTimedTrack() {
+    val native = SubtitleTrackInfo(1, isSelected = true)
+    val external = SubtitleTrackInfo(2, "en.srt", "en", true, isSelected = true)
+    val appTimed = external.copy(trackId = Int.MAX_VALUE + 1L)
+    check(external.isExternal && external.isSelected)
+    check(supportsSubtitleSync(false, emptyList()))
+    check(supportsSubtitleSync(false, listOf(native)))
+    check(!supportsSubtitleSync(true, emptyList()))
+    check(!supportsSubtitleSync(true, listOf(external)))
+    check(!supportsSubtitleSync(true, listOf(external.copy(trackId = Int.MAX_VALUE.toLong()))))
+    check(!supportsSubtitleSync(true, listOf(appTimed.copy(isExternal = false))))
+    check(!supportsSubtitleSync(true, listOf(native, appTimed.copy(isSelected = false))))
+    check(supportsSubtitleSync(true, listOf(appTimed)))
+}
 
 internal fun preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds() {
     assertEquals(-125L, parseSubtitleDelayMs("125", early = true))

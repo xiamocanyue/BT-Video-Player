@@ -33,11 +33,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.core.model.isPlatformSrt
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlin.math.abs
 
 private const val MAX_DELAY_MS = 60_000L
+
+internal fun supportsSubtitleSync(platformPlayer: Boolean, tracks: List<SubtitleTrackInfo>): Boolean =
+    !platformPlayer || tracks.any { it.isSelected && it.isPlatformSrt }
 
 internal fun parseSubtitleDelayMs(text: String, early: Boolean): Long? {
     if (text.isEmpty() || text.any { it !in '0'..'9' }) return null
@@ -58,7 +63,7 @@ private fun delayLabel(ms: Long) = when {
 internal fun SubtitleSyncControls(delayMs: Long, supported: Boolean, onChange: (Long) -> Unit) {
     val palette = LocalBtPalette.current
     if (!supported) {
-        Text("系统播放器暂不支持调整字幕时间", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+        Text("当前没有可调整时间的字幕轨道", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
         return
     }
     var editing by remember { mutableStateOf(false) }

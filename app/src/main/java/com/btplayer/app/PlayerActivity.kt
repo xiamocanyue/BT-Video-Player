@@ -42,6 +42,7 @@ import com.btplayer.app.ui.player.OnlineSubtitleSheet
 import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
+import com.btplayer.app.ui.player.supportsSubtitleSync
 import com.btplayer.app.ui.theme.BtPlayerTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -233,7 +234,7 @@ class PlayerActivity : ComponentActivity() {
                     downloadDiagnostics = downloadDiagnostics,
                     subtitleTracks = subtitleTracks,
                     platformSubtitle = if (platformPlayer) subtitleText else null,
-                    supportsSubtitleSync = !platformPlayer,
+                    supportsSubtitleSync = supportsSubtitleSync(platformPlayer, subtitleTracks),
                     onChangeSubtitleEncoding = { prepareSubtitle(trackId = it) },
                     isPinnedToBookshelf = isPinned,
                     isDownloadPausedWhileStreaming = isDownloadPausedWhileStreaming,

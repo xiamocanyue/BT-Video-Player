@@ -55,6 +55,7 @@ import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
 import com.btplayer.app.ui.player.preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds
+import com.btplayer.app.ui.player.platformSyncRequiresASelectedAppTimedTrack
 import com.btplayer.app.ui.player.subtitleNudgesPreservePrecisionAndStopAtBothLimits
 import java.io.File
 
@@ -160,6 +161,7 @@ object EngineJvmChecks {
             ::reopensAtMostOncePerSeek,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
             ::preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds,
+            ::platformSyncRequiresASelectedAppTimedTrack,
             ::subtitleNudgesPreservePrecisionAndStopAtBothLimits,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,

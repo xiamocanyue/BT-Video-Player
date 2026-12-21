@@ -66,6 +66,13 @@ data class PlaybackHistoryItem(
     val mediaKey: PlaybackMediaKey get() = target.mediaKey
 }
 
+// MediaPlayer uses Int indices. The platform backend reserves the higher range for
+// external SRTs whose timing the app controls, including when native tracks change.
+internal const val FIRST_PLATFORM_SRT_ID = Int.MAX_VALUE + 1L
+
+internal val SubtitleTrackInfo.isPlatformSrt: Boolean
+    get() = isExternal && trackId >= FIRST_PLATFORM_SRT_ID
+
 data class SubtitleTrackInfo(
     val trackId: Long,
     val title: String? = null,
