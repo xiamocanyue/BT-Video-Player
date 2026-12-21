@@ -3,6 +3,10 @@ package com.btplayer.app.engine.bt
 import com.btplayer.app.core.model.TorrentFileLayout
 import org.libtorrent4j.Priority
 
+internal val videoExtensions = setOf(
+    "mp4", "mkv", "avi", "mov", "wmv", "ts", "m2ts", "flv", "webm", "m4v",
+    "mpg", "mpeg", "vob", "3gp", "ogv", "rm", "rmvb", "mxf", "asf",
+)
 internal val coverExtensions = setOf("jpg", "jpeg", "png", "webp")
 internal val companionExtensions = coverExtensions + setOf("gif", "bmp", "srt", "ass", "ssa", "vtt", "sub", "sup")
 
@@ -11,10 +15,29 @@ internal fun sameStemCompanions(files: List<TorrentFileLayout>, index: Int): Lis
     val video = files.getOrNull(index) ?: return emptyList()
     val stem = video.relativePath.substringBeforeLast('.')
     val directory = stem.substringBeforeLast('/', "")
+    val prefix = "$stem."
+    // Episode.alt.zh.srt belongs to Episode.alt.mkv if present, otherwise it can
+    // accompany Episode.mkv. Match complete dot-delimited stems, not partial words.
+    val otherStems = files.asSequence().filter {
+        !it.isPadding && it.sizeBytes > 0 && it.relativePath.startsWith(prefix) &&
+            it.relativePath.substringAfterLast('.', "").lowercase() in videoExtensions
+    }.map { it.relativePath.substringBeforeLast('.') }.filter { it != stem }.toHashSet()
+
+    fun matches(name: String): Boolean {
+        if (name == stem) return true
+        if (!name.startsWith(prefix)) return false
+        if (otherStems.isEmpty()) return true
+        var candidate = name
+        while (candidate.length > stem.length) {
+            if (candidate in otherStems) return false
+            candidate = candidate.substringBeforeLast('.')
+        }
+        return true
+    }
     return files.filter {
         val name = it.relativePath.substringBeforeLast('.')
         !it.isPadding && it.relativePath.substringAfterLast('.', "").lowercase() in companionExtensions &&
-            name.substringBeforeLast('/', "") == directory && (name == stem || name.startsWith("$stem."))
+            name.substringBeforeLast('/', "") == directory && matches(name)
     }.map { it.fileIndex }
 }
 

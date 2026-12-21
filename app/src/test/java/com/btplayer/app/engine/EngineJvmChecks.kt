@@ -128,6 +128,8 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,
             PiecePriorityPlanTest()::removingSelectionRetainsSharedBoundaryAndPausesLastFile,
             PiecePriorityPlanTest()::singleVideoKeepsOnlyItsOwnCompanions,
+            PiecePriorityPlanTest()::companionsPreferTheLongestMatchingVideoStem,
+            PiecePriorityPlanTest()::missingOrUnplayableSiblingDoesNotHideSubtitles,
             PiecePriorityPlanTest()::playbackFileOutranksOtherFilesAndRestoresAfterPlayback,
             PiecePriorityPlanTest()::legacyMigrationSelectsOnlyFilesOverlappingVerifiedPieces,
             PiecePriorityPlanTest()::focusLingersForTwoAndAHalfSecondsAfterPiecesAreVerified,

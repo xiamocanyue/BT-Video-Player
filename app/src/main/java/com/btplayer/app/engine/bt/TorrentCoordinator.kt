@@ -3381,10 +3381,6 @@ class TorrentCoordinator internal constructor(
         val privacyFlags = TorrentFlags.DISABLE_DHT.or_(TorrentFlags.DISABLE_LSD).or_(TorrentFlags.DISABLE_PEX)
         const val SNAPSHOT_INTERVAL_MS = 30_000L
         const val PARSE_ONLY_RETENTION_DAYS = 7L
-        val videoExtensions = setOf(
-            "mp4", "mkv", "avi", "mov", "wmv", "ts", "m2ts", "flv", "webm", "m4v",
-            "mpg", "mpeg", "vob", "3gp", "ogv", "rm", "rmvb", "mxf", "asf",
-        )
         fun extension(file: TorrentFileLayout) = file.relativePath.substringAfterLast('.', "").lowercase()
         fun time() = System.currentTimeMillis()
         fun rate(kbps: Int?) = ((kbps ?: 0).toLong() * 1_000 / 8).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()

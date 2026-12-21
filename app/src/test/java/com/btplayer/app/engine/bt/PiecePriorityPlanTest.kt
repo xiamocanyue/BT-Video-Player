@@ -13,6 +13,29 @@ class PiecePriorityPlanTest {
         assertEquals(listOf(1, 2), sameStemCompanions(files, 0))
     }
 
+    fun companionsPreferTheLongestMatchingVideoStem() {
+        val files = listOf(
+            "S.1/剧名.mp4", "S.1/剧名.en.srt", "S.1/剧名.01.zh-CN.ass", "S.1/剧名.01.MKV",
+            "S.1/剧名.01.jpg", "S.1/剧名.010.srt", "S.1/剧名.01.cut.mp4", "S.1/剧名.01.cut.en.srt",
+            "S.1/剧名.01.cut.vtt", "S.1/剧名.01.alt.srt", "S.1/剧名.01.alt.txt", "S.2/剧名.01.alt.mp4",
+        ).mapIndexed { index, path -> TorrentFileLayout(index, path, 1024) }
+        assertEquals(listOf(1, 5), sameStemCompanions(files, 0))
+        assertEquals(listOf(2, 4, 9), sameStemCompanions(files, 3))
+        assertEquals(listOf(7, 8), sameStemCompanions(files, 6))
+    }
+
+    fun missingOrUnplayableSiblingDoesNotHideSubtitles() {
+        val files = listOf(
+            TorrentFileLayout(0, "clip.mkv", 1024),
+            TorrentFileLayout(1, "clip.alt.zh.srt", 32),
+            TorrentFileLayout(2, "clip.alt.mp4", 1024, isPadding = true),
+            TorrentFileLayout(3, "clip.alt.zh.webm", 0),
+            TorrentFileLayout(4, "clip.mp4", 4096),
+        )
+        assertEquals(listOf(1), sameStemCompanions(files, 0))
+        assertEquals(listOf(1), sameStemCompanions(files, 4))
+    }
+
     fun playbackFileOutranksOtherFilesAndRestoresAfterPlayback() {
         val priorities = arrayOf(Priority.DEFAULT, Priority.DEFAULT, Priority.TOP_PRIORITY)
         val plan = PiecePriorityPlan(priorities, emptySet(), setOf(0, 1))
