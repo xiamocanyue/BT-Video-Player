@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
+import com.btplayer.app.engine.player.plainSubtitleText
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
@@ -118,13 +119,17 @@ internal fun SubtitleEncodingDialog(
 internal fun subtitlePreview(text: String): String {
     val head = text.take(64 * 1024).removePrefix("\uFEFF").trimStart()
     val lines = head.lineSequence().map { it.trim() }
+    val webVtt = head.startsWith("WEBVTT")
     val dialogue = if (head.contains("[Events]", true) || head.startsWith("Dialogue:", true)) {
         lines.filter { it.startsWith("Dialogue:", true) }
             .mapNotNull { it.split(',', limit = 10).getOrNull(9)?.replace("\\N", " ") }
     } else {
-        previewCues(lines, head.startsWith("WEBVTT"))
+        previewCues(lines, webVtt)
     }
-    return dialogue.map { it.take(512).replace(subtitleMarkup, "").trim() }
+    return dialogue.flatMap { line ->
+        val sample = line.take(512)
+        plainSubtitleText(if (webVtt) sample.replace(vttMarkup, "") else sample).lineSequence()
+    }.map { it.trim() }
         .filter { it.isNotEmpty() }.take(3).joinToString("\n")
 }
 
@@ -160,5 +165,6 @@ private fun previewCues(lines: Sequence<String>, webVtt: Boolean): Sequence<Stri
     }
 }
 
-// Android's ICU regex parser requires the literal closing brace to be escaped too.
-private val subtitleMarkup = Regex("""\{\\[^}]*\}|<[^>]+>""")
+private val vttMarkup = Regex(
+    """</?(?:c|i|b|u|ruby|rt)(?:\.[^\s<>]+)?>|</?(?:v|lang)(?:[. \t][^<>]*)?>|<(?:\d+:)?\d\d:\d\d\.\d{3}>""",
+)

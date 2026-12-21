@@ -79,6 +79,31 @@ class SubtitleCharsetTest {
         assertEquals("出口 --> 右侧 42", subtitlePreview(ass))
     }
 
+    fun previewKeepsComparisonsAndLiteralBrackets() {
+        val text = "2 < 3 且 5 > 4\nA --> B\n<未知> <b>结束</b>"
+        assertEquals("2 < 3 且 5 > 4\nA --> B\n<未知> 结束", subtitlePreview(cue(text)))
+        assertEquals("a<b && c>d", subtitlePreview(cue("a<b && c>d")))
+    }
+
+    fun previewShowsOnlyThreeLinesAfterSubtitleBreaks() {
+        val text = "{\\an8}<I>开门</I><br />请下车<BR><font color=\"#ff6600\">出口 &amp; 入口</font>\n结束"
+        assertEquals("开门\n请下车\n出口 & 入口", subtitlePreview(cue(text)))
+    }
+
+    fun previewDecodesEntitiesOnceAndSkipsVttCueTags() {
+        val text = "WEBVTT\n\n00:01.000 --> 00:04.000\n<v 主持人><c.red>1</c><00:02.000> &lt;i&gt; " +
+            "&#x4E2D;&#25991; &amp;lt; &unknown; AT&T</v>"
+        assertEquals("1 <i> 中文 &lt; &unknown; AT&T", subtitlePreview(text))
+    }
+
+    fun platformTextKeepsLineBreaksAndUnrecognizedMarkup() {
+        assertEquals("下一站\n终点", plainSubtitleText("<i>下一站</i>\n<B>终点</B>"))
+        assertEquals("开门\n请下车", plainSubtitleText("{\\an8}开门<br>请下车"))
+        val literal = "2 < 3 且 5 > 4\nA --> B\n<未知> &copy &oops; <b\n> 42"
+        assertEquals(literal, plainSubtitleText(literal))
+        assertEquals("<b> &lt; & 中文", plainSubtitleText("&lt;b&gt; &amp;lt; &amp; &#x4e2d;&#25991;"))
+    }
+
     fun zipPreviewPreservesEntryAndChecksRemainder() {
         val first = cue("等等").toByteArray(charset("Big5"))
         val second = cue("片尾").toByteArray(charset("GBK"))
