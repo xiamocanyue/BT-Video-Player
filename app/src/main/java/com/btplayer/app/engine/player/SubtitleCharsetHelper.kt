@@ -57,7 +57,9 @@ class SubtitleCharsetHelper {
 
     /** Require subtitle cues before passing automatically discovered files to the player. */
     internal fun detectFormat(decoded: String): String? {
-        val text = decoded.trimStart().take(128 * 1024)
+        // The input is already size-limited. A fixed prefix can end inside ASS comments
+        // or WebVTT metadata, before the first playable line.
+        val text = decoded.trimStart()
         return when {
             text.startsWith("<") && !text.startsWith("<i>", true) -> null
             text.startsWith("WEBVTT", true) -> "vtt".takeIf { hasTimedCue(text, webVtt = true) }
