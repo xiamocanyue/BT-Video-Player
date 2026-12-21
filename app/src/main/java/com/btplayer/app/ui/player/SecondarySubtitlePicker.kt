@@ -19,6 +19,7 @@ import com.btplayer.app.ui.theme.LocalBtPalette
 @Composable
 internal fun SecondarySubtitlePicker(tracks: List<SubtitleTrackInfo>, onSelect: (Long?) -> Unit) {
     val palette = LocalBtPalette.current
+    val labels = remember(tracks) { subtitleTrackLabels(tracks) }
     val choices = tracks.secondaryChoices()
     val second = choices.firstOrNull { it.isSecondary }
     var expanded by remember(tracks) { mutableStateOf(false) }
@@ -31,7 +32,7 @@ internal fun SecondarySubtitlePicker(tracks: List<SubtitleTrackInfo>, onSelect: 
             } else {
                 TextButton(onClick = { expanded = true }) {
                     Text(
-                        second?.let { "副字幕 · " + it.label() } ?: "选择副字幕",
+                        second?.let { "副字幕 · " + labels.getValue(it.trackId) } ?: "选择副字幕",
                         modifier = Modifier.weight(1f, fill = false),
                         color = palette.accent, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
@@ -46,7 +47,8 @@ internal fun SecondarySubtitlePicker(tracks: List<SubtitleTrackInfo>, onSelect: 
                         DropdownMenuItem(
                             modifier = Modifier.semantics { selected = active },
                             text = {
-                                Text(track?.label() ?: "关闭副字幕", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                Text(track?.let { labels.getValue(it.trackId) } ?: "关闭副字幕",
+                                    maxLines = 2, overflow = TextOverflow.Ellipsis,
                                     color = if (active) palette.accent else palette.inkPrimary)
                             },
                             trailingIcon = {
@@ -63,5 +65,3 @@ internal fun SecondarySubtitlePicker(tracks: List<SubtitleTrackInfo>, onSelect: 
         }
     }
 }
-
-private fun SubtitleTrackInfo.label() = "$trackId · " + (title?.takeIf { it.isNotBlank() } ?: language ?: "字幕轨道")
