@@ -612,7 +612,7 @@ class MpvPlayerController(
         val imports = media?.subtitles?.tracks?.takeIf { it.isNotEmpty() } ?: return tracks
         val byName = imports.associateBy { it.file.name }
         return tracks.map { track ->
-            val imported = if (track.isExternal) byName[track.title] else null
+            val imported = if (track.isExternal) track.title?.let(byName::get) else null
             if (imported == null) track else track.copy(
                 title = imported.entryName.substringAfterLast('/'), isBtCompanion = imported.btFile != null,
             )
@@ -755,8 +755,8 @@ class MpvPlayerController(
             if (candidate == null) {
                 val track = item.subtitles.tracks.first { it.file == file }
                 if (track.btFile == null) {
-                    track.cachedSource = draft.replacing?.cachedSource ?: subtitleIo {
-                        item.memory?.copySource(draft.source)
+                    track.cachedSource = subtitleIo {
+                        item.memory?.copySource(draft.source, draft.replacing?.cachedSource)
                     }
                 }
                 updateSubtitleSettings(subtitleSettings.value.copy(choice = track.savedChoice()))

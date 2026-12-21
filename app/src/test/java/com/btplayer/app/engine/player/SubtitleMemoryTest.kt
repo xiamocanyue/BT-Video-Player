@@ -48,8 +48,12 @@ class SubtitleMemoryTest {
 
     fun importedSourcePreservesEncodingAndOnlyTheChosenEntry() = inDirectory { root, memory ->
         val source = SubtitleSource("folder/中文.srt", "等等".toByteArray(charset("Big5")))
-        val copy = memory.copySource(source)
-        val unused = memory.copySource(source)
+        val unused = memory.copySource(SubtitleSource("other/中文.srt", "original".encodeToByteArray()))
+        val copy = memory.copySource(source, unused)
+        check(copy != unused && unused.readText() == "original")
+        assertEquals(copy, memory.copySource(SubtitleSource(source.name, source.bytes.copyOf()), copy))
+        val changed = memory.copySource(SubtitleSource(source.name, "modified".encodeToByteArray()), copy)
+        check(changed != copy && changed.readText() == "modified")
         val unrelated = File(root, "original.srt").also { it.writeText("keep") }
         val track = SubtitleSession.Track(File(root, "converted.srt"), android.net.Uri.EMPTY, source.name, SubtitleEncoding.BIG5, null)
         track.cachedSource = copy
@@ -60,7 +64,7 @@ class SubtitleMemoryTest {
         assertEquals(copy, file)
         assertEquals("中文.srt", reopened.name)
         assertEquals("等等", SubtitleCharsetHelper().decode(reopened.bytes, saved.encoding.charsetOrNull()))
-        check(!unused.exists())
+        check(!unused.exists() && !changed.exists())
         memory.write(SubtitleSettings())
         memory.prune()
         check(!copy.exists() && unrelated.exists())

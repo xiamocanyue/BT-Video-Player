@@ -56,8 +56,14 @@ internal class SubtitleMemory(private val directory: File, private val snapshots
         snapshots.write(target, bytes, LIMIT) { decode(it) != null }
     }
 
-    fun copySource(source: SubtitleSource): File {
+    fun copySource(source: SubtitleSource, previous: File? = null): File {
         require(source.bytes.size in 1..SubtitleCharsetHelper.MAX_FILE)
+        // A reopened document may have changed, or the user may have picked a different ZIP entry.
+        // Keep the old copy intact until the new selection has been committed.
+        if (previous != null && previous.parentFile == directory && sourceName.matches(previous.name)) {
+            val cached = snapshots.read(previous, SubtitleCharsetHelper.MAX_FILE) { it.isNotEmpty() }
+            if (cached != null && cached.contentEquals(source.bytes)) return previous
+        }
         val path = Files.createTempFile(directory.toPath(), "selected-", ".bin")
         try {
             Files.newOutputStream(path, NOFOLLOW_LINKS).use { it.write(source.bytes) }
