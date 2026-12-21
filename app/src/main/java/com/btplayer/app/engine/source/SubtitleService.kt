@@ -89,13 +89,16 @@ internal class SubtitleService(
 
     private suspend fun searchWebsite(keyword: String): List<SubtitleCandidate> {
         val url = website.newBuilder().addPathSegments("search/subtitles").addQueryParameter("title", keyword).build()
-        return getJson(WEBSITE, url, websiteSearchHeaders).rows("data").mapNotNull { row ->
+        val data = getJson(WEBSITE, url, websiteSearchHeaders).rows("data")
+        val results = data.mapNotNull { row ->
             if (row !is JsonObject) return@mapNotNull null
-            val id = row.string("id")?.takeIf(documentId::matches) ?: return@mapNotNull null
+            val id = row.string("id", allowNumber = true)?.takeIf(documentId::matches) ?: return@mapNotNull null
             val title = row.string("release") ?: row.string("film_title") ?: return@mapNotNull null
             SubtitleCandidate(WEBSITE, id, title.take(200), (row["language"] as? JsonObject)?.string("code"),
-                row.string("format"), row.string("downloads")?.toLongOrNull())
+                row.string("format"), row.string("downloads", allowNumber = true)?.toLongOrNull())
         }
+        if (data.isNotEmpty() && results.isEmpty()) throw SubtitleProblem("Subtitles.website 未返回有效的字幕列表")
+        return results
     }
 
     private suspend fun downloadWebsite(id: String): SourceHttpResponse {
@@ -124,10 +127,10 @@ internal class SubtitleService(
                 if (files.isEmpty()) emptyReleases++
                 for (file in files) {
                     if (file !is JsonObject) continue
-                    val id = file.string("file_id")?.toLongOrNull()?.takeIf { it > 0 } ?: continue
+                    val id = file.string("file_id", allowNumber = true)?.toLongOrNull()?.takeIf { it > 0 } ?: continue
                     val title = file.string("file_name") ?: attributes.string("release") ?: continue
                     add(SubtitleCandidate(OPEN_SUBTITLES, id.toString(), title.take(200), attributes.string("language"),
-                        "srt", attributes.string("download_count")?.toLongOrNull()))
+                        "srt", attributes.string("download_count", allowNumber = true)?.toLongOrNull()))
                 }
             }
             // Only an empty page or explicitly empty file lists mean there are no matches.
@@ -213,6 +216,12 @@ private fun <T> SourceResult<T>.valueOrThrow(): T = when (this) {
 }
 
 private fun SourceHttpResponse.json() = Json.parseToJsonElement(decodeText()).jsonObject
-private fun JsonObject.string(key: String) = (get(key) as? JsonPrimitive)?.contentOrNull?.trim()?.ifBlank { null }
+// Providers send IDs and counts as numbers or strings. Never turn a JSON boolean into a title or an ID.
+private fun JsonObject.string(key: String, allowNumber: Boolean = false): String? {
+    val value = get(key) as? JsonPrimitive ?: return null
+    if (value.isString) return value.content.trim().ifBlank { null }
+    return value.content.takeIf { allowNumber && it.all { digit -> digit in '0'..'9' } }
+}
+
 private fun JsonObject.rows(key: String) = get(key) as? JsonArray
     ?: throw SubtitleProblem("字幕源返回了无法识别的数据")

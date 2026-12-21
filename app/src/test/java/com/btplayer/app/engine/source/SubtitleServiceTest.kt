@@ -101,6 +101,58 @@ class SubtitleServiceTest {
         check(requests.last().header("Api-Key") == null && requests.last().url.host == "files.example")
     }
 
+    fun websiteDistinguishesUnusableRowsFromAnEmptyPage() = test { api ->
+        for (rows in listOf("null,42", """{},{"id":"bad/id","release":"无效编号"}""",
+            """{"id":true,"release":"错误"},{"id":"missing","release":false}""")) {
+            respond = { _, response -> response.body("""{"data":[$rows]}""".toResponseBody()).build() }
+            val result = api.search(query)
+            check(result is SourceResult.Failure && result.error is SourceError.Blocked) { "Bad page: $rows" }
+        }
+        respond = { _, response -> response.body("""{"data":[]}""".toResponseBody()).build() }
+        check((api.search(query) as SourceResult.Success).value.isEmpty())
+        check(requests.size == 4 && requests.all { it.url.encodedPath == "/strapi/api/search/subtitles" })
+    }
+
+    fun websiteSkipsBooleanIdsAndFallsBackToFilmTitle() = test { api ->
+        val page = """
+            {"data":[null,
+              {"id":17,"release":"英文版本","language":{"code":"en"},"downloads":"12"},
+              {"id":false,"release":"错误版本"},
+              {"id":"S_02","release":false,"film_title":"有效字幕","language":{"code":"zh"},"format":"srt","downloads":8},
+              {"id":"0003","release":"1917","language":{"code":false},"format":true,"downloads":false}]}
+        """.trimIndent()
+        respond = { request, response ->
+            val body = when (request.url.encodedPath) {
+                "/strapi/api/search/subtitles" -> page
+                "/strapi/api/search/download/S_02" -> """{"download_url":"/uploads/demo.srt"}"""
+                "/strapi/uploads/demo.srt" -> cue
+                else -> error("Unexpected request")
+            }
+            response.body(body.toResponseBody()).build()
+        }
+        val results = (api.search(query) as SourceResult.Success).value
+        check(results == listOf(
+            SubtitleCandidate(WEBSITE, "17", "英文版本", "en", downloadCount = 12),
+            SubtitleCandidate(WEBSITE, "S_02", "有效字幕", "zh", "srt", 8),
+            SubtitleCandidate(WEBSITE, "0003", "1917"),
+        ))
+        check((api.search(query.copy(languageCodes = setOf("ja"))) as SourceResult.Success).value.isEmpty())
+        val chinese = (api.search(query.copy(languageCodes = setOf("zh"))) as SourceResult.Success).value.single()
+        check((api.fetch(chinese, key) as SourceResult.Success).value.readText() == cue)
+        check(requests.size == 5 && requests.none { it.header("Api-Key") != null })
+    }
+
+    fun openSubtitlesIgnoresNonTextNamesWithoutDroppingValidFiles() = test("test-key") { api ->
+        val page = """
+            {"data":[{"attributes":{"release":"回退标题","download_count":9,"files":[
+              {"file_id":true,"file_name":"错误"},{"file_id":23,"file_name":false},{"file_id":"24","file_name":"另一版"}]}}]}
+        """.trimIndent()
+        respond = { _, response -> response.body(page.toResponseBody()).build() }
+        val results = (api.search(query.copy(sourceId = OPEN_SUBTITLES)) as SourceResult.Success).value
+        check(results.map { it.title } == listOf("回退标题", "另一版"))
+        check(results.map { it.candidateId } == listOf("23", "24") && results.all { it.downloadCount == 9L })
+    }
+
     fun openSubtitlesKeepsUsableMatchesAroundBrokenFileLists() = test("test-key") { api ->
         val page = """
             {"data":[
