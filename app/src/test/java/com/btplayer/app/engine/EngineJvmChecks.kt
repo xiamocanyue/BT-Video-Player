@@ -70,6 +70,7 @@ object EngineJvmChecks {
             SubtitleServiceTest()::openSubtitlesUsesFileIdAndIsolatesCredentials,
             SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
             SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
+            SubtitleServiceTest()::onlineZipAcceptsLaterCuesAndStillValidatesTheWholeArchive,
             SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
             SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
