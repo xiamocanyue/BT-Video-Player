@@ -48,6 +48,30 @@ class BtSubtitlesTest {
         assertEquals(listOf(1, 7), order(BtSubtitlePreference.ENGLISH).take(2))
     }
 
+    fun bracketedLanguageTagsRankAheadOfUnlabelledTracks() {
+        val names = arrayOf(
+            "Season/Show.01.srt", "Season/Show.01.(ENG).srt", "Season/Show.01.【CHT】.ass",
+            "Season/Show.01.[CHS].srt", "Season/Show.01.（ｚｈ－Ｈａｎｓ）.ass",
+            "Season/Show.01.[forced][zh-Hant].ssa", "Season/Show.01.[CHS+ENG].vtt",
+            "Season/Show.01.[scene].srt", "Season/Show.01.[engineering].ass", "Season/Show.01.[CHS2].srt",
+        )
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(4, 5, 7, 3, 6, 1, 2, 8, 9, 10), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(3, 6), order(BtSubtitlePreference.TRADITIONAL).take(2))
+        assertEquals(listOf(2, 7), order(BtSubtitlePreference.ENGLISH).take(2))
+        check(candidates(*names, preference = BtSubtitlePreference.MANUAL).none { it.shouldSelect(null) })
+    }
+
+    fun bilingualLabelsAreRecognizedBeforeTheTrackLimit() {
+        val names = ((1..12).map { "Season/Show.01.[other$it].srt" } + listOf(
+            "Season/Show.01.[繁英雙語].ass", "Season/Show.01.简英.srt", "Season/Show.01.中英双语.vtt",
+        )).toTypedArray()
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(14, 13, 15) + (1..9), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(13, order(BtSubtitlePreference.TRADITIONAL).first())
+        assertEquals(listOf(13, 14, 15), order(BtSubtitlePreference.ENGLISH).take(3))
+    }
+
     fun latePreferredTrackNeverOverridesAManualChoice() {
         val (sc, tc) = candidates("Season/Show.01.cht.srt", "Season/Show.01.chs.srt")
         check(tc.shouldSelect(null))

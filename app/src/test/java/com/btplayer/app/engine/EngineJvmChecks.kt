@@ -77,6 +77,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
             BtSubtitlesTest()::matchesOnlyBoundedSupportedSiblings,
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
+            BtSubtitlesTest()::bracketedLanguageTagsRankAheadOfUnlabelledTracks,
+            BtSubtitlesTest()::bilingualLabelsAreRecognizedBeforeTheTrackLimit,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
             BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,

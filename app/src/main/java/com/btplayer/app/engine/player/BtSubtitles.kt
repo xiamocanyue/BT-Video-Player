@@ -8,6 +8,7 @@ import com.btplayer.app.engine.bt.TorrentCoordinator
 import com.btplayer.app.engine.bt.sameStemCompanions
 import java.io.File
 import java.io.IOException
+import java.text.Normalizer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -26,13 +27,20 @@ internal data class BtSubtitle(val file: TorrentFileRef, val rank: Int, val pref
             (current == null || (current.autoRank != null && rank < current.autoRank))
 }
 
-private val simplified = Regex("""(?:^|[.\s_&-])(?:chs|zhs|zh[-_]?(?:cn|hans|sg)|sc)(?:$|[.\s_&-])|简体|簡體|简中|簡中""")
-private val traditional = Regex("""(?:^|[.\s_&-])(?:cht|zht|zh[-_]?(?:tw|hant|hk)|tc)(?:$|[.\s_&-])|繁体|繁體|繁中""")
-private val chinese = Regex("""(?:^|[.\s_&-])(?:zh|chi|zho|chinese)(?:$|[.\s_&-])|中文""")
-private val english = Regex("""(?:^|[.\s_&-])(?:en|eng|english)(?:$|[.\s_&-])|英文|英语|英語""")
+// Treat brackets and "+" like dots in [CHS], 【CHT】 or (CHS+ENG), never split inside a word.
+private const val tagSeparator = """[.\s_&+\p{Ps}\p{Pe}-]"""
+private const val bilingual = "英(?:双语|雙語)?"
+
+private fun languageTag(codes: String, names: String) =
+    Regex("""(?:^|$tagSeparator)(?:$codes)(?:$|$tagSeparator)|$names""")
+
+private val simplified = languageTag("chs|zhs|zh[-_]?(?:cn|hans|sg)|sc|[简簡]$bilingual", "简体|簡體|简中|簡中")
+private val traditional = languageTag("cht|zht|zh[-_]?(?:tw|hant|hk)|tc|繁$bilingual", "繁体|繁體|繁中")
+private val chinese = languageTag("zh|chi|zho|chinese|中$bilingual", "中文")
+private val english = languageTag("en|eng|english|[简簡繁中]$bilingual", "英文|英语|英語")
 
 private fun languageRank(suffix: String, preference: BtSubtitlePreference): Int {
-    val text = suffix.lowercase()
+    val text = Normalizer.normalize(suffix, Normalizer.Form.NFKC).lowercase()
     return when {
         preference == BtSubtitlePreference.ENGLISH && english.containsMatchIn(text) -> 0
         preference == BtSubtitlePreference.TRADITIONAL && traditional.containsMatchIn(text) -> 0
