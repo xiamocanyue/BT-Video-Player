@@ -568,7 +568,7 @@ class MpvPlayerController(
                 }
                 if (file != null) selectedSubtitle = SubtitleChoice(null, file)
             }
-            else -> Unit // Embedded IDs and BT file indices are resolved when their tracks become available.
+            else -> Unit // Embedded tracks and BT file indices are resolved when available.
         }
     }
 
@@ -670,15 +670,16 @@ class MpvPlayerController(
         if (trackId != null && current == null) return@operation
         try {
             val file = trackId?.let { current?.externalSubtitles()?.get(it) }
+            current?.selectSubtitle(trackId)
+            val tracks = current?.displayTracks().orEmpty()
             val choice = when {
                 trackId == null -> SavedSubtitle.Off
                 file != null -> item.subtitles.tracks.firstOrNull { it.file == file }?.savedChoice()
-                else -> SavedSubtitle.Embedded(trackId)
+                else -> rememberEmbedded(tracks, trackId)
             }
-            current?.selectSubtitle(trackId)
             selectedSubtitle = SubtitleChoice(trackId, file)
             updateSubtitleSettings(subtitleSettings.value.copy(choice = choice))
-            if (current != null) mutableTracks.value = current.displayTracks()
+            mutableTracks.value = tracks
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
         }
@@ -1045,8 +1046,9 @@ class MpvPlayerController(
             val embedded = current.subtitleTracks().filterNot { it.isExternal }
             item.defaultEmbedded = embedded.firstOrNull { it.isSelected }?.trackId
             val remembered = subtitleSettings.value.choice as? SavedSubtitle.Embedded
-            if (selectedSubtitle == null && remembered != null && embedded.any { it.trackId == remembered.id }) {
-                selectedSubtitle = SubtitleChoice(remembered.id)
+            if (remembered != null && selectedSubtitle?.file == null) {
+                // A backend replacement can invalidate an in-memory ID as well as a persisted one.
+                selectedSubtitle = remembered.resolveId(embedded)?.let { SubtitleChoice(it) }
             }
             for (external in item.subtitles.tracks.drop(item.loadedSubtitles)) {
                 val file = external.file

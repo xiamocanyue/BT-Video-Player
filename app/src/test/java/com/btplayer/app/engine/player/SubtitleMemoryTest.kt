@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.player
 
 import android.net.Uri
+import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.data.storage.AtomicSnapshot
@@ -32,6 +33,55 @@ class SubtitleMemoryTest {
         first.write(SubtitleSettings())
         assertEquals(SubtitleSettings(), first.read())
         assertEquals(embedded, other.read())
+    }
+
+    fun embeddedSelectionFollowsLanguageAcrossBackendIds() = inDirectory { root, memory ->
+        val mpv = listOf(SubtitleTrackInfo(1, language = "zho"), SubtitleTrackInfo(2, language = "eng"))
+        val platform = listOf(SubtitleTrackInfo(2, language = "zh"), SubtitleTrackInfo(3, language = "EN"))
+        val english = requireNotNull(rememberEmbedded(mpv, 2))
+        memory.write(SubtitleSettings(choice = english))
+        val restored = SubtitleMemory(root, AtomicSnapshot()).read().choice as SavedSubtitle.Embedded
+        assertEquals(3L, restored.resolveId(platform))
+        assertEquals(2L, restored.resolveId(mpv))
+        assertEquals(1L, rememberEmbedded(platform, 2)?.resolveId(mpv))
+        assertEquals(2L, rememberEmbedded(platform, 3)?.resolveId(mpv))
+        check(restored.resolveId(platform.take(1)) == null)
+    }
+
+    fun embeddedSelectionDistinguishesRepeatedLanguagesAndIgnoresExternalTracks() {
+        val mpv = listOf(
+            SubtitleTrackInfo(1, language = "eng"),
+            SubtitleTrackInfo(2, language = "eng", isExternal = true),
+            SubtitleTrackInfo(3, language = "eng"),
+        )
+        val platform = listOf(
+            SubtitleTrackInfo(3, language = "en"),
+            SubtitleTrackInfo(4, language = "chi"),
+            SubtitleTrackInfo(5, language = "en"),
+        )
+        check(rememberEmbedded(mpv, 2) == null)
+        val second = requireNotNull(rememberEmbedded(mpv, 3))
+        assertEquals(5L, second.resolveId(platform))
+        check(second.resolveId(platform.dropLast(1)) == null)
+        check(rememberEmbedded(mpv, 1)?.resolveId(platform.dropLast(1)) == null)
+        val regional = listOf(SubtitleTrackInfo(1, language = "zh_Hans"), SubtitleTrackInfo(2, language = "zh-Hant"))
+        assertEquals(4L, rememberEmbedded(regional, 2)?.resolveId(listOf(
+            SubtitleTrackInfo(4, language = "chi-hant"), SubtitleTrackInfo(2, language = "zho-hans"),
+        )))
+    }
+
+    fun untaggedAndLegacyEmbeddedSelectionsStaySeparate() {
+        val tracks = listOf(
+            SubtitleTrackInfo(2, language = "eng", isExternal = true),
+            SubtitleTrackInfo(3, language = "und"),
+            SubtitleTrackInfo(4, language = "eng"),
+        )
+        val untagged = requireNotNull(rememberEmbedded(listOf(SubtitleTrackInfo(4)), 4))
+        assertEquals(3L, untagged.resolveId(tracks))
+        check(untagged.resolveId(tracks.drop(2)) == null)
+        assertEquals(4L, SavedSubtitle.Embedded(4).resolveId(tracks))
+        check(SavedSubtitle.Embedded(2).resolveId(tracks) == null)
+        check(SavedSubtitle.Embedded(1).resolveId(tracks) == null)
     }
 
     fun damagedSettingsFallBackWithoutOpeningArbitraryFiles() = inDirectory { root, memory ->

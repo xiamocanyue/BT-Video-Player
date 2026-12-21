@@ -1,11 +1,14 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.data.storage.AtomicSnapshot
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.util.Locale
+import java.util.MissingResourceException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -24,7 +27,12 @@ internal data class SubtitleSettings(
 @Serializable
 internal sealed interface SavedSubtitle {
     @Serializable data object Off : SavedSubtitle
-    @Serializable data class Embedded(val id: Long) : SavedSubtitle
+    @Serializable data class Embedded(
+        val id: Long,
+        val language: String? = null, // null for old ID-only records, empty for an untagged track
+        val languageIndex: Int = 0,
+        val languageCount: Int = 1,
+    ) : SavedSubtitle
     @Serializable data class Bt(val index: Int, val encoding: SubtitleEncoding) : SavedSubtitle
     @Serializable data class Imported(
         val source: String,
@@ -33,6 +41,38 @@ internal sealed interface SavedSubtitle {
         val downloadId: String? = null,
         val archiveName: String? = null,
     ) : SavedSubtitle
+}
+
+// MediaPlayer numbers all streams together. mpv numbers subtitles separately.
+// Use the order within a language only while both backends expose the same number of matches.
+internal fun rememberEmbedded(tracks: List<SubtitleTrackInfo>, id: Long): SavedSubtitle.Embedded? {
+    val track = tracks.firstOrNull { !it.isExternal && it.trackId == id } ?: return null
+    val language = track.embeddedLanguage()
+    val matches = tracks.filter { !it.isExternal && it.embeddedLanguage() == language }
+    return SavedSubtitle.Embedded(id, language, matches.indexOf(track), matches.size)
+}
+
+internal fun SavedSubtitle.Embedded.resolveId(tracks: List<SubtitleTrackInfo>): Long? {
+    if (language == null) return tracks.firstOrNull { !it.isExternal && it.trackId == id }?.trackId
+    val matches = tracks.filter { !it.isExternal && it.embeddedLanguage() == language }
+    if (matches.size != languageCount) return null
+    return matches.getOrNull(languageIndex)?.trackId
+}
+
+private fun SubtitleTrackInfo.embeddedLanguage(): String {
+    val tag = language.orEmpty().trim().take(64).lowercase().replace('_', '-')
+    val code = tag.substringBefore('-')
+    if (code == "und" || code.isEmpty()) return ""
+    val normalized = when {
+        code == "chi" -> "zho"
+        code.length == 2 -> try {
+            Locale.forLanguageTag(code).getISO3Language()
+        } catch (_: MissingResourceException) {
+            code
+        }
+        else -> code
+    }
+    return normalized + tag.removePrefix(code)
 }
 
 // Only file names generated for this video's downloaded archives. An entry path is
