@@ -9,6 +9,16 @@ class SecondarySubtitleTest {
     private val second = SubtitleTrackInfo(2, isSecondary = true)
     private val imported = SubtitleTrackInfo(3, isExternal = true)
 
+    fun indexedCueRecoveryBoundsLocalReadsAndSkipsStreams() {
+        check(indexedSubtitleWindowSeconds(null) == null)
+        check(indexedSubtitleWindowSeconds(-1) == null)
+        check(indexedSubtitleWindowSeconds(0) == null)
+        val budget = 32L * 1024 * 1024
+        assertEquals(300, indexedSubtitleWindowSeconds(budget))
+        assertEquals(60, indexedSubtitleWindowSeconds(budget + 1))
+        assertEquals(60, indexedSubtitleWindowSeconds(Long.MAX_VALUE))
+    }
+
     fun onlyDistinctTracksCanBeSecondary() {
         check(listOf(primary).secondaryChoices().isEmpty())
         check(listOf(second, imported).secondaryChoices().isEmpty())

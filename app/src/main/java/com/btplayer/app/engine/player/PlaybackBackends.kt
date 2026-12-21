@@ -59,6 +59,7 @@ internal class MpvBackend private constructor(
     private val descriptor: ParcelFileDescriptor?,
     private val isHttp: Boolean,
     private var position: Long,
+    private val subtitleWindow: Int?,
 ) : PlaybackBackend {
     private var loaded = false
     private var seekingBeforeLoad = position
@@ -108,6 +109,13 @@ internal class MpvBackend private constructor(
                     if (replacing?.started == false) continue
                     loaded = true
                     DiagnosticLog.i("BtMpv", "File loaded")
+                    // A long cue can fill the time buffer before other simultaneous cues arrive.
+                    // Keep the existing byte cap and only extend read-ahead for embedded subtitles.
+                    if (subtitleWindow != null && bridge.get(handle, "current-demuxer") == "mkv" &&
+                        subtitleTrackPrefix { bridge.get(handle, it + "external") != "yes" } != null
+                    ) {
+                        bridge.set(handle, "demuxer-readahead-secs", subtitleWindow.toString())
+                    }
                     applyOptions()
                     if (replacing != null) restoreTracks(replacing)
                     if (seekingBeforeLoad > 0) {
@@ -366,7 +374,16 @@ internal class MpvBackend private constructor(
                     is MediaInput.LocalFile -> input.file.absolutePath
                     is MediaInput.Http -> input.url
                 }
-                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position)
+                val localBytes = when (input) {
+                    is MediaInput.Local -> descriptor?.statSize
+                    is MediaInput.LocalFile -> input.file.length()
+                    is MediaInput.Http -> null
+                }
+                val window = indexedSubtitleWindowSeconds(localBytes)
+                // The Matroska demuxer reads this at open. Only indexed, overlapping cues
+                // qualify for the longer preroll. Unsupported options must not block playback.
+                if (window != null) bridge.set(handle, "demuxer-mkv-subtitle-preroll-secs-index", window.toString())
+                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position, window)
                 if (input is MediaInput.Http && path.startsWith("http://127.0.0.1:") &&
                     Uri.parse(path).path?.startsWith("/bt/") == true
                 ) {
