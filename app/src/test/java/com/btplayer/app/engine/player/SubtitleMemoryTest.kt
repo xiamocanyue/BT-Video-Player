@@ -138,8 +138,44 @@ class SubtitleMemoryTest {
         assertEquals("再見", helper.decode(selected.bytes, saved.encoding.charsetOrNull()))
         check(!File(root, "selection.json").readText().contains(root.path))
         check(archive.delete())
-        check(reopened.downloadedArchive(saved) == null)
+        assertEquals(archive, reopened.downloadedArchive(saved))
         check(reopened.original(saved).second.bytes.contentEquals(bytes))
+    }
+
+    fun missingZipKeepsItsIdentityUntilItIsDownloadedAgain() = inDirectory { root, memory ->
+        val archive = File(root, "online/0123456789abcdef01234567-列車合集.zip")
+        val entry = "第二集/列車.srt"
+        val bytes = "再見".toByteArray(charset("Big5"))
+        val copy = memory.copySource(SubtitleSource(entry, bytes))
+        val choice = SavedSubtitle.Imported(copy.name, entry, SubtitleEncoding.BIG5, archiveName = archive.name)
+        memory.write(SubtitleSettings(choice = choice))
+        val reopened = SubtitleMemory(root, AtomicSnapshot())
+        val saved = reopened.read().choice as SavedSubtitle.Imported
+        val origin = reopened.downloadedArchive(saved) ?: copy
+        val track = SubtitleSession.Track(File(root, "play.srt"), Uri.fromFile(origin), entry, saved.encoding, null)
+        track.cachedSource = copy
+        val cached = runBlocking { reopened.readForEncoding(track, false) { throw FileNotFoundException() } }
+        check(cached.bytes.contentEquals(bytes) && !archive.exists())
+        assertEquals(choice, track.savedChoice())
+
+        check(requireNotNull(archive.parentFile).mkdir())
+        assertEquals(archive, reopened.downloadedArchive(saved))
+        check(archive.mkdir())
+        check(reopened.downloadedArchive(saved) == null)
+        check(archive.delete())
+        java.util.zip.ZipOutputStream(archive.outputStream()).use { zip ->
+            for (episode in listOf("第一集/列車.srt", entry)) {
+                zip.putNextEntry(java.util.zip.ZipEntry(episode))
+                zip.write((if (episode == entry) "更新完成" else "等等").toByteArray(charset("Big5")))
+                zip.closeEntry()
+            }
+        }
+        assertEquals(Uri.fromFile(archive), track.uri)
+        val helper = SubtitleCharsetHelper()
+        val selected = archive.inputStream().use { helper.readSource(it, archive.name, false, track.entryName) }
+        val draft = SubtitleDraft(SubtitleSession(), track.uri, selected, track, helper)
+        assertEquals(SubtitleEncoding.BIG5, draft.initialEncoding)
+        assertEquals("更新完成", runBlocking { draft.decode(draft.initialEncoding) }.text)
     }
 
     fun archiveMemoryRejectsUnsafeNamesAndUnmanagedSources() = inDirectory { root, memory ->

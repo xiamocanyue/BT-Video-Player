@@ -100,14 +100,15 @@ internal class SubtitleMemory(private val directory: File, private val snapshots
         return file to SubtitleSource(saved.name, bytes)
     }
 
-    // Do not read the archive during startup. Playback still uses the remembered bytes.
+    // Playback starts from the remembered bytes. Keep the managed path across a missing
+    // download so reloading the same archive can still refresh its original track.
     fun downloadedArchive(saved: SavedSubtitle.Imported): File? {
         val name = saved.archiveName?.takeIf(downloadedZipName::matches) ?: return null
-        val folder = File(directory, "online")
-        val file = File(folder, name)
-        return file.takeIf {
-            Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS) && Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS)
-        }
+        val folder = File(directory, "online").toPath()
+        if (!Files.isDirectory(folder, NOFOLLOW_LINKS) && !Files.notExists(folder, NOFOLLOW_LINKS)) return null
+        val file = folder.resolve(name)
+        if (!Files.isRegularFile(file, NOFOLLOW_LINKS) && !Files.notExists(file, NOFOLLOW_LINKS)) return null
+        return file.toFile()
     }
 
     /** Editing still prefers the live document, including its current ZIP entry list. */
