@@ -257,10 +257,13 @@ data class DownloadedSubtitle(val file: File, val sizeBytes: Long, val modifiedM
     override fun toString() = "DownloadedSubtitle(<redacted>)"
 }
 
+internal const val XUNLEI = "xunlei"
+
 data class SubtitleQuery(
     val keyword: String,
     val languageCodes: Set<String> = emptySet(),
-    val sourceId: String = "subtitles.website",
+    val sourceId: String = XUNLEI,
+    val durationMs: Long? = null,
 ) {
     override fun toString() = "SubtitleQuery(<redacted>)"
 }

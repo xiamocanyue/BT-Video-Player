@@ -368,7 +368,6 @@ fun BtPlayerRoot(
                         providers = providers,
                         saveAppearance = viewModel::saveSubtitleAppearance,
                         selectPreference = { choice -> viewModel.updateSettings { it.copy(btSubtitlePreference = choice) } },
-                        saveKey = viewModel::saveSubtitleKey,
                         dismiss = { manageSubtitles = false },
                     )
                 }

@@ -20,25 +20,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.Headers
 import okhttp3.HttpUrl
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.RequestBody.Companion.toRequestBody
 
-internal const val WEBSITE = "subtitles.website"
-internal const val OPEN_SUBTITLES = "opensubtitles"
-private val website = "https://subtitles.website/strapi/api/".toHttpUrl()
-private val openApi = "https://api.opensubtitles.com/api/v1/".toHttpUrl()
-private val publicHeaders = Headers.headersOf("User-Agent", "BTPlayer v0.1.0", "Accept", "application/json")
-// This provider closes idle HTTP/1.1 connections while the user chooses a result.
-// Don't reuse the listing socket for a quota-consuming download request or replay that request.
-private val websiteSearchHeaders = publicHeaders.newBuilder().add("Connection", "close").build()
-private val documentId = Regex("[A-Za-z0-9_-]{1,128}")
 internal class SubtitleProblem(val reason: String) : IOException(reason)
 private class SourceFailure(val failure: SourceResult.Failure) : IOException()
 
 internal class SubtitleService(
     private val network: NetworkStack,
-    private val apiKey: Flow<String>,
     rules: Flow<List<RuleV1>>,
     private val mirrors: SourceMirrors?,
     helper: SubtitleCharsetHelper,
@@ -49,10 +36,10 @@ internal class SubtitleService(
     private val files = SubtitleDownloads(helper)
     private val downloading = Mutex()
     private val enabled = rules.map { list -> list.filter { RuleKind.SUBTITLE in it.kinds } }
-    override val providers = combine(apiKey, enabled) { key, active ->
+    override val providers = enabled.map { active ->
         buildMap {
-            put(WEBSITE, "Subtitles.website")
-            if (key.isNotBlank()) put(OPEN_SUBTITLES, "OpenSubtitles")
+            put(XUNLEI, "迅雷字幕")
+            put(SUBTITLE_CAT, "SubtitleCat")
             active.forEach { put(it.sourceId, it.name) }
         }
     }.distinctUntilChanged()
@@ -62,8 +49,8 @@ internal class SubtitleService(
         if (keyword.length !in 1..160) throw SubtitleProblem("请输入 1 至 160 个字符的关键词")
         val startedMs = System.nanoTime() / 1_000_000L
         val results = when (query.sourceId) {
-            WEBSITE -> searchWebsite(keyword)
-            OPEN_SUBTITLES -> searchOpenSubtitles(keyword)
+            XUNLEI -> searchXunlei(keyword, query.durationMs)
+            SUBTITLE_CAT -> network.searchSubtitleCat(keyword)
             else -> searchRule(query.sourceId, keyword)
         }
         val filtered = results.distinctBy { it.candidateId }.filter {
@@ -93,8 +80,8 @@ internal class SubtitleService(
             }
             val startedMs = System.nanoTime() / 1_000_000L
             val response = when (candidate.sourceId) {
-                WEBSITE -> downloadWebsite(candidate.candidateId)
-                OPEN_SUBTITLES -> downloadOpenSubtitles(candidate.candidateId)
+                XUNLEI -> download(XUNLEI, xunleiFile(candidate.candidateId), xunleiFiles)
+                SUBTITLE_CAT -> download(SUBTITLE_CAT, subtitleCatFile(candidate.candidateId), subtitleCatPolicy)
                 else -> downloadRule(candidate)
             }
             val elapsedMs = (System.nanoTime() / 1_000_000L) - startedMs
@@ -107,67 +94,24 @@ internal class SubtitleService(
         }
     }
 
-    private suspend fun searchWebsite(keyword: String): List<SubtitleCandidate> {
-        val url = website.newBuilder().addPathSegments("search/subtitles").addQueryParameter("title", keyword).build()
-        val data = getJson(WEBSITE, url, websiteSearchHeaders).rows("data")
-        val results = data.mapNotNull { row ->
-            if (row !is JsonObject) return@mapNotNull null
-            val id = row.string("id", allowNumber = true)?.takeIf(documentId::matches) ?: return@mapNotNull null
-            val title = row.string("release") ?: row.string("film_title") ?: return@mapNotNull null
-            SubtitleCandidate(WEBSITE, id, title.take(200), (row["language"] as? JsonObject)?.string("code"),
-                row.string("format"), row.string("downloads", allowNumber = true)?.toLongOrNull())
-        }
-        if (data.isNotEmpty() && results.isEmpty()) throw SubtitleProblem("Subtitles.website 未返回有效的字幕列表")
-        return results
-    }
-
-    private suspend fun downloadWebsite(id: String): SourceHttpResponse {
-        require(documentId.matches(id))
-        val url = website.newBuilder().addPathSegments("search/download").addPathSegment(id).build()
-        val path = getJson(WEBSITE, url, publicHeaders).string("download_url")
-            ?.takeIf { it.startsWith("/uploads/") } ?: throw SubtitleProblem("字幕下载地址无效")
-        val file = website.resolve("/strapi" + path) ?: throw UnsafeSourceAddress()
-        if (!sameOrigin(file, website) || !file.encodedPath.startsWith("/strapi/uploads/")) throw UnsafeSourceAddress()
-        return download(WEBSITE, file, SourceNetworkPolicy(exactOrigin = website), Headers.headersOf("Connection", "close"))
-    }
-
-    private suspend fun openHeaders(): Headers {
-        val key = apiKey.first().ifBlank { throw SubtitleProblem("请先在「设置 → 字幕管理」中配置 OpenSubtitles API Key") }
-        return publicHeaders.newBuilder().add("Api-Key", key).build()
-    }
-
-    private suspend fun searchOpenSubtitles(keyword: String): List<SubtitleCandidate> {
-        val url = openApi.newBuilder().addPathSegment("subtitles").addQueryParameter("query", keyword).build()
-        val data = getJson(OPEN_SUBTITLES, url, openHeaders()).rows("data")
-        return buildList {
-            var emptyReleases = 0
-            for (row in data) {
-                val attributes = (row as? JsonObject)?.get("attributes") as? JsonObject ?: continue
-                val files = attributes["files"] as? JsonArray ?: continue
-                if (files.isEmpty()) emptyReleases++
-                for (file in files) {
-                    if (file !is JsonObject) continue
-                    val id = file.string("file_id", allowNumber = true)?.toLongOrNull()?.takeIf { it > 0 } ?: continue
-                    val title = file.string("file_name") ?: attributes.string("release") ?: continue
-                    add(SubtitleCandidate(OPEN_SUBTITLES, id.toString(), title.take(200), attributes.string("language"),
-                        "srt", attributes.string("download_count", allowNumber = true)?.toLongOrNull()))
+    private suspend fun searchXunlei(keyword: String, durationMs: Long?): List<SubtitleCandidate> {
+        val matches = mutableListOf<XunleiMatch>()
+        var failure: SourceResult.Failure? = null
+        for (url in xunleiQueries(keyword)) {
+            val result = attempt {
+                val response = network.get(XUNLEI, url.toString(), SourceNetworkPolicy(exactOrigin = url)).checked()
+                xunleiMatches(Json.parseToJsonElement(response.decodeText()).jsonObject)
+            }
+            when (result) {
+                is SourceResult.Success -> matches.addAll(result.value)
+                is SourceResult.Failure -> {
+                    failure = result
+                    if (result.error is SourceError.RateLimited) break
                 }
             }
-            // Only an empty page or explicitly empty file lists mean there are no matches.
-            if (isEmpty() && emptyReleases != data.size) throw SubtitleProblem("OpenSubtitles 未返回有效的字幕文件列表")
         }
-    }
-
-    private suspend fun downloadOpenSubtitles(id: String): SourceHttpResponse {
-        val fileId = id.toLongOrNull()?.takeIf { it > 0 } ?: throw SubtitleProblem("字幕编号无效")
-        val json = buildJsonObject { put("file_id", fileId); put("sub_format", "srt") }
-        val result = network.post(OPEN_SUBTITLES, openApi.newBuilder().addPathSegment("download").build().toString(),
-            SourceNetworkPolicy(exactOrigin = openApi), openHeaders(),
-            json.toString().toRequestBody("application/json".toMediaType()))
-        val link = result.checked().json().string("link") ?: throw SubtitleProblem("未收到下载链接")
-        // Temporary CDN links never inherit API headers or the API session.
-        val policy = SourceNetworkPolicy()
-        return download(OPEN_SUBTITLES, policy.url(link), policy)
+        if (matches.isEmpty() && failure != null) throw SourceFailure(failure)
+        return rankXunleiMatches(matches, durationMs)
     }
 
     private suspend fun rule(id: String): RuleV1 {
@@ -191,9 +135,6 @@ internal class SubtitleService(
         if (rule.domains.candidates.none { sameOrigin(url, policy.url(it)) }) throw UnsafeSourceAddress()
         return download(rule.sourceId, url, policy.copy(exactOrigin = url), engine.headers(rule, url))
     }
-
-    private suspend fun getJson(id: String, url: HttpUrl, headers: Headers) =
-        network.get(id, url.toString(), SourceNetworkPolicy(exactOrigin = url), headers).checked().json()
 
     private suspend fun download(
         id: String, url: HttpUrl, policy: SourceNetworkPolicy, headers: Headers = Headers.headersOf(),
@@ -239,14 +180,3 @@ private fun <T> SourceResult<T>.valueOrThrow(): T = when (this) {
     is SourceResult.Success -> value
     is SourceResult.Failure -> throw SourceFailure(this)
 }
-
-private fun SourceHttpResponse.json() = Json.parseToJsonElement(decodeText()).jsonObject
-// Providers send IDs and counts as numbers or strings. Never turn a JSON boolean into a title or an ID.
-private fun JsonObject.string(key: String, allowNumber: Boolean = false): String? {
-    val value = get(key) as? JsonPrimitive ?: return null
-    if (value.isString) return value.content.trim().ifBlank { null }
-    return value.content.takeIf { allowNumber && it.all { digit -> digit in '0'..'9' } }
-}
-
-private fun JsonObject.rows(key: String) = get(key) as? JsonArray
-    ?: throw SubtitleProblem("字幕源返回了无法识别的数据")

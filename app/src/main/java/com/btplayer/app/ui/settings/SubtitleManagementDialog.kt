@@ -13,7 +13,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.data.settings.SubtitleAppearance
-import com.btplayer.app.engine.source.OPEN_SUBTITLES
 import com.btplayer.app.engine.source.SubtitleLibrary
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.player.SubtitleAppearanceDialog
@@ -26,8 +25,7 @@ internal fun SubtitleAppearance.styleSummary(): String =
 
 internal fun sourceSummary(providers: Map<String, String>): String = when {
     providers.isEmpty() -> "正在读取字幕源…"
-    OPEN_SUBTITLES in providers -> "${providers.size} 个可用源 · OpenSubtitles 已配置"
-    else -> "${providers.size} 个可用源 · OpenSubtitles 未配置"
+    else -> "${providers.size} 个可用源"
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -39,7 +37,6 @@ internal fun SubtitleManagementDialog(
     providers: Map<String, String>,
     saveAppearance: suspend (SubtitleAppearance) -> Unit,
     selectPreference: (BtSubtitlePreference) -> Unit,
-    saveKey: suspend (String) -> Unit,
     dismiss: () -> Unit,
 ) {
     val palette = LocalBtPalette.current
@@ -47,7 +44,7 @@ internal fun SubtitleManagementDialog(
     val scroll = rememberScrollState()
     when (page) {
         SubtitlePage.APPEARANCE -> SubtitleAppearanceDialog(appearance, saveAppearance) { page = SubtitlePage.OVERVIEW }
-        SubtitlePage.SOURCES -> SubtitleSourcesDialog(providers, saveKey) { page = SubtitlePage.OVERVIEW }
+        SubtitlePage.SOURCES -> SubtitleSourcesDialog(providers) { page = SubtitlePage.OVERVIEW }
         SubtitlePage.DOWNLOADS -> SubtitleLibraryDialog(library) { page = SubtitlePage.OVERVIEW }
         SubtitlePage.OVERVIEW -> AlertDialog(
             onDismissRequest = dismiss,
@@ -71,7 +68,7 @@ internal fun SubtitleManagementDialog(
                     Text("下次播放时生效。选「手动」只加入字幕列表，不自动切换。",
                         style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
                     HorizontalDivider(color = palette.hairline)
-                    SubtitleOption("字幕源与 API Key", sourceSummary(providers)) { page = SubtitlePage.SOURCES }
+                    SubtitleOption("字幕源", sourceSummary(providers)) { page = SubtitlePage.SOURCES }
                 }
             },
             confirmButton = { TextButton(onClick = dismiss) { Text("完成") } },

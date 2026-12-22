@@ -1,5 +1,8 @@
 package com.btplayer.app.engine.source
 
+import androidx.datastore.preferences.core.preferencesOf
+import androidx.datastore.preferences.core.stringPreferencesKey
+import com.btplayer.app.data.settings.RemoveLegacySubtitleKey
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
@@ -23,12 +26,15 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Buffer
 
 class SubtitleServiceTest {
     private val cue = "1\n00:00:01,000 --> 00:00:02,000\n片尾\n"
     private val query = SubtitleQuery("标题 & one / two")
-    private val sample = SubtitleCandidate(WEBSITE, "id_1", "../不可作为路径", "zh", "srt")
+    private fun cdn(id: Char = 'A', ext: String = "srt") =
+        "https://subtitle.v.geilijiasu.com/AA/AA/" + id.toString().repeat(40) + "." + ext
+
+    private val sample = SubtitleCandidate(XUNLEI, cdn(), "../不可作为路径", "zh", "srt")
+    private val listing = """{"code":0,"data":[null,{"url":"${cdn()}","name":"../不可作为路径","languages":["zh"]}]}"""
     private val key = "LOCAL:sample"
     private val ruleText = """
         {
@@ -40,19 +46,14 @@ class SubtitleServiceTest {
         }
     """
 
-    private fun Fixture.serveSrt(payload: () -> ByteArray) {
-        respond = { request, response ->
-            val body = if (request.url.encodedPath == "/strapi/api/search/download/id_1") {
-                """{"download_url":"/uploads/demo.srt"}""".toResponseBody()
-            } else payload().toResponseBody()
-            response.body(body).build()
-        }
+    private fun Fixture.serveFile(payload: () -> ByteArray) {
+        respond = { _, response -> response.body(payload().toResponseBody()).build() }
     }
 
     fun westernDownloadPreservesBytesForOfflineReplay() = test { api ->
         val text = cue.replace("片尾", "“Café” — déjà vu!")
         val bytes = text.toByteArray(charset("windows-1252"))
-        serveSrt { bytes }
+        serveFile { bytes }
         val candidate = sample.copy(languageCode = "fr")
         val file = (api.fetch(candidate, key) as SourceResult.Success).value
         check(file.readBytes().contentEquals(bytes))
@@ -64,7 +65,7 @@ class SubtitleServiceTest {
     fun truncatedChineseDownloadIsNotCachedAsWesternText() = test { api ->
         val complete = cue.replace("片尾", "Hello你好").trimEnd().toByteArray(charset("GBK"))
         var payload = complete.copyOf(complete.size - 1)
-        serveSrt { payload }
+        serveFile { payload }
         check(api.fetch(sample, key) is SourceResult.Failure)
         check(api.downloaded(key).isEmpty())
         payload = complete
@@ -80,7 +81,7 @@ class SubtitleServiceTest {
     }
 
     private fun test(
-        apiKey: String = "", rules: List<RuleV1> = emptyList(),
+        rules: List<RuleV1> = emptyList(),
         block: suspend Fixture.(SubtitleService) -> Unit,
     ) = runBlocking {
         val root = Files.createTempDirectory("online-subs").toFile()
@@ -94,7 +95,7 @@ class SubtitleServiceTest {
         val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
         try {
             fixture.block(SubtitleService(
-                network, flowOf(apiKey), flowOf(rules), null, SubtitleCharsetHelper(), fixture.btSubtitleWrites,
+                network, flowOf(rules), null, SubtitleCharsetHelper(), fixture.btSubtitleWrites,
             ) {
                 File(root, sha256Hex(it.encoded.encodeToByteArray())).also(fixture.onLookup)
             })
@@ -107,14 +108,11 @@ class SubtitleServiceTest {
 
     fun downloadedMinuteSrtReplaysFromOriginalBytes() = test { api ->
         val bytes = "00:01,500 --> 00:03,000\n片尾\n".toByteArray(charset("GBK"))
-        respond = { request, response ->
-            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) bytes.toResponseBody()
-                else """{"download_url":"/uploads/minutes.srt"}""".toResponseBody()).build()
-        }
+        serveFile { bytes }
         val result = api.fetch(sample, key)
         check(result is SourceResult.Success && result.value.extension == "srt")
         val saved = api.fetch(sample, key)
-        check(saved is SourceResult.Success && saved.value == result.value && requests.size == 2)
+        check(saved is SourceResult.Success && saved.value == result.value && requests.size == 1)
         val helper = SubtitleCharsetHelper()
         val original = saved.value.readBytes()
         check(bytes.contentEquals(original))
@@ -125,10 +123,7 @@ class SubtitleServiceTest {
 
     fun onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes() = test { api ->
         val bytes = "00:00:01 --> 00:00:02,5\n片尾\n".toByteArray(charset("GBK"))
-        respond = { request, response ->
-            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) bytes.toResponseBody()
-                else """{"download_url":"/uploads/mixed.srt"}""".toResponseBody()).build()
-        }
+        serveFile { bytes }
         val result = api.fetch(sample, key)
         check(result is SourceResult.Success) { "Expected a playable SRT, got $result" }
         check(result.value.extension == "srt" && result.value.readBytes().contentEquals(bytes))
@@ -136,35 +131,136 @@ class SubtitleServiceTest {
 
     fun allEnabledSubtitleSourcesKeepTheirOwnResultsAndFailures() {
         val rule = RuleCodec.decode(ruleText.encodeToByteArray())
-        test(apiKey = "test-key", rules = listOf(rule)) { api ->
+        test(rules = listOf(rule)) { api ->
             respond = { request, response ->
-                when (request.url.host) {
-                    "subtitles.website" -> response.body(
-                        """{"data":[{"id":"23","release":"A","language":{"code":"zh-CN"}}]}""".toResponseBody(),
-                    ).build()
-                    "api.opensubtitles.com" -> response.body(
-                        """{"data":[{"attributes":{"language":"zh-TW","files":[{"file_id":23,"file_name":"B"}]}}]}""".toResponseBody(),
-                    ).build()
-                    else -> response.code(429).build()
-                }
+                if (request.url.host == "api-shoulei-ssl.xunlei.com") response.body(listing.toResponseBody()).build()
+                else response.code(429).build()
             }
             val report = api.searchAllSubtitles("  Demo  ", api.providers.first())
             check(report.keyword == "Demo" && requests.size == 3)
-            check(report.candidates.map { it.sourceId } == listOf(WEBSITE, OPEN_SUBTITLES))
-            check(report.candidates.map { it.candidateId } == listOf("23", "23"))
+            check(report.candidates.single() == sample)
             check(report.failures.keys.single() == rule.sourceId)
-            check(requests.single { it.header("Api-Key") != null }.url.host == "api.opensubtitles.com")
+            check(requests.none { it.header("Api-Key") != null })
         }
     }
 
-    fun subtitleSearchWithoutKeyDoesNotRequestOpenSubtitles() = test { api ->
+    fun xunleiDoesNotSendCredentialsOrRetryOnRateLimit() = test { api ->
         respond = { _, response -> response.code(429).build() }
-        val report = api.searchAllSubtitles("Demo", api.providers.first())
-        check(requests.single().url.host == "subtitles.website")
-        check(report.candidates.isEmpty() && report.failures[WEBSITE] is SourceError.RateLimited)
-        check(OPEN_SUBTITLES !in report.sources)
+        val report = api.searchAllSubtitles("ABC-123", api.providers.first().filterKeys { it == XUNLEI })
+        check(requests.single().url.host == "api-shoulei-ssl.xunlei.com")
+        check(report.candidates.isEmpty() && report.failures[XUNLEI] is SourceError.RateLimited)
         check(runCatching { api.searchAllSubtitles("  ", api.providers.first()) }.isFailure)
         check(requests.size == 1)
+    }
+
+    private val catSearch = SubtitleQuery("Big & Small", sourceId = SUBTITLE_CAT)
+    private val catTable = """
+        <base href="https://untrusted.example/">
+        <a href="/subs/1/ad.html">Ad</a>
+        <table class="sub-table"><tr><td>
+        <a href="https://other.example/subs/1/external.html">External</a>
+        <a href="subs/1/Big%20Movie.html">First</a>
+        <a href="subs/1/Big%20Movie.html">Duplicate</a>
+        <a href="/subs/2/Second.html">Second</a>
+        <a href="/subs/3/Third.html">Third</a>
+        </td></tr></table>
+    """
+    private val catFiles = """
+        <button id="zh-TW">Translate</button>
+        <a id="download_en" href="/subs/12/Demo-en.srt">Download</a>
+        <a id="download_zh-CN" href="/subs/18/Big Movie-zh-CN.srt">Download</a>
+        <a id="download_zh-TW" href="https://untrusted.example/subs/1/bad.srt">Download</a>
+        <a id="download_ja" href="/subs/1/other.html">Translate</a>
+        <a href="/subs/1/advert.srt">Advertisement</a>
+    """
+
+    fun subtitleCatFollowsOnlyTwoResultPagesAndExistingFiles() = test { api ->
+        respond = { request, response ->
+            val body = when (request.url.encodedPath) {
+                "/index.php" -> catTable
+                "/subs/1/Big%20Movie.html", "/subs/2/Second.html" -> catFiles
+                "/subs/18/Big%20Movie-zh-CN.srt" -> cue
+                else -> error("unexpected request")
+            }
+            response.body(body.toResponseBody()).build()
+        }
+        val items = (api.search(catSearch) as SourceResult.Success).value
+        check(requests.size == 3 && requests.first().url.queryParameter("search") == catSearch.keyword)
+        check(items.map { it.languageCode } == listOf("zh-CN", "en"))
+        val first = items.first()
+        check(first.title == "First" && first.format == "srt")
+        val saved = (api.fetch(first, key) as SourceResult.Success).value
+        check(saved.readText() == cue && (api.fetch(first, key) as SourceResult.Success).value == saved)
+        check(requests.size == 4 && requests.all { it.url.host == "www.subtitlecat.com" && it.url.isHttps })
+    }
+
+    fun subtitleCatChallengesLeaveOtherResultsUsable() = test { api ->
+        val sources = api.providers.first()
+        check(SUBTITLE_CAT in sources)
+        for (status in listOf(403, 200)) {
+            respond = { request, response ->
+                if (request.url.host == "www.subtitlecat.com") {
+                    if (status == 200) response.header("cf-mitigated", "challenge")
+                    response.code(status).body(catTable.toResponseBody()).build()
+                } else response.body(listing.toResponseBody()).build()
+            }
+            val report = api.searchAllSubtitles("Demo", sources)
+            check(report.candidates.single() == sample && report.failures.isEmpty())
+        }
+        check(requests.size == 4)
+    }
+
+    fun subtitleCatStopsAfterDetailChallengeAndKeepsFirstPage() = test { api ->
+        respond = { request, response ->
+            when (request.url.encodedPath) {
+                "/index.php" -> response.body(catTable.toResponseBody()).build()
+                "/subs/1/Big%20Movie.html" -> response.body(catFiles.toResponseBody()).build()
+                else -> response.code(403).build()
+            }
+        }
+        val result = api.search(catSearch.copy(languageCodes = setOf("zh-CN"))) as SourceResult.Success
+        check(result.value.single().title == "First" && requests.size == 3)
+    }
+
+    fun subtitleCatBrowserSelectionIsBoundToTheSite() {
+        val keyword = "测试 + A&B#1"
+        val page = subtitleCatSearchUrl(keyword)
+        check(isSubtitleCatPage(page) && page.queryParameter("search") == keyword && page.querySize == 1)
+        check(!isSubtitleCatPage(page.newBuilder().port(8443).build()))
+        check(!isSubtitleCatPage(page.newBuilder().host("other.example").build()))
+        val base = "https://www.subtitlecat.com/subs/23/"
+        val selected = checkNotNull(subtitleCatSelection(base + "A%20B-zh.SRT"))
+        check(selected.title == "A B-zh" && selected.format == "srt" && selected.sourceId == SUBTITLE_CAT)
+        check(subtitleCatSelection(page.toString()) == null)
+        listOf("ad.html", "secret.srt?token=x", "sub.srt#link", "a%2Fb.srt", "a%5Cb.srt",
+            "a%00.srt", ".srt", "../bad.zip", "a.rar", "x".repeat(512) + ".srt").forEach {
+            check(subtitleCatSelection(base + it) == null)
+        }
+    }
+
+    fun subtitleCatBrowserZipUsesExistingArchiveChecksAndCache() = test { api ->
+        val file = checkNotNull(subtitleCatSelection("https://www.subtitlecat.com/subs/12/Series.zip"))
+        val (broken, complete) = episodePack()
+        serveFile { broken }
+        check(api.fetch(file, key) is SourceResult.Failure && api.downloaded(key).isEmpty())
+        serveFile { complete }
+        val saved = (api.fetch(file, key) as SourceResult.Success).value
+        check(saved.extension == "zip" && saved.readBytes().contentEquals(complete))
+        check((api.fetch(file, key) as SourceResult.Success).value == saved && requests.size == 2)
+        check(requests.all { it.header("Cookie") == null && it.header("Authorization") == null })
+    }
+
+    fun subtitleCatValidatesFilesAgainBeforeDownload() = test { api ->
+        val origin = "https://www.subtitlecat.com"
+        for (url in listOf("$origin/subs/1/a.srt?redirect=1", "$origin/subs/1/a%2Fb.srt",
+            "$origin/subs/1/a.html", "$origin/subs/1/../a.srt", "$origin/other/1/a.srt",
+            "$origin.example/subs/1/a.srt", "http://www.subtitlecat.com/subs/1/a.srt")) {
+            check(api.fetch(SubtitleCandidate(SUBTITLE_CAT, url, "fake"), key) is SourceResult.Failure)
+        }
+        check(requests.isEmpty())
+        respond = { _, response -> response.code(302).header("Location", "https://other.example/subs/2/a.srt").build() }
+        check(api.fetch(SubtitleCandidate(SUBTITLE_CAT, "$origin/subs/1/a.srt", "fake"), key) is SourceResult.Failure)
+        check(requests.size == 1 && api.downloaded(key).isEmpty())
     }
 
     fun subtitleEmptyResultsOfferManualAlternatives() {
@@ -175,19 +271,14 @@ class SubtitleServiceTest {
         check(subtitleRetryKeywords("普通片名").isEmpty())
     }
 
-    fun websiteSearchAndOfflineReplayPreserveOriginalEncoding() = test { api ->
+    fun xunleiSearchAndOfflineReplayPreserveOriginalEncoding() = test { api ->
         val gbk = cue.toByteArray(charset("GBK"))
         respond = { request, response ->
-            val body = when (request.url.encodedPath) {
-                "/strapi/api/search/subtitles" -> """{"data":[null,{"id":"id_1","release":"../不可作为路径","language":{"code":"zh"},"format":"srt"}]}""".toResponseBody()
-                "/strapi/api/search/download/id_1" -> """{"download_url":"/uploads/demo.srt"}""".toResponseBody()
-                else -> gbk.toResponseBody()
-            }
+            val body = if (request.url.encodedPath == "/oracle/subtitle") listing.toResponseBody() else gbk.toResponseBody()
             response.body(body).build()
         }
         val results = (api.search(query) as SourceResult.Success).value
-        check(requests.single().url.queryParameter("title") == query.keyword)
-        check(requests.single().header("Connection") == "close")
+        check(requests.single().url.queryParameter("name") == query.keyword)
         check(results.single() == sample)
         val file = (api.fetch(sample, key) as SourceResult.Success).value
         val folder = requireNotNull(file.parentFile)
@@ -196,8 +287,7 @@ class SubtitleServiceTest {
         check(saved.file == file && saved.sizeBytes == gbk.size.toLong() && saved.modifiedMs == file.lastModified())
         check(saved.displayName == file.name.substringAfter('-') && api.downloaded("LOCAL:other").isEmpty())
         check((api.fetch(sample, key) as SourceResult.Success).value == file)
-        check(requests.size == 3 && requests.none { it.header("Api-Key") != null })
-        check(requests.last().header("Connection") == "close")
+        check(requests.size == 2 && requests.none { it.header("Api-Key") != null })
 
         val other = "BT:another:0"
         val sibling = (api.fetch(sample, other) as SourceResult.Success).value
@@ -210,17 +300,13 @@ class SubtitleServiceTest {
         check(api.removeDownload(key, saved) && !api.removeDownload(key, saved))
         check(!file.exists() && api.downloaded(key).isEmpty())
         check(temp.exists() && unmanaged.exists() && sibling.readBytes().contentEquals(gbk))
-        check(requests.size == 5)
+        check(requests.size == 3)
         check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(gbk))
-        check(requests.size == 7)
+        check(requests.size == 4)
     }
 
     fun invalidSizedDownloadsStayRemovableAndAreNeverReused() = test { api ->
-        respond = { request, response ->
-            val body = if (request.url.encodedPath == "/strapi/uploads/demo.srt") cue
-                else """{"download_url":"/uploads/demo.srt"}"""
-            response.body(body.toResponseBody()).build()
-        }
+        serveFile { cue.encodeToByteArray() }
         val file = (api.fetch(sample, key) as SourceResult.Success).value
         val original = api.downloaded(key).single()
         val maxFile = SubtitleCharsetHelper.MAX_FILE.toLong()
@@ -234,8 +320,8 @@ class SubtitleServiceTest {
         val empty = api.downloaded(key).single()
         check(empty.sizeBytes == 0L && !empty.hasSupportedSize)
         check(!api.removeDownload(key, original) && !api.removeDownload("LOCAL:other", empty))
-        check(requests.size == 2 && file.exists())
-        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 4)
+        check(requests.size == 1 && file.exists())
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 2)
         check(!api.removeDownload(key, empty) && file.readText() == cue)
 
         java.io.RandomAccessFile(file, "rw").use { it.setLength(maxFile + 1) }
@@ -245,27 +331,23 @@ class SubtitleServiceTest {
         check((api.fetch(sample, key) as SourceResult.Success).value == file)
         file.writeBytes(byteArrayOf())
         check(api.removeDownload(key, api.downloaded(key).single()))
-        check(!file.exists() && requests.size == 6)
+        check(!file.exists() && requests.size == 3)
     }
 
     fun explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation() = test { api ->
         var content = cue
-        respond = { request, response ->
-            val body = if (request.url.encodedPath == "/strapi/uploads/demo.srt") content
-                else """{"download_url":"/uploads/demo.srt"}"""
-            response.body(body.toResponseBody()).build()
-        }
+        serveFile { content.encodeToByteArray() }
         val file = (api.fetch(sample, key) as SourceResult.Success).value
         file.writeText("1\n00:00:")
-        check(api.downloaded(key).single().file == file && requests.size == 2)
+        check(api.downloaded(key).single().file == file && requests.size == 1)
 
         content = "<html>blocked</html>"
         check(api.fetch(sample, key) is SourceResult.Failure)
-        check(requests.size == 4 && file.readText() == "1\n00:00:")
+        check(requests.size == 2 && file.readText() == "1\n00:00:")
         content = cue
         check((api.fetch(sample, key) as SourceResult.Success).value == file)
         check(file.readText() == cue && api.downloaded(key).single().file == file)
-        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 3)
     }
 
     private fun episodePack(): Pair<ByteArray, ByteArray> {
@@ -284,17 +366,10 @@ class SubtitleServiceTest {
         return firstOnly to output.toByteArray()
     }
 
-    private fun Fixture.serveEpisodePack(content: () -> ByteArray) {
-        respond = { request, response ->
-            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content().toResponseBody()
-                else """{"download_url":"/uploads/episodes.zip"}""".toResponseBody()).build()
-        }
-    }
-
     fun incompleteOnlineZipIsNotSavedEvenWhenTheFirstEpisodePlays() = test { api ->
         val (firstOnly, full) = episodePack()
         var content = firstOnly
-        serveEpisodePack { content }
+        serveFile { content }
         val response = api.fetch(sample, key)
         check(response is SourceResult.Failure && response.error is SourceError.Blocked)
         content = full.copyOf(full.size - 1) // Last byte of the ZIP comment is missing.
@@ -308,36 +383,18 @@ class SubtitleServiceTest {
     fun interruptedEpisodePackIsRepairedOnlyFromACompleteDownload() = test { api ->
         val (firstOnly, full) = episodePack()
         var content = full
-        serveEpisodePack { content }
+        serveFile { content }
         val file = (api.fetch(sample, key) as SourceResult.Success).value
         file.writeBytes(firstOnly)
-        check(api.downloaded(key).single().file == file && requests.size == 2)
+        check(api.downloaded(key).single().file == file && requests.size == 1)
         content = full.copyOf(full.size - 1)
         check(api.fetch(sample, key) is SourceResult.Failure)
-        check(file.readBytes().contentEquals(firstOnly) && requests.size == 4)
+        check(file.readBytes().contentEquals(firstOnly) && requests.size == 2)
         content = full
         check((api.fetch(sample, key) as SourceResult.Success).value == file)
         val second = file.inputStream().use { SubtitleCharsetHelper().readSource(it, file.name, false, "第二集.srt") }
         check(second.bytes.decodeToString().contains("第二集"))
-        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
-    }
-
-    fun openSubtitlesUsesFileIdAndIsolatesCredentials() = test("test-key") { api ->
-        respond = { request, response ->
-            val content = when (request.url.encodedPath) {
-                "/api/v1/subtitles" -> """{"data":[{"attributes":{"language":"zh","files":[{"file_id":23,"file_name":"sub"}]}}]}"""
-                "/api/v1/download" -> """{"link":"https://files.example/temporary"}"""
-                else -> cue
-            }
-            response.body(content.toResponseBody()).build()
-        }
-        check(OPEN_SUBTITLES in api.providers.first())
-        val result = api.search(query.copy(sourceId = OPEN_SUBTITLES)) as SourceResult.Success
-        check(api.fetch(result.value.single(), key) is SourceResult.Success)
-        check(requests.size == 3)
-        check(requests.take(2).all { it.header("Api-Key") == "test-key" && it.url.host == "api.opensubtitles.com" })
-        check(requests[1].method == "POST" && Buffer().also { requests[1].body!!.writeTo(it) }.readUtf8().contains("\"file_id\":23"))
-        check(requests.last().header("Api-Key") == null && requests.last().url.host == "files.example")
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 3)
     }
 
     fun subtitleRuleDistinguishesBadLinksFromNoMatches() {
@@ -396,131 +453,70 @@ class SubtitleServiceTest {
         }
     }
 
-    fun websiteDistinguishesUnusableRowsFromAnEmptyPage() = test { api ->
-        for (rows in listOf("null,42", """{},{"id":"bad/id","release":"无效编号"}""",
-            """{"id":true,"release":"错误"},{"id":"missing","release":false}""")) {
-            respond = { _, response -> response.body("""{"data":[$rows]}""".toResponseBody()).build() }
-            val result = api.search(query)
-            check(result is SourceResult.Failure && result.error is SourceError.Blocked) { "Bad page: $rows" }
+    fun xunleiMergesVariantsAndRanksChineseByDuration() = test { api ->
+        respond = { request, response ->
+            val rows = when (request.url.queryParameter("name")) {
+                "ABC-123" -> """
+                    {"name":"film.srt","languages":["英文"],"duration":60000,"url":"${cdn('B')}"},
+                    {"name":"film.cht.srt","languages":[""],"duration":"92000","url":"${cdn('C')}"}
+                """
+                "ABC123" -> """
+                    {"name":"film.cht.srt","url":"${cdn('C')}"},
+                    {"name":"film-zh.ass","languages":[""],"duration":60100,"url":"${cdn('D', "ass")}"},
+                    {"name":"film.srt","languages":["简体"],"url":"${cdn()}"}
+                """
+                else -> error("unexpected variant")
+            }
+            response.body("""{"code":0,"data":[$rows]}""".toResponseBody()).build()
         }
-        respond = { _, response -> response.body("""{"data":[]}""".toResponseBody()).build() }
+        val result = api.searchAllSubtitles("abc123", api.providers.first().filterKeys { it == XUNLEI }, durationMs = 60000)
+        check(result.failures.isEmpty() && requests.size == 2)
+        check(requests.all { it.url.queryParameterNames == setOf("name") })
+        check(result.candidates.map { it.languageCode } == listOf("zh", "zh-TW", "zh-CN", "en"))
+        check(result.candidates.first().format == "ass")
+        check(xunleiQueries("1PONDO-123456_001").all { it.queryParameter("name")!!.endsWith("_001") })
+    }
+
+    fun xunleiKeepsUsableMatchesWhenOneVariantFails() = test { api ->
+        respond = { request, response ->
+            if (request.url.queryParameter("name") == "ABC-123") response.code(500).build()
+            else response.body(listing.toResponseBody()).build()
+        }
+        val search = api.search(SubtitleQuery("ABC-123", languageCodes = setOf("zh")))
+        check(search is SourceResult.Success && search.value.single() == sample)
+        check(requests.size == 2)
+    }
+
+    fun xunleiDistinguishesInvalidRowsFromEmptyResults() = test { api ->
+        for (body in listOf("""{"code":1,"data":[]}""", """{"code":0,"data":null}""",
+            """{"code":0,"data":[{"name":true,"url":"${cdn()}"}]}""",
+            """{"code":0,"data":[{"name":"sub","url":"https://example.org/test.srt"}]}""")) {
+            respond = { _, response -> response.body(body.toResponseBody()).build() }
+            check(api.search(query) is SourceResult.Failure)
+        }
+        respond = { _, response -> response.body("""{"code":0,"data":[]}""".toResponseBody()).build() }
         check((api.search(query) as SourceResult.Success).value.isEmpty())
-        check(requests.size == 4 && requests.all { it.url.encodedPath == "/strapi/api/search/subtitles" })
     }
 
-    fun websiteSkipsBooleanIdsAndFallsBackToFilmTitle() = test { api ->
-        val page = """
-            {"data":[null,
-              {"id":17,"release":"英文版本","language":{"code":"en"},"downloads":"12"},
-              {"id":false,"release":"错误版本"},
-              {"id":"S_02","release":false,"film_title":"有效字幕","language":{"code":"zh"},"format":"srt","downloads":8},
-              {"id":"0003","release":"1917","language":{"code":false},"format":true,"downloads":false}]}
-        """.trimIndent()
-        respond = { request, response ->
-            val body = when (request.url.encodedPath) {
-                "/strapi/api/search/subtitles" -> page
-                "/strapi/api/search/download/S_02" -> """{"download_url":"/uploads/demo.srt"}"""
-                "/strapi/uploads/demo.srt" -> cue
-                else -> error("Unexpected request")
-            }
-            response.body(body.toResponseBody()).build()
+    fun xunleiRestrictsDownloadsAndRedirects() = test { api ->
+        for (bad in listOf(cdn().replace("https:", "http:"), cdn().replace(".com/", ".com.example/"),
+            cdn().replace(".com/", ".com:8443/"), cdn() + "?token=test", cdn(ext = "html"),
+            "https://subtitle.v.geilijiasu.com/other.srt", "https://127.0.0.1/demo.srt")) {
+            check(api.fetch(sample.copy(candidateId = bad), key) is SourceResult.Failure)
         }
-        val results = (api.search(query) as SourceResult.Success).value
-        check(results == listOf(
-            SubtitleCandidate(WEBSITE, "17", "英文版本", "en", downloadCount = 12),
-            SubtitleCandidate(WEBSITE, "S_02", "有效字幕", "zh", "srt", 8),
-            SubtitleCandidate(WEBSITE, "0003", "1917"),
-        ))
-        check((api.search(query.copy(languageCodes = setOf("ja"))) as SourceResult.Success).value.isEmpty())
-        val chinese = (api.search(query.copy(languageCodes = setOf("zh"))) as SourceResult.Success).value.single()
-        check((api.fetch(chinese, key) as SourceResult.Success).value.readText() == cue)
-        check(requests.size == 5 && requests.none { it.header("Api-Key") != null })
+        check(requests.isEmpty())
+        respond = { _, response -> response.code(302).header("Location", "https://example.org/other.srt").build() }
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(requests.size == 1 && api.downloaded(key).isEmpty())
     }
 
-    fun openSubtitlesIgnoresNonTextNamesWithoutDroppingValidFiles() = test("test-key") { api ->
-        val page = """
-            {"data":[{"attributes":{"release":"回退标题","download_count":9,"files":[
-              {"file_id":true,"file_name":"错误"},{"file_id":23,"file_name":false},{"file_id":"24","file_name":"另一版"}]}}]}
-        """.trimIndent()
-        respond = { _, response -> response.body(page.toResponseBody()).build() }
-        val results = (api.search(query.copy(sourceId = OPEN_SUBTITLES)) as SourceResult.Success).value
-        check(results.map { it.title } == listOf("回退标题", "另一版"))
-        check(results.map { it.candidateId } == listOf("23", "24") && results.all { it.downloadCount == 9L })
-    }
-
-    fun openSubtitlesKeepsUsableMatchesAroundBrokenFileLists() = test("test-key") { api ->
-        val page = """
-            {"data":[
-              {"attributes":{"language":"en","files":[{"file_id":11,"file_name":"English"}]}},
-              {"attributes":{"files":null}},
-              {"attributes":{"release":"Missing files"}},
-              {"attributes":{"files":{}}},
-              {"attributes":{"language":"zh","release":"中文","files":[null,
-                {"file_id":0},{"file_id":23},{"file_id":24,"file_name":"另一版"}]}}
-            ]}
-        """.trimIndent()
-        respond = { request, response ->
-            val content = when (request.url.encodedPath) {
-                "/api/v1/subtitles" -> page
-                "/api/v1/download" -> """{"link":"https://files.example/sub.srt"}"""
-                else -> cue
-            }
-            response.body(content.toResponseBody()).build()
-        }
-        val search = query.copy(sourceId = OPEN_SUBTITLES)
-        val all = (api.search(search) as SourceResult.Success).value
-        check(all.map { it.candidateId } == listOf("11", "23", "24"))
-        val filtered = (api.search(search.copy(languageCodes = setOf("zh"))) as SourceResult.Success).value
-        check(filtered.map { it.title } == listOf("中文", "另一版"))
-        check(requests.size == 2 && requests.all { it.method == "GET" })
-        val file = (api.fetch(filtered.last(), key) as SourceResult.Success).value
-        check(file.readText() == cue && requests.size == 4)
-        check(Buffer().also { requests[2].body!!.writeTo(it) }.readUtf8().contains("\"file_id\":24"))
-        check(requests.last().header("Api-Key") == null)
-    }
-
-    fun openSubtitlesDistinguishesEmptyResultsFromMalformedResponses() = test("test-key") { api ->
-        val search = query.copy(sourceId = OPEN_SUBTITLES)
-        for (page in listOf("""{"data":[]}""", """{"data":[{"attributes":{"files":[]}}]}""")) {
-            respond = { _, response -> response.body(page.toResponseBody()).build() }
-            check((api.search(search) as SourceResult.Success).value.isEmpty())
-        }
-        for (page in listOf("""{"data":{}}""", """{"data":[{"attributes":{"files":null}}]}""")) {
-            respond = { _, response -> response.body(page.toResponseBody()).build() }
-            check(api.search(search) is SourceResult.Failure)
-        }
-        check(requests.size == 4 && requests.all { it.method == "GET" })
-    }
-
-    fun openSubtitlesRejectsPagesWithOnlyUnusableEntries() = test("test-key") { api ->
-        val search = query.copy(sourceId = OPEN_SUBTITLES)
-        val badRows = listOf(
-            """null,42""",
-            """{},{"attributes":null}""",
-            """{"attributes":{"files":[null,{"file_id":0},{"file_id":"bad","file_name":"错误"}]}}""",
-            """{"attributes":{"files":[]}},{"attributes":{"files":[{"file_id":12}]}}""",
-        )
-        for (rows in badRows) {
-            respond = { _, response -> response.body("""{"data":[$rows]}""".toResponseBody()).build() }
-            val result = api.search(search)
-            check(result is SourceResult.Failure && result.error is SourceError.Blocked) { "Invalid page: $rows" }
-        }
-        val valid = """{"attributes":{"language":"en","files":[{"file_id":31,"file_name":"OK"}]}}"""
-        val mixed = """{"data":[${badRows.joinToString(",")},$valid]}"""
-        respond = { _, response -> response.body(mixed.toResponseBody()).build() }
-        check((api.search(search) as SourceResult.Success).value.single().candidateId == "31")
-        check((api.search(search.copy(languageCodes = setOf("zh"))) as SourceResult.Success).value.isEmpty())
-    }
-
-    fun rejectsKeyRedirectAndUntrustedDownloadLinks() = test("test-key") { api ->
-        respond = { _, response -> response.code(302).header("Location", "https://other.example/").build() }
-        check(api.search(query.copy(sourceId = OPEN_SUBTITLES)) is SourceResult.Failure)
-        check(requests.size == 1)
-        respond = { _, response -> response.body("""{"link":"https://127.0.0.1/s.srt"}""".toResponseBody()).build() }
-        check(api.fetch(sample.copy(sourceId = OPEN_SUBTITLES, candidateId = "4"), key) is SourceResult.Failure)
-        respond = { _, response -> response.body("""{"download_url":"/uploads/../other"}""".toResponseBody()).build() }
-        check(api.fetch(sample, key) is SourceResult.Failure && requests.size == 3)
-        check(api.downloaded(key).isEmpty())
+    fun oldSubtitleCredentialIsRemovedWithoutChangingOtherSettings() = runBlocking {
+        val obsolete = stringPreferencesKey("opensubtitles_api_key")
+        val retained = stringPreferencesKey("theme")
+        val prefs = preferencesOf(obsolete to "test", retained to "dark")
+        check(RemoveLegacySubtitleKey.shouldMigrate(prefs))
+        val updated = RemoveLegacySubtitleKey.migrate(prefs)
+        check(!RemoveLegacySubtitleKey.shouldMigrate(updated) && updated[retained] == "dark")
     }
 
     fun onlineZipAcceptsLaterCuesAndStillValidatesTheWholeArchive() = test { api ->
@@ -544,10 +540,7 @@ class SubtitleServiceTest {
         val incomplete = "empty.ass" to "[Events]\nDialogue: ".encodeToByteArray()
         val valid = "简体/episode.srt" to cue.toByteArray(charset("GBK"))
         var content = zip(empty, binary, html)
-        respond = { request, response ->
-            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content.toResponseBody()
-                else """{"download_url":"/uploads/archive.zip"}""".toResponseBody()).build()
-        }
+        serveFile { content }
         check(api.fetch(sample, key) is SourceResult.Failure)
         content = zip(empty, valid, "../unsafe.srt" to valid.second)
         check(api.fetch(sample, key) is SourceResult.Failure && api.downloaded(key).isEmpty())
@@ -583,10 +576,7 @@ class SubtitleServiceTest {
             return output.toByteArray()
         }
         var content = byteArrayOf()
-        respond = { request, response ->
-            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content.toResponseBody()
-                else """{"download_url":"/uploads/demo.srt"}""".toResponseBody()).build()
-        }
+        serveFile { content }
         for (bytes in listOf("Rar!".encodeToByteArray(), byteArrayOf(55, 122, -68, -81))) {
             content = bytes
             val result = api.fetch(sample, key) as SourceResult.Failure
@@ -604,10 +594,10 @@ class SubtitleServiceTest {
         check((api.fetch(sample, key) as SourceResult.Success).value == archive.file && requests.size == before)
         archive.file.writeBytes(content.copyOf(16))
         check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(content))
-        check(requests.size == before + 2)
+        check(requests.size == before + 1)
         java.io.RandomAccessFile(archive.file, "rw").use { it.setLength(MAX_SUBTITLE_DOWNLOAD_BYTES + 1L) }
         check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(content))
-        check(requests.size == before + 4)
+        check(requests.size == before + 2)
         archive.file.appendBytes(byteArrayOf(1))
         check(!api.removeDownload(key, archive))
         check(api.removeDownload(key, api.downloaded(key).single()))
@@ -639,21 +629,16 @@ class SubtitleServiceTest {
     fun longSubtitleHeadersSurviveDownloadAndOfflineReuse() = test { api ->
         val text = "WEBVTT\n\nNOTE\n" + "Production note\n".repeat(9_000) +
             "\n00:01.000 --> 00:03.000\n片尾\n"
-        respond = { request, response ->
-            val body = if (request.url.encodedPath.endsWith("/demo.vtt")) text
-                else """{"download_url":"/uploads/demo.vtt"}"""
-            response.body(body.toResponseBody()).build()
-        }
+        serveFile { text.encodeToByteArray() }
+        val sample = sample.copy(candidateId = cdn(ext = "vtt"), format = "vtt")
         val result = api.fetch(sample, key)
         check(result is SourceResult.Success) { "Long WebVTT download failed" }
         val file = result.value
         check(file.extension == "vtt" && file.readText() == text)
-        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 2)
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 1)
     }
 
-    fun missingKeyAndRateLimitDoNotTriggerAdditionalRequests() = test { api ->
-        check(OPEN_SUBTITLES !in api.providers.first())
-        check(api.search(query.copy(sourceId = OPEN_SUBTITLES)) is SourceResult.Failure)
+    fun emptyQueryAndRateLimitDoNotTriggerAdditionalRequests() = test { api ->
         check(api.search(query.copy(keyword = "  ")) is SourceResult.Failure)
         check(requests.isEmpty())
         respond = { _, response -> response.code(429).header("Retry-After", "60").build() }
@@ -662,10 +647,7 @@ class SubtitleServiceTest {
     }
 
     fun forgetDuringSubtitleCommitDoesNotRecreateTaskFiles() = test { api ->
-        respond = { request, response ->
-            val body = if (request.url.encodedPath.endsWith(".srt")) cue else """{"download_url":"/uploads/test.srt"}"""
-            response.body(body.toResponseBody()).build()
-        }
+        serveFile { cue.encodeToByteArray() }
         val sibling = (api.fetch(sample, "BT:sibling:0") as SourceResult.Success).value
         val local = (api.fetch(sample, key) as SourceResult.Success).value
         var lookups = 0
@@ -694,16 +676,14 @@ class SubtitleServiceTest {
             if (forgotten) throw IOException("Task unavailable")
             target = directory
         }
-        respond = { request, response ->
-            val body = if (request.url.encodedPath.endsWith(".srt")) {
-                check(btSubtitleWrites.tryLock()) { "Network transfer blocked task cleanup" }
-                try { forgotten = true } finally { btSubtitleWrites.unlock() }
-                cue
-            } else """{"download_url":"/uploads/test.srt"}"""
+        respond = { _, response ->
+            check(btSubtitleWrites.tryLock()) { "Network transfer blocked task cleanup" }
+            try { forgotten = true } finally { btSubtitleWrites.unlock() }
+            val body = cue
             response.body(body.toResponseBody()).build()
         }
         check(api.fetch(sample, "BT:removed:0") is SourceResult.Failure)
-        check(forgotten && !target.exists() && requests.size == 2)
+        check(forgotten && !target.exists() && requests.size == 1)
     }
 
     fun subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths() {
@@ -783,10 +763,7 @@ class SubtitleServiceTest {
             zip.closeEntry()
         }
         val bytes = output.toByteArray()
-        respond = { request, response ->
-            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) bytes.toResponseBody()
-                else """{"download_url":"/uploads/movie.zip"}""".toResponseBody()).build()
-        }
+        serveFile { bytes }
         val file = (api.fetch(sample, key) as SourceResult.Success).value
         check(file.extension == "zip" && file.readBytes().contentEquals(bytes))
         val selected = file.inputStream().use { SubtitleCharsetHelper().readSource(it, file.name, false) }

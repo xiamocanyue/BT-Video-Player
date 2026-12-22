@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -21,16 +22,16 @@ internal class SubtitleSearchReport(
 
 // Keep the source order and labels from the start of the search, even if settings change later.
 internal suspend fun SubtitleSearchApi.searchAllSubtitles(
-    query: String, sources: Map<String, String>,
+    query: String, sources: Map<String, String>, durationMs: Long? = null,
 ): SubtitleSearchReport = coroutineScope {
     val keyword = query.trim()
     require(keyword.length in 1..160)
     val permits = Semaphore(3)
-    val responses = sources.keys.map { id ->
+    val pending = sources.keys.associateWith { id ->
         async {
             permits.withPermit {
                 id to try {
-                    search(SubtitleQuery(keyword, sourceId = id))
+                    search(SubtitleQuery(keyword, sourceId = id, durationMs = durationMs))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
@@ -38,7 +39,14 @@ internal suspend fun SubtitleSearchApi.searchAllSubtitles(
                 }
             }
         }
-    }.awaitAll()
+    }
+    val responses = pending.filterKeys { it != SUBTITLE_CAT }.values.awaitAll().toMutableList()
+    pending[SUBTITLE_CAT]?.let { supplement ->
+        // A slow HTML page must not hold up an already usable result for the whole site timeout.
+        val ready = responses.any { (_, result) -> result is SourceResult.Success && result.value.isNotEmpty() }
+        val extra = if (ready) withTimeoutOrNull(1_200L) { supplement.await() } else supplement.await()
+        if (extra == null) supplement.cancel() else responses.add(extra)
+    }
     val failures = mutableMapOf<String, SourceError>()
     val candidates = buildList {
         for ((id, response) in responses) when (response) {

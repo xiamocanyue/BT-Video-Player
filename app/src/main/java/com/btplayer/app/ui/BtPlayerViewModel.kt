@@ -80,7 +80,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     internal val subtitleLibrary by lazy {
         SubtitleLibrary(container.storage, container.torrents, container.subtitleCharsetHelper)
     }
-    internal suspend fun saveSubtitleKey(value: String) = container.settings.setOpenSubtitlesKey(value)
 
     internal suspend fun saveSubtitleAppearance(style: SubtitleAppearance) {
         container.settings.update { it.copy(subtitleAppearance = style) }

@@ -1,5 +1,8 @@
 package com.btplayer.app.ui.player
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,16 +18,18 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.IncompleteSubtitleZip
-import com.btplayer.app.engine.source.OPEN_SUBTITLES
 import com.btplayer.app.engine.source.SubtitleSearchReport
 import com.btplayer.app.engine.source.hasSupportedSize
 import com.btplayer.app.engine.source.searchAllSubtitles
+import com.btplayer.app.engine.source.subtitleCatSelection
+import com.btplayer.app.ui.browser.BrowserActivity
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
 import com.btplayer.app.ui.components.formatRelativeTime
@@ -44,7 +49,7 @@ internal fun OnlineSubtitleSheet(
     initialTab: SubtitleTab,
     mediaKey: String,
     api: SubtitleSearchApi,
-    saveKey: suspend (String) -> Unit,
+    durationMs: Long?,
     load: suspend (File) -> Unit,
     dismiss: () -> Unit,
 ) {
@@ -97,7 +102,7 @@ internal fun OnlineSubtitleSheet(
         autoSearchPending = false
         reset()
         runRequest("正在搜索 ${sources.size} 个字幕源…") {
-            report = api.searchAllSubtitles(keyword, sources)
+            report = api.searchAllSubtitles(keyword, sources, durationMs)
         }
     }
     suspend fun loadFile(file: File) {
@@ -116,6 +121,16 @@ internal fun OnlineSubtitleSheet(
         when (val result = api.fetch(item, mediaKey)) {
             is SourceResult.Success -> loadFile(result.value)
             is SourceResult.Failure -> error = result.error.subtitleMessage()
+        }
+    }
+    val context = LocalContext.current
+    var pendingMedia by remember { mutableStateOf<String?>(null) }
+    val browser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val expected = pendingMedia
+        pendingMedia = null
+        if (result.resultCode == Activity.RESULT_OK && expected == mediaKey && !offline) {
+            val file = result.data?.getStringExtra(BrowserActivity.SUBTITLE_FILE)?.let(::subtitleCatSelection)
+            if (file == null) error = "字幕链接无效，请重新选择" else download(file)
         }
     }
     suspend fun refreshDownloads() {
@@ -138,7 +153,7 @@ internal fun OnlineSubtitleSheet(
         results.orEmpty().map { it to subtitleLanguage(it.languageCode) }
     }
     val languages = remember(rows) { subtitleLanguageFilters(rows.map { it.second }) }
-    if (settings) SubtitleSourcesDialog(providers, saveKey) { settings = false }
+    if (settings) SubtitleSourcesDialog(providers) { settings = false }
     pendingRemoval?.let { item ->
         AlertDialog(
             onDismissRequest = { pendingRemoval = null },
@@ -242,6 +257,16 @@ internal fun OnlineSubtitleSheet(
                             },
                         )
                     }
+                    item {
+                        TextButton(
+                            enabled = idle && pendingMedia == null && query.isNotBlank(),
+                            onClick = {
+                                focus.clearFocus()
+                                pendingMedia = mediaKey
+                                browser.launch(BrowserActivity.subtitleIntent(context, query))
+                            },
+                        ) { Text("浏览器搜 SubtitleCat") }
+                    }
                     val response = report
                     if (response == null && idle && error == null) {
                         item { Hint("输入片名或番号，搜索所有已启用的字幕源。") }
@@ -249,7 +274,6 @@ internal fun OnlineSubtitleSheet(
                         item {
                             val message = if (response.failures.size == response.sources.size) "所有字幕源搜索失败" else "没有找到字幕"
                             Hint("搜索「${response.keyword}」${message}。可修改关键词重试，或检查网络和代理。")
-                            if (OPEN_SUBTITLES !in response.sources) Hint("未配置 OpenSubtitles Key，可在「管理源」中添加。")
                         }
                         val alternatives = subtitleRetryKeywords(response.keyword)
                         if (alternatives.isNotEmpty()) item {
