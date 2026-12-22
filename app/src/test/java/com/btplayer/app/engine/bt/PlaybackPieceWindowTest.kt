@@ -1,12 +1,14 @@
 package com.btplayer.app.engine.bt
 
 import com.btplayer.app.core.model.PieceTrackRole
+import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.player.ContainerMediaIndex
 import com.btplayer.app.engine.player.ContainerTrackIndex
 import com.btplayer.app.engine.player.ContainerTrackType
 import com.btplayer.app.engine.player.IndexedContainer
 import com.btplayer.app.engine.preview.PreviewSlotPlan
+import kotlinx.coroutines.Job
 
 class PlaybackPieceWindowTest {
     fun previewExpandsOnlyForMissingBookends() {
@@ -43,6 +45,59 @@ class PlaybackPieceWindowTest {
         scheduler.observePlaybackRead(1, 60, 0, PieceUse.PLAYBACK, 1_000_000)
         refresh()
         assertEquals((20..27).toSet() + setOf(0, 100), urgent)
+    }
+
+    fun blockedPlaybackReadsRetainImmediateDeadlinesAcrossFallbackWindows() {
+        val size = 8 * MIB
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 1064L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 1063, emptyList())
+            val deadlines = mutableMapOf<Int, Int>()
+            val updates = mutableListOf<Int>()
+            val verified = mutableSetOf<Int>()
+            fun apply() {
+                updates.clear()
+                scheduler.apply(true, false, verified::contains, { _, _, _ -> }, { piece, delay ->
+                    updates.add(piece)
+                    if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay
+                })
+            }
+            fun block(piece: Int): PieceWaiter {
+                val waiter = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, piece.toLong() * size, 1)
+                waiter.key = PieceKey("fixture", 1, piece)
+                scheduler.demand(waiter, size, false)
+                return waiter
+            }
+
+            val first = block(579)
+            apply()
+            assertEquals(0, deadlines[579])
+            check(deadlines.getValue(580) > 0)
+            val duplicate = block(579)
+            val second = block(607)
+            apply()
+            assertEquals(0, deadlines[579])
+            assertEquals(0, deadlines[607])
+            check(579 !in updates && 580 !in deadlines)
+            scheduler.remove(first)
+            apply()
+            check(updates.isEmpty())
+            scheduler.remove(duplicate)
+            apply()
+            check(579 !in deadlines && deadlines[607] == 0)
+            verified.add(607)
+            apply()
+            check(607 !in deadlines)
+            verified.clear()
+            scheduler.invalidatePlaybackGaps()
+            scheduler.hintPlayback(ref.id, 700, 1)
+            apply()
+            check(607 !in deadlines && deadlines.getValue(700) > 0)
+            scheduler.remove(second)
+            scheduler.closeRef(ref.id)
+            apply()
+            check(deadlines.isEmpty())
+        }
     }
 
     fun cachedRunStillPrefetchesPastTheBoundaryAndLimitsTimedPieces() {

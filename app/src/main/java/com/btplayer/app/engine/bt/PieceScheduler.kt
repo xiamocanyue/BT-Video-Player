@@ -341,11 +341,9 @@ internal class PieceScheduler(private val pieceLength: Int) {
                 val piece = waiter.key.index
                 val role = if (waiter.use == PieceUse.PROBE) PieceTrackRole.PROBE
                 else window?.dualPlan?.let { roleInPlan(it, piece) } ?: PieceTrackRole.UNKNOWN
-                if (window != null && waiter.use == PieceUse.PLAYBACK && window.dualPlan == null) {
-                    prefer(piece, role)
-                } else {
-                    add(piece, if (waiter.use == PieceUse.PLAYBACK && window?.dualPlan == null) 1_000 else 0, waiter.use, role)
-                }
+                // Another Range read can move the fallback window while this request still waits.
+                // Keep its deadline independent of prefetch and merge overlapping reads by minimum.
+                add(piece, 0, waiter.use, role)
             }
 
             for (window in playbackWindows.values) {

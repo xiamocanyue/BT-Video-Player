@@ -255,6 +255,7 @@ object EngineJvmChecks {
             PlaybackPieceWindowTest()::previewExpandsOnlyForMissingBookends,
             PlaybackPieceWindowTest()::playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces,
             PlaybackPieceWindowTest()::realRangeClearsTheSeekHintAndIgnoresOlderGenerations,
+            PlaybackPieceWindowTest()::blockedPlaybackReadsRetainImmediateDeadlinesAcrossFallbackWindows,
             PlaybackPieceWindowTest()::cachedRunStillPrefetchesPastTheBoundaryAndLimitsTimedPieces,
             PiecePriorityPlanTest()::pinnedFocusUsesLowAndRestoresBookendsAndDefaultPriorities,
             PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,
