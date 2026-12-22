@@ -8,7 +8,7 @@
 
 ---
 
-## 本轮已合入 `main`（截至 `e74f19d` · PR #25–#42），待打包真机验收
+## 本轮已合入 `main`（截至 `2ea785b` · PR #25–#44），待打包真机验收
 
 以下改进均已合入 `origin/main`，可统一编译新 APK 后在真机一并验收：
 
@@ -24,7 +24,11 @@
 - **搜索、VPN 与浏览器（`R-SRC-01/02/06` · PR #33/#34/#42）**：
   - `SourceNetworkPolicy.kt` / `NetworkStack.kt` 在 Android 默认 VPN 激活时受限放行聚合源 Fake-IP，仍严格拦截真实内网/本地 SSRF；
   - 切出搜索 Tab 时重置搜索页并保留最近搜索与详情返回，增加过期点击保护（真机需复核「最近搜索」误跳播放是否彻底消除）；
-  - `BrowserActivity.kt` / `BrowserScreen.kt` / `BrowserLinks.kt` 分离目标 URL 与原始关键词，并支持直接输入域名/网址打开。
+  - `BrowserActivity.kt` / `BrowserScreen.kt` / `BrowserLinks.kt` 分离目标 URL 与原始关键词，并支持直接输入域名/网址打开；
+  - `MagnetResults.kt` / `MagnetSort.kt` 精简磁力排序选项，区分筛选空结果与内置源全失败推荐，去重「更多网站搜索」入口（`R-SRC-05` · PR #43）。
+- **设置与详情页精简（`R-UI-02/03` · PR #44）**：
+  - `SettingsScreen.kt` 紧凑排版减少下滑，将诊断与崩溃日志移入「关于」；
+  - `TorrentDetailScreen.kt` / `BtPlayerRoot.kt` 移除视频详情页中的「复制下载诊断」按钮。
 - **在线字幕与字幕管理（`R-SUB-01/02/03` + PR #25–#29/#37/#38/#39）**：
   - 设置页升级为「字幕管理」，收口字幕样式（从播放器移入）、BT 同名字幕优先语言、字幕源与 API Key，并支持按视频查看占用和清理已下载字幕；
   - 播放页点「搜在线字幕」自动并发搜索所有已启用源并标明来源，无结果时展示实际关键词与清洗后建议词重搜，独立「已下载」离线入口；
@@ -44,7 +48,7 @@
 - 请求：`https://api-shoulei-ssl.xunlei.com/oracle/subtitle?name=dass797` → `HTTP 200`（`code: 0, result: ok`），命中 `DASS-797-zh.srt`（时长 `8334000 ms`）。
 - CDN 直链：`https://subtitle.v.geilijiasu.com/B5/0E/B50ED7CB39D8795ADD2F36740DCE07551972B542.srt` → `HEAD HTTP 200 OK`。
 
-### 参考实现建议（供后续开发者 / Codex 参考）
+### 参考实现建议（供开发人员参考）
 - **开源参考取舍**：
   - 协议参考 `Vector341/xunlei-subtitle` / `weaming/thunder-subtitle`（迅雷公开 JSON 接口）；
   - 番号清洗与双源合并思路参考 `736368217/PotplayerJavChineseSubs_subtitlecat` 与 `drunkleee/Emby.Subtitle.ThunderCat`；
@@ -63,11 +67,11 @@
 
 ---
 
-## 下一批未开发项（均未动工）
+## 下一批未开发项（均未动工，任何开发人员均可认领）
 
-- **P1**：`R-SUB-04`（免 Key 番号字幕源）、`R-SRC-03`（10 条规则与直达站实测重排，动画站后置）、`R-SRC-05`（磁力结果页精简排序与入口去重）、`R-UI-02`（日志移入关于 + 设置页一屏化）、`R-UI-03`（删详情页「复制下载诊断」）。
+- **P1**：`R-SUB-04`（删除旧字幕源 + 接入免 Key 番号字幕源）、`R-SRC-03`（10 条规则与直达站实测重排，动画站后置）。
 - **P2**：`R-BRW-01~04`（浏览器角标/嗅探标题/广告外跳拦截/手机端适配）、`R-SRC-04`（源类型标注）、`R-UI-01`（全局删冗余小字）、`P2-27` / `P2-29` / `P2-33`。
-- **真机基线验收**：`P2-32` 样本 A/B 对照、`P2-31` 实站边界、`P2-30` 遗留项、PR #25–#42 合集验证。
+- **真机基线验收**：`P2-32` 样本 A/B 对照、`P2-31` 实站边界、`P2-30` 遗留项、PR #25–#44 合集验证。
 
 ---
 

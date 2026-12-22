@@ -242,14 +242,14 @@ flowchart TD
 
 ---
 
-## 第三部分 改进计划、长期约定与三方协作
+## 第三部分 改进计划、长期约定与协作规则
 
 ### 1. 当前进度
 
 当前统一维护在根目录 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md)；历史 P2-32 实施详情见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md)，旧阶段计划与工作记录已归档至 [docs/archive/](docs/archive/)。
 
 ### 2. 必须长期记住的用户偏好与硬性约定
-1. **分工方式**：**Codex (`gpt-6.2-sol`, `reasoningEffort=high`)** 负责后端引擎、原生 C/C++ 与底层存储/网络逻辑；**Antigravity** 负责前端 UI/ViewModel/Activity、进度调控、文档同步、资源处理与 APK 构建交付校验。**注意：当前用户 Codex 额度偏紧，每次下发 Codex 任务需精炼集中；若任一方额度耗尽，立刻暂停，把精确断点写在当前阶段 WORK 文件对应条目下，并更新当前阶段 PLAN 的「当前断点」（见本部分 §3 第 8 条）。**
+1. **协作方式**：不再按具体工具或 AI Agent 名称硬性划分目录或任务归属；除明确需要**用户**确认决策与真机验收外，所有**开发人员 / AI Agent** 均可自由认领 [PLAN.md](PLAN.md) 中的任意待办任务并跨层修改对应源码、文档与测试。如遇中途暂停，把精确断点写在 [HANDOFF.md](HANDOFF.md) 并同步 [PLAN.md](PLAN.md) 状态即可。
 2. **APK 交付路径与瘦身规则**：
    - 每次构建的测试 APK 直接输出到 **`D:\Antifravity_download\BTPlayer-debug.apk`**；
    - 仅打包真机 **`arm64-v8a`** 架构（不含 `x86_64`）。
@@ -272,19 +272,15 @@ flowchart TD
    - **在线字幕定位（用户 12-22 确认）**：明确**删除 `Subtitles.website` 与 `OpenSubtitles`**（含 OpenSubtitles API Key 录入与存储配置），主推面向中文/番号的免 Key 在线字幕源，保留 `RuleKind.SUBTITLE` 规则扩展；具体推荐实现思路见 [HANDOFF.md](HANDOFF.md)。
    - **磁力输入容错与单视频打开方式（用户 12-11，U16 / U17）**：磁力输入框支持无前缀裸哈希自动补全、名称+磁力混排提取、多条磁力批量解析；单视频任务同样统一以文件树/详情页打开，不再跳过文件树直接进播放器。
 
-### 3. 三方协作与审查规则（各阶段通用）
+### 3. 协作与审查规则（各阶段通用）
 
-1. **强制远端同步（自动 Pull）**：所有协作者与 AI Agent 在**每次开始新任务、排查 Bug、修改文档、构建或提交前，必须先检查 Git 远端更新；若 `origin/main` 有新提交，必须自动 `git pull` 拉取最新代码**，再基于最新基线开发，禁止在陈旧本地代码上直接改动或强推。
+1. **强制远端同步（自动 Pull）**：所有开发人员与 AI Agent 在**每次开始新任务、排查 Bug、修改文档、构建或提交前，必须先检查 Git 远端更新；若 `origin/main` 有新提交，必须自动 `git pull` 拉取最新代码**，再基于最新基线开发，禁止在陈旧本地代码上直接改动或强推。
 2. **文件分工**：根目录只保留 4 份活文档——[README.md](README.md)（功能与构建）、[DESIGN.md](DESIGN.md)（长期架构与协作红线）、[PLAN.md](PLAN.md)（唯一待办看板，验收通过即删）、[HANDOFF.md](HANDOFF.md)（当前活跃交接与断点，覆盖更新）。历史阶段文件统一归档在 [docs/archive/](docs/archive/)，不再追加。
-3. **角色**：Codex = 引擎/原生/存储/网络实现；Antigravity = UI/ViewModel/设置/文档/打包交付；Claude = 计划与代码审查（每批合入前审 diff），经用户同意后可分担小的引擎改动以节省 Codex 额度。
-4. **状态流转**：`待开发/待排查` → `进行中` → `已合入 main · 待真机验收` → 真机验收后从 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md) 删除（历史查 git commit / PR）。决定不做的标 `搁置` 并写原因；需要用户决定的标 `待用户`。
-5. **硬规则**：只改 `app/` 正式源码，不碰 `build/m2-isolated-gfffrx8y/` 副本；每批结束必须编译通过并写明验证方式；标【待验证】的改动必须带开关或回退路径。
-6. **文件归属**：
-   - Codex：`engine/**`、`app/src/main/cpp/**`、`Android.mk`。
-   - Antigravity：`ui/**`、`PlayerActivity`、设置仓库（AppSettingsStore）、文档、gradle、打包。
-   - 共享契约（`domain/**`、`core/model/**`）：谁改谁在 [HANDOFF.md](HANDOFF.md) 或 PR 描述中写明新增/变更字段，另一方再接。
-7. **每批流程**：改动合入 `main` 后，先拉取最新代码编译、打 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk`；用户真机验收通过后再清理看板条目。
-8. **额度规则**：任一方额度耗尽，立刻停手，在 [HANDOFF.md](HANDOFF.md) 写明精确断点（改到哪个文件、哪一步、是否能编译），并同步 [PLAN.md](PLAN.md) 状态。
+3. **任务认领原则**：不按具体 Agent/工具名称锁定模块或目录归属；**用户**负责产品决策与真机验收，**开发人员（含任意 AI Agent）**均可直接认领未完成需求并完成从底层引擎、UI 到单测与文档的完整闭环。
+4. **状态流转**：`待开发/待排查` → `进行中` → `已合入 main · 待用户真机验收` → 真机验收后从 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md) 删除（历史查 git commit / PR）。决定不做的标 `搁置` 并写原因；需要用户决定的标 `待用户`。
+5. **硬规则**：只改 `app/` 正式源码，不碰 `build/m2-isolated-gfffrx8y/` 副本；每批结束必须编译通过并写明验证方式；标【待验证】的改动必须带开关或回退路径；改动共享契约（`domain/**`、`core/model/**`）时在 [HANDOFF.md](HANDOFF.md) 或 PR 描述中写明新增/变更字段。
+6. **每批交付流程**：改动合入 `main` 后，拉取最新代码编译、打 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk`；用户真机验收通过后再清理看板条目。
+7. **断点交接规则**：任一开发人员中途暂停或交接时，在 [HANDOFF.md](HANDOFF.md) 写明精确断点（改到哪个文件、哪一步、是否能编译），并同步 [PLAN.md](PLAN.md) 状态。
 
 ### 4. 可续接的会话
 
