@@ -86,6 +86,9 @@ object EngineJvmChecks {
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
             ::diagnosticsKeepSanitizedEventsWithoutNativeLogcat,
+            AndroidBackupRulesTest()::manifestDisablesBackupAndReferencesBothPolicies,
+            AndroidBackupRulesTest()::legacyBackupExcludesAllAppData,
+            AndroidBackupRulesTest()::cloudBackupAndDeviceTransferIndependentlyExcludeAllAppData,
             SubtitleLibraryTest()::inventorySeparatesLocalAndBtAndCountsOnlyDownloads,
             SubtitleLibraryTest()::confirmedRemovalRejectsChangedOrForeignFilesAndPreservesOtherVideos,
             SubtitleServiceTest()::downloadedMinuteSrtReplaysFromOriginalBytes,

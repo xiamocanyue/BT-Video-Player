@@ -96,7 +96,7 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行 JVM 回归与 APK 规则资产一致性检查（详见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
 ## 手机浏览网页
 
@@ -184,6 +184,12 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 「字幕延迟」会同时调整两条字幕。先调整延迟再开启双语显示，副字幕也会沿用当前延迟。
 
 「关闭副字幕」保留主字幕，「关闭字幕」同时关闭两条。把副字幕选为主字幕时会退出双语显示。副字幕仅在本次播放中生效，系统播放器回退模式仍使用单轨。
+
+## 备份与换机
+
+应用关闭了 Android 自动备份。针对 Android 11 及以下的备份规则和 Android 12 及以上的云备份、设备迁移规则，应用均显式排除凭据保护存储、设备保护存储和应用专属外部文件目录。换机前请另行保存需要的字幕原件，勿依赖系统迁移来恢复应用内下载的字幕、观看记录或网络设置。
+
+可通过 `EngineJvmChecks` 检查清单与各组排除规则。系统规则的适用范围见 [Android 自动备份文档](https://developer.android.com/identity/data/autobackup)。
 
 ## 开发路线图
 
