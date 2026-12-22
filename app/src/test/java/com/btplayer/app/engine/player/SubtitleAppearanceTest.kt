@@ -5,8 +5,19 @@ import com.btplayer.app.data.settings.SubtitleColor
 import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitlePosition
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.ui.player.subtitleScalePercent
 
 class SubtitleAppearanceTest {
+    fun scalePercentRoundsLegacyValuesAndPreservesEverySliderStep() {
+        for (percent in 60..180) {
+            assertEquals(percent, subtitleScalePercent(percent / 100f))
+        }
+        assertEquals(60, subtitleScalePercent(0.5f))
+        assertEquals(100, subtitleScalePercent(0.999f))
+        assertEquals(101, subtitleScalePercent(1.006f))
+        assertEquals(180, subtitleScalePercent(1.81f))
+    }
+
     fun onlyCaptionsCrossingTheLockNeedAnInset() {
         // Portrait 720 x 1184, 180% text. The button covers y=544..640, caption ends at 943.
         val lock = SubtitleLockBounds(124, 544 - 943, 640 - 943)

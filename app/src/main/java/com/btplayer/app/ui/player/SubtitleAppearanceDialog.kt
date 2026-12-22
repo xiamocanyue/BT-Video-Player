@@ -15,7 +15,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Constraints
@@ -29,6 +33,7 @@ import com.btplayer.app.data.settings.SubtitlePosition
 import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -36,6 +41,37 @@ private val subtitleMargin = 16.dp
 private val boxPaddingX = 8.dp
 private val boxPaddingY = 3.dp
 private const val MIN_FONT_SP = 10.8f // 18 sp at the slider's 60% minimum
+
+private val scaleRange = 0.6f..1.8f
+
+// Round both the label and the slider input so e.g. 1.05f never truncates to 104%.
+internal fun subtitleScalePercent(scale: Float): Int = (scale.coerceIn(scaleRange) * 100).roundToInt()
+
+@Composable
+internal fun SubtitleScaleControls(scale: Float, onChange: (Float) -> Unit) {
+    val percent = subtitleScalePercent(scale)
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "字号缩放：$percent%",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                fontFamily = FontFamily.Monospace,
+                color = LocalBtPalette.current.inkPrimary,
+            )
+            TextButton(enabled = scale != 1f, onClick = { onChange(1f) }) { Text("重置字号") }
+        }
+        Slider(
+            value = scale,
+            onValueChange = { onChange(subtitleScalePercent(it) / 100f) },
+            valueRange = scaleRange,
+            modifier = Modifier.semantics {
+                contentDescription = "字幕字号缩放"
+                stateDescription = "$percent%"
+            },
+        )
+    }
+}
 
 @Composable
 internal fun BoxScope.StyledSubtitle(
