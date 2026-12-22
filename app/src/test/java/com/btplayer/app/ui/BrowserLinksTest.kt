@@ -28,6 +28,16 @@ class BrowserLinksTest {
         }
     }
 
+    fun defaultSitesPrioritizeGeneralAndCodeSearch() {
+        val sites = DEFAULT_BROWSER_TEMPLATES
+        check(sites.distinctBy { it.path }.size == sites.size)
+        check(sites.first().category == SiteCategory.GENERAL)
+        check(sites.take(6).map { it.category }.toSet() == setOf(SiteCategory.GENERAL, SiteCategory.CODE))
+        val firstAnime = sites.indexOfFirst { it.category == SiteCategory.ANIME }
+        check(firstAnime > sites.indexOfLast { it.category == SiteCategory.CODE || it.category == SiteCategory.GENERAL })
+        check(SiteCategory.entries.indexOf(SiteCategory.CODE) < SiteCategory.entries.indexOf(SiteCategory.ANIME))
+    }
+
     fun browserKeepsOriginalKeywordWhenSwitchingSites() {
         val first = SearchSiteTemplate(path = "https://one.example/search/{keyword}/1")
         val next = SearchSiteTemplate(path = "https://two.example/?q={keyword}")
