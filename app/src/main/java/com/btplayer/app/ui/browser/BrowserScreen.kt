@@ -108,25 +108,24 @@ internal fun BrowserScreen(
 
     Surface(Modifier.fillMaxSize(), color = palette.windowBg) {
         Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-            // Sleek Compact Capsule Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                IconButton(onClick = close, modifier = Modifier.size(38.dp)) {
+                IconButton(onClick = close, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Outlined.Close, contentDescription = "关闭", tint = palette.inkPrimary)
                 }
                 Row(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .height(48.dp)
                         .clip(CircleShape)
                         .background(palette.insetSurface)
                         .border(1.dp, palette.hairline, CircleShape)
-                        .padding(horizontal = 12.dp),
+                        .padding(start = 12.dp, end = if (address.isEmpty()) 12.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -154,36 +153,46 @@ internal fun BrowserScreen(
                             cursorBrush = SolidColor(palette.accent),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { go() }),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            decorationBox = { field ->
+                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) { field() }
+                            },
                         )
                     }
                     if (address.isNotEmpty()) {
-                        Icon(
-                            imageVector = Icons.Outlined.Clear,
-                            contentDescription = "清除",
-                            tint = palette.inkMuted,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .clip(CircleShape)
-                                .clickable { address = "" },
-                        )
+                        IconButton(onClick = { address = "" }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.Clear, "清除", tint = palette.inkMuted, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
                 if (current != null) {
                     val saved = library.origin(current) in library.bookmarks
-                    IconButton(onClick = { library.toggle(current) }, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            imageVector = if (saved) Icons.Outlined.Star else Icons.Outlined.StarBorder,
-                            contentDescription = if (saved) "取消书签" else "收藏站点",
-                            tint = if (saved) palette.warning else palette.inkSecondary,
-                        )
-                    }
-                    IconButton(onClick = { open(current, true) }, modifier = Modifier.size(38.dp)) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
-                            contentDescription = "系统浏览器打开",
-                            tint = palette.inkSecondary,
-                        )
+                    var expanded by remember(current) { mutableStateOf(false) }
+                    Box {
+                        IconButton(onClick = { focus.clearFocus(); expanded = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Outlined.MoreVert, "网页选项", tint = palette.inkPrimary)
+                        }
+                        DropdownMenu(
+                            expanded = expanded,
+                            onDismissRequest = { expanded = false },
+                            containerColor = palette.cardSurface,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text(if (session.wideLayout) "使用手机排版" else "查看网页全貌") },
+                                leadingIcon = { Icon(if (session.wideLayout) Icons.Outlined.Smartphone else Icons.Outlined.ZoomOutMap, null) },
+                                onClick = { expanded = false; session.togglePageLayout() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (saved) "取消书签" else "收藏站点") },
+                                leadingIcon = { Icon(if (saved) Icons.Outlined.Star else Icons.Outlined.StarBorder, null) },
+                                onClick = { expanded = false; library.toggle(current) },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("系统浏览器打开") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
+                                onClick = { expanded = false; open(current, true) },
+                            )
+                        }
                     }
                 } else {
                     CompactPillButton(

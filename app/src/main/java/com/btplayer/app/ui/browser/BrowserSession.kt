@@ -121,6 +121,20 @@ internal class BrowserSession(
     fun resume() { view?.onResume() }
     fun pause() { view?.onPause() }
 
+    var wideLayout by mutableStateOf(false)
+        private set
+
+    fun togglePageLayout() {
+        wideLayout = !wideLayout
+        view?.settings?.applyPageLayout()
+    }
+
+    private fun WebSettings.applyPageLayout() {
+        // Avoid shrinking desktop-width pages on phones. Overview remains available for fixed-width tables.
+        useWideViewPort = wideLayout
+        loadWithOverviewMode = wideLayout
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     fun create(context: Context): WebView = WebView(context).apply {
         view = this
@@ -142,8 +156,8 @@ internal class BrowserSession(
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             safeBrowsingEnabled = true
             cacheMode = WebSettings.LOAD_DEFAULT
-            useWideViewPort = true
-            loadWithOverviewMode = true
+            applyPageLayout()
+            setSupportZoom(true)
             builtInZoomControls = true
             displayZoomControls = false
         }

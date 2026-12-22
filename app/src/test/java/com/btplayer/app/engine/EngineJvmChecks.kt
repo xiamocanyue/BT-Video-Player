@@ -255,6 +255,7 @@ object EngineJvmChecks {
             BrowserLinksTest()::snifferUsesLocalTitleAndOneUnambiguousSize,
             BrowserLinksTest()::snifferDropsAmbiguousSizesAndUnsafeLabels,
             BrowserLinksTest()::browserRejectsUnsafeRoutesAndEncodesTemplateQueries,
+            BrowserLinksTest()::browserLayoutFollowsTheSessionWithoutRestartingNavigation,
             BrowserLinksTest()::browserKeepsOriginalKeywordWhenSwitchingSites,
             BrowserLinksTest()::browserLimitsAutomaticNavigationToTheCurrentSite,
             BrowserLinksTest()::browserOpensTypedAddressesWithoutSearchingThem,
