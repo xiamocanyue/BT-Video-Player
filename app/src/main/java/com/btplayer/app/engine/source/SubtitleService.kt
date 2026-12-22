@@ -27,7 +27,7 @@ private class SourceFailure(val failure: SourceResult.Failure) : IOException()
 internal class SubtitleService(
     private val network: NetworkStack,
     rules: Flow<List<RuleV1>>,
-    private val mirrors: SourceMirrors?,
+    private val mirrors: SourceMirrors,
     helper: SubtitleCharsetHelper,
     private val btSubtitleWrites: Mutex,
     private val directory: suspend (PlaybackMediaKey) -> File,
@@ -114,22 +114,26 @@ internal class SubtitleService(
         return rankXunleiMatches(matches, durationMs)
     }
 
-    private suspend fun rule(id: String): RuleV1 {
-        val rule = enabled.first().firstOrNull { it.sourceId == id } ?: throw SubtitleProblem("字幕源已停用")
-        return mirrors?.effective(rule) ?: rule
-    }
+    private suspend fun rule(id: String): RuleV1 =
+        enabled.first().firstOrNull { it.sourceId == id } ?: throw SubtitleProblem("字幕源已停用")
 
     private suspend fun searchRule(id: String, keyword: String): List<SubtitleCandidate> {
-        val rule = rule(id)
-        val origin = mirrors?.current(rule, mirrors.states.first()) ?: rule.domains.candidates.first()
         val values = mapOf("query" to keyword, "page" to "1")
-        val url = engine.endpointUrl(rule, "search", rule.policy(true).url(origin), values)
-        val result = engine.requestList(network, rule, "search", url, values).checked()
-        return engine.extractList(result.decodeText(), rule, "search", result.url).valueOrThrow().subtitles
+        // Mirror preferences are keyed by the original rule, before adding a manual origin.
+        return mirrors.use(rule(id)) { effective, origin ->
+            val url = engine.endpointUrl(effective, "search", origin, values)
+            when (val result = engine.requestList(network, effective, "search", url, values)) {
+                is SourceResult.Failure -> result
+                is SourceResult.Success -> {
+                    val page = result.checked()
+                    engine.extractList(page.decodeText(), effective, "search", page.url)
+                }
+            }
+        }.valueOrThrow().subtitles
     }
 
     private suspend fun downloadRule(candidate: SubtitleCandidate): SourceHttpResponse {
-        val rule = rule(candidate.sourceId)
+        val rule = mirrors.effective(rule(candidate.sourceId))
         val policy = rule.policy(true)
         val url = policy.url(candidate.candidateId)
         if (rule.domains.candidates.none { sameOrigin(url, policy.url(it)) }) throw UnsafeSourceAddress()

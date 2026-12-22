@@ -116,6 +116,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::appleDoubleFilteringKeepsRealDotFilesAndArchiveChecks,
             SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
             SubtitleServiceTest()::onlineZipAcceptsLaterCuesAndStillValidatesTheWholeArchive,
+            SubtitleServiceTest()::subtitleSearchRespectsManualMirrorUntilCleared,
+            SubtitleServiceTest()::subtitleSearchRetriesOnlyNetworkFailuresOnVerifiedMirrors,
             SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
             SubtitleServiceTest()::westernDownloadPreservesBytesForOfflineReplay,
             SubtitleServiceTest()::truncatedChineseDownloadIsNotCachedAsWesternText,
