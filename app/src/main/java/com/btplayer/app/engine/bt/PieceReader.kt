@@ -44,10 +44,13 @@ internal class PieceReadWait(
     fun ready() { piece?.let { finish(it, PieceWaitResult.READY, Log.DEBUG) } }
 
     suspend fun <T : Any> await(
-        timeoutMs: Long, affectedPiece: () -> Int?, closing: () -> Boolean, read: suspend () -> T,
+        timeoutMs: Long, affectedPiece: () -> Int?, closing: () -> Boolean,
+        onProbeTimeout: suspend () -> T? = { null },
+        read: suspend () -> T,
     ): T {
         try {
             val result = withTimeoutOrNull(timeoutMs) { read() }
+                ?: (if (use == PieceUse.PROBE && piece != null && !closing()) onProbeTimeout() else null)
                 ?: throw PieceUnavailable("Piece wait timed out", PieceFailure.DEADLINE)
             ready()
             return result
@@ -176,7 +179,10 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
                 minOf(cap, leftMs)
             } else if (use == PieceUse.PLAYBACK) 30_000L else 12_000L
             onWaiting?.invoke(waiter.result)
-            val slice = wait.await(timeLeft, { ref.pieceAt(localOffset) ?: waiter.pieceIndex }, { !ref.lifetime.isActive }) {
+            val slice = wait.await(
+                timeLeft, { ref.pieceAt(localOffset) ?: waiter.pieceIndex }, { !ref.lifetime.isActive },
+                onProbeTimeout = { waiter.probeTail?.awaitIfRecent(waiter.result) },
+            ) {
                 val missingPiece = coordinator.registerRead(waiter)
                 if (missingPiece != null && !waiter.result.isCompleted) {
                     wait.waiting(missingPiece)
@@ -192,6 +198,45 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
     }
 }
 
+/** One probe only. A slow peer may still hold the last 16 KiB block when the 12 s probe expires. */
+internal class ProbeTailProgress {
+    private companion object {
+        const val MIN_BLOCKS = 512 // 8 MiB at 16 KiB per block
+        const val PROGRESS_WINDOW_NS = 4_000_000_000L
+        const val MAX_EXTRA_WAIT_MS = 4_000L
+    }
+
+    private var previous: Int? = null
+    private var reachedTailNs: Long? = null
+    @Volatile private var eligibleSinceNs: Long? = null
+
+    // Written by the coordinator from its existing once-per-second partial piece sample.
+    fun sample(blocks: Pair<Int, Int>?, availablePeers: Int?, nowNs: Long) {
+        val received = blocks?.first
+        val total = blocks?.second ?: 0
+        val before = previous
+        previous = received
+        if (received == null || total < MIN_BLOCKS || received != total - 1) {
+            reachedTailNs = null
+        } else if (before != null && received > before) {
+            reachedTailNs = nowNs
+        }
+        // A repeated 511/512 sample must never refresh the progress timestamp.
+        eligibleSinceNs = reachedTailNs?.takeIf { (availablePeers ?: 0) >= 2 }
+    }
+
+    fun canExtend(nowNs: Long): Boolean {
+        val reached = eligibleSinceNs ?: return false
+        return nowNs - reached in 0L..PROGRESS_WINDOW_NS
+    }
+
+    suspend fun awaitIfRecent(result: CompletableDeferred<PieceSlice>): PieceSlice? {
+        if (!canExtend(System.nanoTime())) return null
+        // Keep the same registration, deadline and cancellation signal. Only a verified read can complete it.
+        return withTimeoutOrNull(MAX_EXTRA_WAIT_MS) { result.await() }
+    }
+}
+
 internal class PieceWaiter(
     val ref: TorrentReadRef,
     val use: PieceUse,
@@ -201,6 +246,7 @@ internal class PieceWaiter(
     val length: Long,
 ) {
     val result = CompletableDeferred<PieceSlice>()
+    val probeTail = if (use == PieceUse.PROBE) ProbeTailProgress() else null
     lateinit var key: PieceKey
     lateinit var location: PieceLocation
     val pieceIndex: Int? get() = if (::key.isInitialized) key.index else null

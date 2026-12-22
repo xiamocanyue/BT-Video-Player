@@ -1,12 +1,81 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.PieceWaitResult
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.assertThrows
 import com.btplayer.app.engine.player.IndexedContainer
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 class ProbeBudgetTest {
+    fun probeTailNeedsRecentProgressAndAnotherSource() {
+        val second = 1_000_000_000L
+        val tail = ProbeTailProgress()
+        tail.sample(511 to 512, 2, 0)
+        tail.sample(511 to 512, 2, second)
+        check(!tail.canExtend(second))
+        tail.sample(510 to 512, 2, 2 * second)
+        check(!tail.canExtend(2 * second))
+        tail.sample(511 to 512, 1, 3 * second)
+        check(!tail.canExtend(3 * second))
+        tail.sample(511 to 512, null, 4 * second)
+        check(!tail.canExtend(4 * second))
+        tail.sample(511 to 512, 2, 5 * second)
+        check(tail.canExtend(7 * second))
+        tail.sample(511 to 512, 2, 8 * second)
+        check(!tail.canExtend(8 * second))
+        for (total in listOf(256, 512, 1024)) {
+            tail.sample((total - 2) to total, 2, 9 * second)
+            tail.sample((total - 1) to total, 2, 10 * second)
+            assertEquals(total >= 512, tail.canExtend(10 * second))
+            tail.sample(null, null, 11 * second)
+            check(!tail.canExtend(11 * second))
+        }
+    }
+
+    fun probeTailReusesOneWaitAndHonorsCancellation() = runBlocking {
+        val size = 8 * 1024 * 1024
+        TorrentReadRef(TorrentFileRef("torrent", 0), size.toLong(), 1, 1, Job(), release = {}).use { ref ->
+            for (use in PieceUse.entries) {
+                val waiter = PieceWaiter(ref, use, 0, null, 0, 1)
+                assertEquals(use == PieceUse.PROBE, waiter.probeTail != null)
+            }
+            for (cancel in listOf(false, true)) {
+                val waiter = PieceWaiter(ref, PieceUse.PROBE, 0, null, 0, 1)
+                val tail = requireNotNull(waiter.probeTail)
+                val reports = mutableListOf<PieceWaitResult>()
+                val wait = PieceReadWait(0, PieceUse.PROBE, { reports.add(it.result) }, { _, _ -> })
+                val bytes = PieceSlice(byteArrayOf(42), 0, 1)
+                var reads = 0
+                var extensions = 0
+                suspend fun read() = wait.await(30, { 0 }, { false }, onProbeTimeout = {
+                    extensions++
+                    check(waiter.result.isActive)
+                    launch {
+                        if (cancel) waiter.result.completeExceptionally(PieceUnavailable("Seek", PieceFailure.CANCELLED))
+                        else waiter.result.complete(bytes)
+                    }
+                    tail.awaitIfRecent(waiter.result)
+                }) {
+                    reads++
+                    wait.waiting(0)
+                    tail.sample(460 to 512, 1, System.nanoTime())
+                    tail.sample(511 to 512, 2, System.nanoTime())
+                    waiter.result.await()
+                }
+                if (cancel) {
+                    assertEquals(PieceFailure.CANCELLED, assertThrows<PieceUnavailable> { read() }.reason)
+                } else check(read() === bytes)
+                assertEquals(1, reads)
+                assertEquals(1, extensions)
+                val end = if (cancel) PieceWaitResult.CANCELLED else PieceWaitResult.READY
+                assertEquals(listOf(PieceWaitResult.WAITING, end), reports)
+            }
+        }
+    }
+
     fun probeAllowsLocatedIndexButBoundsOtherReads() = kotlinx.coroutines.runBlocking {
         val size = 256 * 1024
         val fileSize = size * 256L
