@@ -10,6 +10,7 @@ import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.domain.DetailResult
 import com.btplayer.app.domain.MediaDetail
 import com.btplayer.app.domain.SourceError
+import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
 import com.btplayer.app.ui.home.ParseAction
@@ -27,7 +28,7 @@ internal fun MediaDetailScreen(
     onShare: (String) -> Unit,
     onParseMagnet: (String, ParseAction) -> Unit,
     onSourceError: (SourceError) -> Unit,
-    onBrowse: (String) -> Unit,
+    onBrowse: (String, SearchSiteTemplate?) -> Unit,
     code: String? = null,
     rawQuery: String? = null,
     onSearchLiteral: ((String) -> Unit)? = null,

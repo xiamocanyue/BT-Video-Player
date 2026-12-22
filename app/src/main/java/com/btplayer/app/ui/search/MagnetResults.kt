@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.sp
 import com.btplayer.app.core.model.shortMagnet
 import com.btplayer.app.domain.*
 import com.btplayer.app.ui.browser.DEFAULT_BROWSER_TEMPLATES
-import com.btplayer.app.ui.browser.browserTemplateOrOrigin
+import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.LocalBtPalette
@@ -40,7 +40,7 @@ import kotlinx.coroutines.launch
 internal fun MagnetResults(
     pager: MagnetPager, query: String, sourceName: (String) -> String,
     onCopy: (String) -> Unit, onParse: (String, ParseAction) -> Unit,
-    onSourceError: (SourceError) -> Unit, onBrowse: (String) -> Unit,
+    onSourceError: (SourceError) -> Unit, onBrowse: (String, SearchSiteTemplate?) -> Unit,
     padding: PaddingValues, header: LazyListScope.() -> Unit = {},
 ) {
     val palette = LocalBtPalette.current
@@ -139,7 +139,7 @@ internal fun MagnetResults(
                     CompactPillButton(
                         label = "更多网站搜索",
                         icon = Icons.Outlined.Language,
-                        onClick = { onBrowse(query) },
+                        onClick = { onBrowse(query, null) },
                     )
                 }
             }
@@ -165,17 +165,14 @@ internal fun MagnetResults(
                                 label = site.name,
                                 icon = Icons.Outlined.Language,
                                 primary = site == quickSites.first(),
-                                onClick = {
-                                    val url = browserTemplateOrOrigin(site.path, query)
-                                    onBrowse(url?.toString() ?: query)
-                                },
+                                onClick = { onBrowse(query, site) },
                             )
                         }
                         item {
                             CompactPillButton(
                                 label = "全部 17 个站",
                                 icon = Icons.Outlined.Apps,
-                                onClick = { onBrowse(query) },
+                                onClick = { onBrowse(query, null) },
                             )
                         }
                     }
@@ -262,7 +259,7 @@ internal fun MagnetResults(
                         if (error is SourceError.Challenge) {
                             CompactPillButton("浏览器打开", icon = Icons.Outlined.Language, onClick = { onSourceError(error) })
                         } else if (row.detailUrl != null) {
-                            CompactPillButton("查看网页", icon = Icons.Outlined.Language, onClick = { onBrowse(row.detailUrl) })
+                            CompactPillButton("查看网页", icon = Icons.Outlined.Language, onClick = { onBrowse(row.detailUrl, null) })
                         }
                     }
                 }

@@ -40,18 +40,18 @@ class BrowserActivity : ComponentActivity() {
         internal const val ACTION = "parseAction"
         internal const val FILE = "torrentDocument"
         private const val SHARED = "sharedInput"
-        private const val AUTO_OPEN = "autoOpen"
+        private const val INITIAL_URL = "initialUrl"
 
-        internal fun intentFor(context: Context, input: String, shared: Boolean, autoOpen: Boolean = false) =
+        internal fun intentFor(context: Context, input: String, shared: Boolean, initialUrl: HttpUrl? = null) =
             Intent(context, BrowserActivity::class.java)
                 .putExtra(Intent.EXTRA_TEXT, input.take(MAX_BROWSER_TEXT))
                 .putExtra(SHARED, shared)
-                .putExtra(AUTO_OPEN, autoOpen)
+                .putExtra(INITIAL_URL, initialUrl?.toString())
 
-        fun open(context: Context, input: String = "", autoOpen: Boolean = false) {
+        fun open(context: Context, input: String = "", initialUrl: HttpUrl? = null) {
             val activity = generateSequence(context) { (it as? ContextWrapper)?.baseContext }
                 .filterIsInstance<MainActivity>().firstOrNull()
-            activity?.launchBrowser(input, autoOpen = autoOpen)
+            activity?.launchBrowser(input, initialUrl = initialUrl)
         }
     }
 
@@ -67,7 +67,6 @@ class BrowserActivity : ComponentActivity() {
         session = BrowserSession(library::visit, ::notice)
         val input = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()
         val shared = intent.getBooleanExtra(SHARED, false)
-        val autoOpen = intent.getBooleanExtra(AUTO_OPEN, false)
         val sharedLinks = if (shared) sharedBrowserLinks(input) else emptyList()
         if (sharedLinks.isNotEmpty()) session.links = sharedLinks
         val initial = when {
@@ -75,7 +74,7 @@ class BrowserActivity : ComponentActivity() {
             sharedLinks.isNotEmpty() -> ""
             else -> Regex("""https://[^\s<>"']+""", RegexOption.IGNORE_CASE).find(input)?.value ?: input.take(512)
         }
-        val autoUrl = if (autoOpen && !shared) browserUrl(initial) else null
+        val autoUrl = if (shared) null else intent.getStringExtra(INITIAL_URL)?.let(::browserUrl)
         if (autoUrl != null) {
             browse(autoUrl, external = false)
         }

@@ -46,7 +46,7 @@ import com.btplayer.app.domain.SourceError
 import com.btplayer.app.ui.browser.DEFAULT_BROWSER_TEMPLATES
 import com.btplayer.app.ui.browser.SiteCategory
 import com.btplayer.app.ui.browser.SiteCard
-import com.btplayer.app.ui.browser.browserTemplateOrOrigin
+import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.LocalBtPalette
@@ -70,7 +70,7 @@ internal fun SearchRankScreen(
     onSourceError: (SourceError) -> Unit,
     onDirectParse: (String, ParseAction) -> Unit,
     keywordMagnets: MagnetPager,
-    onBrowse: (String) -> Unit,
+    onBrowse: (String, SearchSiteTemplate?) -> Unit,
     onCopy: (String) -> Unit,
     magnetSearchAvailable: Boolean,
     onDirectShare: ((DiscoverFeedItem) -> Unit)? = null,
@@ -99,8 +99,7 @@ internal fun SearchRankScreen(
         if (text.isNotEmpty() && viewMode == SearchViewMode.WEB_DIRECT) {
             val firstSite = DEFAULT_BROWSER_TEMPLATES.firstOrNull { selectedCategory == null || it.category == selectedCategory }
                 ?: DEFAULT_BROWSER_TEMPLATES.first()
-            val directUrl = browserTemplateOrOrigin(firstSite.path, text)
-            if (directUrl != null) onBrowse(directUrl.toString()) else onBrowse(text)
+            onBrowse(text, firstSite)
         } else {
             viewMode = SearchViewMode.AGGREGATE
             onSearchSubmit(text)
@@ -146,7 +145,7 @@ internal fun SearchRankScreen(
                 onClick = onOpenSources,
             )
             IconButton(
-                onClick = { onBrowse(query.trim()) },
+                onClick = { onBrowse(query.trim(), null) },
                 modifier = Modifier
                     .size(36.dp)
                     .clip(CircleShape)
@@ -281,10 +280,9 @@ internal fun SearchRankScreen(
                 onClearRecent = onClearRecent,
                 onOpenSite = { site ->
                     focus.clearFocus()
-                    val url = browserTemplateOrOrigin(site.path, query.trim())
-                    if (url != null) onBrowse(url.toString()) else onBrowse(query.trim())
+                    onBrowse(query.trim(), site)
                 },
-                onOpenFullBrowser = { onBrowse(query.trim()) },
+                onOpenFullBrowser = { onBrowse(query.trim(), null) },
                 bottomPadding = navBottom + 108.dp,
                 modifier = Modifier.weight(1f),
             )
@@ -384,7 +382,7 @@ private fun DirectMagnetSitesPanel(
     onSelectCategory: (SiteCategory?) -> Unit,
     onClickRecent: (String) -> Unit,
     onClearRecent: () -> Unit,
-    onOpenSite: (com.btplayer.app.ui.browser.SearchSiteTemplate) -> Unit,
+    onOpenSite: (SearchSiteTemplate) -> Unit,
     onOpenFullBrowser: () -> Unit,
     bottomPadding: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier,

@@ -53,12 +53,12 @@ internal fun BrowserScreen(
     val palette = LocalBtPalette.current
     val current = session.current
     val focus = LocalFocusManager.current
-    var input by remember { mutableStateOf(initial) }
-    var address by remember(current) { mutableStateOf(current?.toString() ?: input) }
+    var homeText by remember { mutableStateOf(initial) }
+    var address by remember(current) { mutableStateOf(current?.toString() ?: homeText) }
     var showLinks by remember { mutableStateOf(shared) }
     var editor by remember { mutableStateOf<SearchSiteTemplate?>(null) }
     var selectedCategory by remember { mutableStateOf<SiteCategory?>(null) }
-    val target = browserUrl(address.trim())
+    val target = remember(address) { browserAddress(address.trim()) }
 
     fun open(url: HttpUrl, external: Boolean = false) {
         focus.clearFocus()
@@ -67,11 +67,12 @@ internal fun BrowserScreen(
     }
 
     fun launchTemplate(site: SearchSiteTemplate) {
-        val raw = if (current == null) address.trim() else input.trim()
-        val url = browserTemplateOrOrigin(site.path, raw)
-        if (url != null) {
-            if (raw.isNotEmpty() && browserUrl(raw) == null) input = raw
-            open(url, site.external)
+        val destination = browserDestination(if (current == null) address else homeText, site)
+        if (destination == null) {
+            notice("请输入有效的公网 HTTP 或 HTTPS 网址")
+        } else if (destination.initialUrl != null) {
+            homeText = destination.initialKeyword
+            open(destination.initialUrl, site.external && target == null)
         } else {
             notice("模板格式无效，请点编辑检查")
         }
@@ -86,8 +87,7 @@ internal fun BrowserScreen(
             text.contains("://") || ':' in text.substringBefore(' ') -> notice("请输入公网 HTTPS 网址")
             text.isNotEmpty() -> {
                 focus.clearFocus()
-                input = text
-                // If user hits Search while on landing page, open the first site in current category directly!
+                homeText = text
                 val firstSite = library.templates.firstOrNull { selectedCategory == null || it.category == selectedCategory }
                     ?: library.templates.firstOrNull()
                 if (firstSite != null) {
@@ -139,7 +139,7 @@ internal fun BrowserScreen(
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (address.isEmpty()) {
                             Text(
-                                text = "输入关键词直搜，或粘贴 HTTPS 网址",
+                                text = "输入关键词或网址（使用 HTTPS）",
                                 color = palette.inkMuted,
                                 fontSize = 13.sp,
                                 maxLines = 1,

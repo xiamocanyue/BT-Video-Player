@@ -28,6 +28,40 @@ class BrowserLinksTest {
         }
     }
 
+    fun browserKeepsOriginalKeywordWhenSwitchingSites() {
+        val first = SearchSiteTemplate(path = "https://one.example/search/{keyword}/1")
+        val next = SearchSiteTemplate(path = "https://two.example/?q={keyword}")
+        for (text in listOf("ABC-525", "测试 +/#?&=abc%", "Demo.01.mkv", "S01.02")) {
+            val aggregate = checkNotNull(browserDestination(text))
+            check(aggregate.initialUrl == null && aggregate.initialKeyword == text)
+            val start = checkNotNull(browserDestination(" $text ", first))
+            check(start.initialUrl?.pathSegments?.get(1) == text && start.initialKeyword == text)
+            val switched = checkNotNull(browserDestination(start.initialKeyword, next))
+            check(switched.initialUrl?.queryParameter("q") == text)
+        }
+        check(browserDestination("", next)?.initialUrl.toString() == "https://two.example/")
+    }
+
+    fun browserOpensTypedAddressesWithoutSearchingThem() {
+        val site = SearchSiteTemplate(path = "https://search.example/?q={keyword}")
+        listOf(
+            "example.org" to "https://example.org/",
+            " HTTP://Example.org:80/a?b=c#d " to "https://example.org/a?b=c#d",
+            "example.org:8443/path?q=a%20b" to "https://example.org:8443/path?q=a%20b",
+            "https://example.org/a" to "https://example.org/a",
+        ).forEach { (raw, expected) ->
+            for (template in listOf(null, site)) {
+                val target = checkNotNull(browserDestination(raw, template))
+                check(target.initialUrl.toString() == expected && target.initialKeyword.isEmpty())
+            }
+        }
+        listOf("http://127.0.0.1/", "https://host.local", "host.local/path", "file:///test",
+            "http://user@host.example", "https://", "https://bad host.example", "javascript://example.org").forEach {
+            check(browserDestination(it, site) == null && browserDestination(it) == null)
+        }
+        check(browserUrl("http://example.org/") == null)
+    }
+
     fun browserLimitsAndCanonicalizesSharedLinks() {
         val hash = "ab".repeat(20)
         val magnet = "magnet:?xt=urn:btih:$hash"

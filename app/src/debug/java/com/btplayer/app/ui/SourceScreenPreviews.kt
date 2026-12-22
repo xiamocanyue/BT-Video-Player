@@ -29,7 +29,7 @@ private fun SearchRankPreview() {
             sourceName = fake::nameForPreview, onSearchSubmit = {}, onRefresh = {},
             onLoadMore = {}, onOpenItem = {}, onOpenActor = {}, onOpenSources = {}, onSourceError = {},
             keywordMagnets = remember { MagnetPager(scope, fake) }, onDirectParse = { _, _ -> },
-            onBrowse = {}, onCopy = {}, magnetSearchAvailable = false, mediaSearchAvailable = true,
+            onBrowse = { _, _ -> }, onCopy = {}, magnetSearchAvailable = false, mediaSearchAvailable = true,
         )
     }
 }
@@ -45,7 +45,7 @@ private fun MediaDetailPreview() {
     BtPlayerTheme {
         MediaDetailScreen(
             result = DetailResult.Success(media),
-            magnetPager = pager, onBrowse = {},
+            magnetPager = pager, onBrowse = { _, _ -> },
             sourceName = fake::nameForPreview, onBack = {}, onOpenActor = {},
             onCopy = {}, onShare = {}, onParseMagnet = { _, _ -> }, onSourceError = {},
         )
