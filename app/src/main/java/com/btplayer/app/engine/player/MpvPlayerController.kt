@@ -79,6 +79,8 @@ class MpvPlayerController(
     val activeEngine = mutableEngine.asStateFlow()
     private val mutableSubtitleText = MutableStateFlow<String?>(null)
     val subtitleText = mutableSubtitleText.asStateFlow()
+    private val mutablePlatformVideoAspect = MutableStateFlow<Float?>(null)
+    internal val platformVideoAspect = mutablePlatformVideoAspect.asStateFlow()
     private val mutableAspect = MutableStateFlow(AspectMode.FIT)
     val aspectMode = mutableAspect.asStateFlow()
 
@@ -1004,9 +1006,11 @@ class MpvPlayerController(
     private suspend fun startPlatform(item: Media, window: Surface) {
         if (item.ticket != null) throw streamUnsupported()
         withContext(NonCancellable) {
-            backend = PlatformPlaybackBackend.open(app, item.input, window, audioAttributes, item.position) {
-                mutableSubtitleText.value = it?.let(::plainSubtitleText)
-            }
+            backend = PlatformPlaybackBackend.open(
+                app, item.input, window, audioAttributes, item.position,
+                onVideoAspect = { mutablePlatformVideoAspect.value = it },
+                onSubtitle = { mutableSubtitleText.value = it?.let(::plainSubtitleText) },
+            )
         }
         item.preferredMode = PlaybackEngine.ANDROID_MEDIA_PLAYER
         mutableEngine.value = item.preferredMode
@@ -1457,6 +1461,7 @@ class MpvPlayerController(
         }
         mutableTracks.value = emptyList()
         mutableSubtitleText.value = null
+        mutablePlatformVideoAspect.value = null
     }
 
     private fun requestFocus() {

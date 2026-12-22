@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.data.settings.PlatformSubtitleArea
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.data.settings.SubtitleColor
 import com.btplayer.app.data.settings.SubtitleLockBounds
@@ -51,6 +52,25 @@ class SubtitleAppearanceTest {
         val high = saved.copy(position = SubtitlePosition.HIGH).renderStyle(1184, 210)
         assertEquals(640, high.platformHeightPx(1184, 188, 210))
         assertEquals(0, high.platformHeightPx(0, 188, 210))
+    }
+
+    fun platformCaptionsFollowThePictureThroughRotation() {
+        fun area(player: Int, video: Int, position: SubtitlePosition = SubtitlePosition.BOTTOM,
+                 title: Int = 0, controls: Int = 0) =
+            SubtitleAppearance(position = position).platformArea(player, video, title, controls, 16)
+
+        // 16:9 video in a 720 x 1184 portrait window. Bars outside the picture do not move the text.
+        assertEquals(PlatformSubtitleArea(390, 381), area(1184, 405))
+        assertEquals(area(1184, 405), area(1184, 405, title = 188, controls = 210))
+        assertEquals(PlatformSubtitleArea(390, 320), area(1184, 405, SubtitlePosition.RAISED))
+        assertEquals(PlatformSubtitleArea(390, 259), area(1184, 405, SubtitlePosition.HIGH))
+        // The same video in landscape. Respect partial overlaps and a panel covering most of the image.
+        assertEquals(PlatformSubtitleArea(27, 627), area(720, 666))
+        assertEquals(PlatformSubtitleArea(188, 306), area(720, 666, title = 188, controls = 210))
+        assertEquals(0, area(720, 666, title = 188, controls = 600).height)
+        assertEquals(PlatformSubtitleArea(0, 677), area(720, 720))
+        assertEquals(0, area(0, 405).height)
+        assertEquals(0, area(720, 0).height)
     }
 
     fun storedStyleDefaultsAndValuesRoundTrip() {

@@ -166,6 +166,7 @@ object EngineJvmChecks {
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
             SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,
+            SubtitleAppearanceTest()::platformCaptionsFollowThePictureThroughRotation,
             SubtitleAppearanceTest()::onlyCaptionsCrossingTheLockNeedAnInset,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
