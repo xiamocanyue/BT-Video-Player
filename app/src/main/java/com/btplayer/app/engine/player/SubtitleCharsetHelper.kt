@@ -29,7 +29,7 @@ internal enum class SubtitleEncoding(val label: String) {
     fun charsetOrNull(): Charset? = if (this == AUTO) null else Charset.forName(label)
 }
 
-internal class SubtitleSource(val name: String, val bytes: ByteArray)
+internal class SubtitleSource(val name: String, val bytes: ByteArray, val archiveEntries: List<String> = emptyList())
 internal class DecodedSubtitle(val text: String, val charset: Charset)
 
 class SubtitleCharsetHelper {
@@ -96,13 +96,33 @@ class SubtitleCharsetHelper {
             require(supported(name)) { "Unsupported subtitle type" }
             return SubtitleSource(name, readBounded(input, MAX_FILE))
         }
+        val entries = mutableListOf<String>()
+        var first: SubtitleSource? = null
         var selected: SubtitleSource? = null
         scanZip(input) { path, bytes ->
-            if (selected == null && supported(path) && (entryName == null || entryName == path)) {
-                selected = SubtitleSource(path, bytes)
+            if (!supported(path)) return@scanZip
+            entries += path
+            if (selected != null) return@scanZip
+            val candidate = SubtitleSource(path, bytes, entries)
+            val initial = first
+            // Only probe when there is a choice. Never substitute another file for an explicit path.
+            when {
+                entryName == path -> selected = candidate
+                entryName != null -> return@scanZip
+                initial == null -> first = candidate
+                entries.size == 2 && hasCues(initial.bytes) -> selected = initial
+                hasCues(bytes) -> selected = candidate
             }
         }
-        return selected ?: throw IOException("No supported subtitles in archive")
+        // Keep the first entry available for manual encoding selection if automatic detection failed.
+        return selected ?: first ?: throw IOException("No supported subtitles in archive")
+    }
+
+    private fun hasCues(bytes: ByteArray): Boolean = try {
+        detectFormat(decode(bytes)) != null
+    } catch (_: IOException) {
+        // This entry failed to decode. Archive-level errors from scanZip must still propagate.
+        false
     }
 
     /** A successful import returns UTF-8 files in a new, private directory. */

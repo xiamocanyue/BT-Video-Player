@@ -56,6 +56,8 @@ import com.btplayer.app.engine.player.samplingKeepsBothAxesStrictlyMonotonic
 import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
+import com.btplayer.app.ui.player.subtitleLabelsDisambiguateLanguageAndMissingMetadata
+import com.btplayer.app.ui.player.subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
 import java.io.File
 
@@ -76,6 +78,7 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::appleDoubleEntriesDoNotHideSubtitlesOrGetExtracted,
             SubtitleCharsetTest()::appleDoubleFilteringKeepsRealDotFilesAndArchiveChecks,
             SubtitleServiceTest()::rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving,
+            SubtitleServiceTest()::onlineZipAcceptsLaterCuesAndStillValidatesTheWholeArchive,
             SubtitleServiceTest()::subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement,
             SubtitleServiceTest()::westernDownloadPreservesBytesForOfflineReplay,
             SubtitleServiceTest()::truncatedChineseDownloadIsNotCachedAsWesternText,
@@ -129,6 +132,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
+            SubtitleCharsetTest()::archiveEntriesReuseOnlyTheirOwnTrackAndEncoding,
+            SubtitleCharsetTest()::archiveEditsCannotDuplicateAnotherLoadedEntry,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
@@ -211,6 +216,8 @@ object EngineJvmChecks {
             ::committedReadRecoveryRequiresAllConditions,
             ::staleReconnectRequiresSameOffsetWithinWindow,
             ::reopensAtMostOncePerSeek,
+            ::subtitleLabelsDisambiguateLanguageAndMissingMetadata,
+            ::subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,

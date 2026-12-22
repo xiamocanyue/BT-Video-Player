@@ -12,11 +12,22 @@ internal class SubtitleDraft(
     val session: SubtitleSession,
     val uri: Uri,
     val source: SubtitleSource,
-    val replacing: SubtitleSession.Track?,
+    replacing: SubtitleSession.Track?,
     private val helper: SubtitleCharsetHelper,
     val btFile: TorrentFileRef? = replacing?.btFile,
 ) {
-    val initialEncoding = replacing?.encoding ?: SubtitleEncoding.AUTO
+    // Editing a specific track keeps its identity across previews. Fresh imports match
+    // each entry independently, so previewing an existing language never pins the next one.
+    val editing = replacing
+    val replacing = editing ?: if (source.archiveEntries.isNotEmpty()) session.archiveTrack(uri, source.name) else null
+    val initialEncoding = this.replacing?.encoding ?: SubtitleEncoding.AUTO
+
+    // Snapshot under the controller lock. Fresh imports can still refresh an existing entry.
+    val entriesOnOtherTracks: Set<String> = if (editing == null || source.archiveEntries.isEmpty()) {
+        emptySet()
+    } else {
+        session.tracks.filter { it !== editing && it.uri == uri }.mapTo(mutableSetOf()) { it.entryName }
+    }
 
     suspend fun decode(encoding: SubtitleEncoding): DecodedSubtitle = withContext(Dispatchers.Default) {
         helper.decodeWithCharset(source.bytes, encoding.charsetOrNull())
@@ -65,6 +76,10 @@ internal class SubtitleSession {
     private val imports = mutableListOf<Track>()
     val tracks: List<Track> get() = imports
 
+    // A single download can contain several languages with identical basenames.
+    fun archiveTrack(uri: Uri, path: String): Track? =
+        imports.firstOrNull { it.uri == uri && it.entryName == path }
+
     suspend fun install(
         draft: SubtitleDraft,
         encoding: SubtitleEncoding,
@@ -77,6 +92,11 @@ internal class SubtitleSession {
         val old = draft.replacing
         val index = if (old != null) imports.indexOf(old) else -1
         if (old != null && index < 0) throw IOException("Subtitle changed")
+        if (draft.source.archiveEntries.isNotEmpty()) {
+            // A different import may have claimed this entry since the picker opened.
+            val owner = archiveTrack(draft.uri, draft.source.name)
+            if (owner != null && owner !== old) throw IOException("Subtitle entry already loaded")
+        }
         val file = withContext(Dispatchers.IO) {
             helper.writeConverted(draft.source.name, directory, decoded.text)
         }

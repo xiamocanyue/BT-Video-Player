@@ -144,6 +144,55 @@ class SubtitleServiceTest {
         check(api.downloaded(key).isEmpty())
     }
 
+    fun onlineZipAcceptsLaterCuesAndStillValidatesTheWholeArchive() = test { api ->
+        fun zip(vararg entries: Pair<String, ByteArray>): ByteArray {
+            val output = ByteArrayOutputStream()
+            ZipOutputStream(output).use { stream ->
+                for ((name, data) in entries) {
+                    stream.putNextEntry(ZipEntry(name))
+                    stream.write(data)
+                    stream.closeEntry()
+                }
+            }
+            return output.toByteArray()
+        }
+        val empty = "empty.srt" to byteArrayOf()
+        val binary = "bad.ass" to byteArrayOf(0, 1, 2)
+        val html = "error.vtt" to "<html>no cues</html>".encodeToByteArray()
+        val blank = "blank.srt" to cue.replace("片尾", "   ").encodeToByteArray()
+        val reversed = "reversed.srt" to cue.replace("02,000", "00,000").encodeToByteArray()
+        val note = "notes.vtt" to "WEBVTT\n\nNOTE 00:01.000 --> 00:02.000\n注释".encodeToByteArray()
+        val incomplete = "empty.ass" to "[Events]\nDialogue: ".encodeToByteArray()
+        val valid = "简体/episode.srt" to cue.toByteArray(charset("GBK"))
+        var content = zip(empty, binary, html)
+        respond = { request, response ->
+            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content.toResponseBody()
+                else """{"download_url":"/uploads/archive.zip"}""".toResponseBody()).build()
+        }
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        content = zip(empty, valid, "../unsafe.srt" to valid.second)
+        check(api.fetch(sample, key) is SourceResult.Failure && api.downloaded(key).isEmpty())
+        content = zip(blank, reversed, note, incomplete)
+        check(api.fetch(sample, key) is SourceResult.Failure && api.downloaded(key).isEmpty())
+
+        val entries = arrayOf(
+            empty, binary, html, blank, reversed, note, incomplete, valid, "other.srt" to cue.encodeToByteArray(),
+        )
+        content = zip(*entries)
+        val result = api.fetch(sample, key)
+        check(result is SourceResult.Success) { "A later entry has valid cues, got $result" }
+        val saved = result.value
+        check(saved.extension == "zip" && saved.readBytes().contentEquals(content))
+        val helper = SubtitleCharsetHelper()
+        val source = saved.inputStream().use { helper.readSource(it, saved.name, false) }
+        check(source.name == valid.first && source.bytes.contentEquals(valid.second))
+        check(source.archiveEntries == entries.map { it.first })
+        val manual = saved.inputStream().use { helper.readSource(it, saved.name, true, reversed.first) }
+        check(manual.name == reversed.first && manual.bytes.contentEquals(reversed.second))
+        val exact = saved.inputStream().use { helper.readSource(it, saved.name, false, empty.first) }
+        check(exact.name == empty.first && exact.bytes.isEmpty())
+    }
+
     fun rejectsHtmlUnsupportedArchivesAndUnsafeZipWithoutSaving() = test { api ->
         fun zip(name: String): ByteArray {
             val output = ByteArrayOutputStream()

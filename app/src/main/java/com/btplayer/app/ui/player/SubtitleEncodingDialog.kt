@@ -1,12 +1,16 @@
 package com.btplayer.app.ui.player
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,10 +39,50 @@ import kotlinx.coroutines.CancellationException
 internal fun SubtitleEncodingDialog(
     draft: SubtitleDraft,
     saving: Boolean,
+    onPickEntry: (String) -> Unit,
     onDismiss: () -> Unit,
     onApply: (SubtitleEncoding, DecodedSubtitle) -> Unit,
 ) {
     val palette = LocalBtPalette.current
+    val entries = draft.source.archiveEntries
+    val path = draft.source.name
+    var previewPath by remember(draft.uri) {
+        mutableStateOf(if (draft.editing == null) null else draft.source.name)
+    }
+    if (entries.size > 1 && previewPath != path) {
+        // Keep the picker open until the requested bytes arrive. An old preview cannot be applied.
+        AlertDialog(
+            onDismissRequest = { if (!saving) onDismiss() },
+            containerColor = palette.cardSurface,
+            title = { Text(if (saving) "正在读取字幕…" else "选择 ZIP 字幕 · " + entries.size, color = palette.inkPrimary) },
+            text = {
+                LazyColumn(Modifier.fillMaxWidth().heightIn(max = 360.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(entries, key = { it }) { entry ->
+                        val folder = entry.substringBeforeLast('/', "")
+                        val inUse = entry in draft.entriesOnOtherTracks
+                        Column(
+                            Modifier.fillMaxWidth().background(palette.insetSurface, RoundedCornerShape(12.dp))
+                                .clickable(enabled = !saving && !inUse) {
+                                    previewPath = entry
+                                    if (entry != path) onPickEntry(entry)
+                                }.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(entry.substringAfterLast('/'), color = palette.inkPrimary, style = MaterialTheme.typography.titleSmall)
+                            if (folder.isNotEmpty()) {
+                                Text(folder, color = palette.inkSecondary, style = MaterialTheme.typography.bodySmall)
+                            }
+                            if (inUse) {
+                                Text("已加载，可在字幕控制中切换", color = palette.inkMuted, style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(enabled = !saving, onClick = onDismiss) { Text("取消") } },
+        )
+        return
+    }
     val scroll = rememberScrollState()
     var selected by remember(draft) { mutableStateOf(draft.initialEncoding) }
     // Key the preview and the confirm action together, including while a new decode is in flight.
@@ -64,10 +108,14 @@ internal fun SubtitleEncodingDialog(
                 Modifier.fillMaxWidth().verticalScroll(scroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(
-                    draft.source.name.substringAfterLast('/'),
-                    color = palette.inkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                if (entries.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(path, color = palette.inkSecondary, style = MaterialTheme.typography.bodySmall)
+                        FilterChipPill("重新选择 ZIP 字幕", selected = false, onClick = { if (!saving) previewPath = null })
+                    }
+                } else {
+                    Text(path.substringAfterLast('/'), color = palette.inkSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Column(
                     Modifier.fillMaxWidth().background(palette.insetSurface, RoundedCornerShape(12.dp)).padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),

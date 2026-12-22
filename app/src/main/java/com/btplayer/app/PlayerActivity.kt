@@ -137,18 +137,23 @@ class PlayerActivity : ComponentActivity() {
             var subtitleDraft by remember { mutableStateOf<SubtitleDraft?>(null) }
             var onlineTitle by remember { mutableStateOf<String?>(null) }
             var subtitleBusy by remember { mutableStateOf(false) }
-            fun prepareSubtitle(uri: Uri? = null, trackId: Long? = null) {
+            fun prepareSubtitle(uri: Uri? = null, trackId: Long? = null, entry: String? = null) {
                 if (subtitleBusy) return
                 subtitleBusy = true
                 scope.launch {
                     try {
-                        subtitleDraft = container.playerController.prepareSubtitle(playbackHost, uri, trackId)
+                        subtitleDraft = if (entry != null) {
+                            container.playerController.pickSubtitleEntry(playbackHost, requireNotNull(subtitleDraft), entry)
+                        } else {
+                            container.playerController.prepareSubtitle(playbackHost, uri, trackId)
+                        }
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: UnsupportedSubtitleArchive) {
                         Toast.makeText(this@PlayerActivity, UnsupportedSubtitleArchive.MESSAGE, Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
                         val message = when {
+                            entry != null -> "无法读取所选条目，请重新打开 ZIP 字幕包"
                             trackId != null -> "无法重读原文件，请重新选择或下载字幕"
                             platformPlayer -> "系统播放器仅支持 SRT 字幕或包含 SRT 的 ZIP"
                             else -> "无法读取字幕，请检查文件权限、格式及大小"
@@ -191,11 +196,15 @@ class PlayerActivity : ComponentActivity() {
                             val draft = container.playerController.prepareSubtitle(
                                 playbackHost, Uri.fromFile(file), downloadedFor = target.mediaKey.encoded,
                             )
-                            val choice = draft.initialEncoding
-                            val decoded = draft.decode(choice)
-                            container.playerController.applySubtitle(draft, choice, decoded)
-                            Toast.makeText(this@PlayerActivity, "已加载字幕 · " + decoded.charset.name(),
-                                Toast.LENGTH_SHORT).show()
+                            if (draft.source.archiveEntries.size > 1) {
+                                subtitleDraft = draft
+                            } else {
+                                val choice = draft.initialEncoding
+                                val decoded = draft.decode(choice)
+                                container.playerController.applySubtitle(draft, choice, decoded)
+                                Toast.makeText(this@PlayerActivity, "已加载字幕 · " + decoded.charset.name(),
+                                    Toast.LENGTH_SHORT).show()
+                            }
                         },
                         dismiss = { onlineTitle = null },
                     )
@@ -204,6 +213,7 @@ class PlayerActivity : ComponentActivity() {
                     SubtitleEncodingDialog(
                         draft = draft,
                         saving = subtitleBusy,
+                        onPickEntry = { prepareSubtitle(entry = it) },
                         onDismiss = { subtitleDraft = null },
                         onApply = { encoding, decoded ->
                             if (!subtitleBusy) {

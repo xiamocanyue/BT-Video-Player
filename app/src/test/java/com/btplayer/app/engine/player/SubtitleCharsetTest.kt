@@ -183,17 +183,40 @@ class SubtitleCharsetTest {
     fun zipPreviewPreservesEntryAndChecksRemainder() {
         val first = cue("等等").toByteArray(charset("Big5"))
         val second = cue("片尾").toByteArray(charset("GBK"))
-        val zip = archive("sub/a.ass" to first, "sub/b.srt" to second)
+        val zip = archive(
+            "sub/a.ass" to first,
+            "readme.txt" to byteArrayOf(1),
+            "sub/b.srt" to second,
+            "繁體/b.srt" to first,
+            "episode02.VTT" to second,
+        )
         val normal = helper.readSource(zip.inputStream(), "mixed.ZIP", false)
         val platform = helper.readSource(zip.inputStream(), "mixed.zip", true)
         assertEquals("sub/a.ass", normal.name)
         assertEquals("sub/b.srt", platform.name)
+        assertEquals(listOf("sub/a.ass", "sub/b.srt", "繁體/b.srt", "episode02.VTT"), normal.archiveEntries)
+        assertEquals(listOf("sub/b.srt", "繁體/b.srt"), platform.archiveEntries)
+        val sameName = helper.readSource(zip.inputStream(), "mixed.zip", true, "繁體/b.srt")
+        assertEquals("繁體/b.srt", sameName.name)
+        assertEquals(cue("等等"), helper.decode(sameName.bytes, charset("Big5")))
+        assertEquals(platform.archiveEntries, sameName.archiveEntries)
+        assertThrows<IOException> { helper.readSource(zip.inputStream(), "mixed.zip", true, "sub/a.ass") }
+        assertThrows<IOException> { helper.readSource(zip.inputStream(), "mixed.zip", false, "b.srt") }
+        assertEquals(emptyList<String>(), helper.readSource(first.inputStream(), "plain.srt", true).archiveEntries)
+        val only = archive("one.srt" to first, "readme.txt" to second)
+        assertEquals(listOf("one.srt"), helper.readSource(only.inputStream(), "one.zip", false).archiveEntries)
+        val unknown = archive("manual.srt" to byteArrayOf(0, 1), "empty.srt" to byteArrayOf())
+        assertEquals("manual.srt", helper.readSource(unknown.inputStream(), "unknown.zip", true).name)
+        val mixed = archive("blank.srt" to byteArrayOf(), "ok.ass" to first, "ok.srt" to second)
+        assertEquals("ok.ass", helper.readSource(mixed.inputStream(), "auto.zip", false).name)
+        assertEquals("ok.srt", helper.readSource(mixed.inputStream(), "auto.zip", true).name)
         assertEquals(cue("等等"), helper.decode(normal.bytes, charset("Big5")))
         val again = helper.readSource(zip.inputStream(), "mixed.zip", false, platform.name)
         assertEquals(cue("片尾"), helper.decode(again.bytes, charset("GBK")))
         assertThrows<IOException> { helper.readSource(zip.inputStream(), "a.zip", false, "gone.srt") }
         val bad = archive("ok.srt" to first, "../bad.srt" to second)
         assertThrows<IOException> { helper.readSource(bad.inputStream(), "bad.zip", false) }
+        assertThrows<IOException> { helper.readSource(bad.inputStream(), "bad.zip", false, "ok.srt") }
         val tooMany = archive(*Array(129) { "$it.srt" to first })
         assertThrows<IOException> { helper.readSource(tooMany.inputStream(), "many.zip", false) }
         assertThrows<IOException> {
@@ -252,6 +275,72 @@ class SubtitleCharsetTest {
             val failure = runCatching { helper.convert(byteArrayOf(-1).inputStream(), "test.srt", dir, Charsets.UTF_8) }
             check(failure.exceptionOrNull() is IOException)
             assertEquals(listOf(file), dir.listFiles()!!.toList())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun archiveEntriesReuseOnlyTheirOwnTrackAndEncoding() = runBlocking {
+        val dir = Files.createTempDirectory("bt-zip-tracks").toFile()
+        val session = SubtitleSession()
+        val zh = "繁體/Episode 01.srt"
+        val en = "English/Episode 01.srt"
+        val zip = archive(zh to cue("謝謝").toByteArray(charset("Big5")), en to cue("Thanks").toByteArray())
+        fun pick(path: String, editing: SubtitleSession.Track? = null): SubtitleDraft {
+            val source = helper.readSource(zip.inputStream(), "download.zip", false, path)
+            return SubtitleDraft(session, Uri.EMPTY, source, editing, helper)
+        }
+        suspend fun install(draft: SubtitleDraft, encoding: SubtitleEncoding) =
+            session.install(draft, encoding, draft.decode(encoding), dir, helper) {}
+        try {
+            val first = install(pick(zh), SubtitleEncoding.BIG5)
+            val preview = pick(zh)
+            check(preview.editing == null && preview.replacing === session.tracks.single())
+            val english = pick(en, preview.editing)
+            check(english.replacing == null)
+            val edited = pick(en, session.tracks.single())
+            check(edited.editing === session.tracks.single() && edited.replacing === edited.editing)
+            assertEquals(SubtitleEncoding.AUTO, english.initialEncoding)
+            val second = install(english, SubtitleEncoding.UTF8)
+            assertEquals(listOf(zh, en), session.tracks.map { it.entryName })
+            val again = pick(zh)
+            assertEquals(SubtitleEncoding.BIG5, again.initialEncoding)
+            val refreshed = install(again, again.initialEncoding)
+            assertEquals(listOf(refreshed, second), session.tracks.map { it.file })
+            check(!first.exists() && "謝謝" in refreshed.readText() && "Thanks" in second.readText())
+            assertEquals(SubtitleEncoding.UTF8, pick(en).initialEncoding)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun archiveEditsCannotDuplicateAnotherLoadedEntry() = runBlocking {
+        val dir = Files.createTempDirectory("bt-zip-edit").toFile()
+        val session = SubtitleSession()
+        val entries = listOf("zh/episode.srt", "en/episode.srt", "fr/episode.srt")
+        fun pick(path: String, editing: SubtitleSession.Track? = null) = SubtitleDraft(
+            session, Uri.EMPTY, SubtitleSource(path, cue(path).encodeToByteArray(), entries), editing, helper,
+        )
+        var attached = 0
+        suspend fun install(draft: SubtitleDraft) =
+            session.install(draft, SubtitleEncoding.UTF8, draft.decode(SubtitleEncoding.UTF8), dir, helper) { attached++ }
+        try {
+            val first = install(pick(entries[0]))
+            val editing = session.tracks.single()
+            val pendingEdit = pick(entries[1], editing)
+            val pendingImport = pick(entries[1])
+            val second = install(pick(entries[1]))
+            check(pendingEdit.entriesOnOtherTracks.isEmpty() && pick(entries[1]).entriesOnOtherTracks.isEmpty())
+            assertEquals(setOf(entries[1]), pick(entries[0], editing).entriesOnOtherTracks)
+            for (draft in listOf(pendingEdit, pendingImport, pick(entries[1], editing))) {
+                assertThrows<IOException> { install(draft) }
+            }
+            assertEquals(2, attached)
+            assertEquals(listOf(first, second), session.tracks.map { it.file })
+            assertEquals(setOf(first, second), dir.listFiles()!!.toSet())
+            val third = install(pick(entries[2], editing))
+            assertEquals(listOf(third, second), session.tracks.map { it.file })
+            check(!first.exists() && second.exists())
         } finally {
             dir.deleteRecursively()
         }

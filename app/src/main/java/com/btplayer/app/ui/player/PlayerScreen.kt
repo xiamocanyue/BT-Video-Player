@@ -831,6 +831,7 @@ fun PlayerScreen(
                 }
 
                 // Track List
+                val trackLabels = remember(subtitleTracks) { subtitleTrackLabels(subtitleTracks) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
                     FilterChipPill(
@@ -841,7 +842,7 @@ fun PlayerScreen(
                     FilterChipPill("重置本片字幕", selected = false, onClick = onResetSubtitleSettings)
                     subtitleTracks.filterNot { it.isBtCompanion }.forEach { track ->
                         FilterChipPill(
-                            label = track.title ?: track.language ?: "轨道 ${track.trackId}",
+                            label = trackLabels.getValue(track.trackId),
                             selected = track.isSelected,
                             onClick = { onSelectSubtitleTrack(track.trackId) },
                         )
