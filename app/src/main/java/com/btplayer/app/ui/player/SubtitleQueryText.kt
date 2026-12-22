@@ -2,6 +2,7 @@ package com.btplayer.app.ui.player
 
 import com.btplayer.app.engine.source.normalizeWorkCode
 import com.btplayer.app.engine.source.searchWorkCode
+import com.btplayer.app.engine.source.workCodeQueries
 import java.util.Locale
 
 private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rmvb|ts|m2ts|mpg|mpeg)$""")
@@ -53,6 +54,19 @@ internal fun subtitleKeyword(title: String): String {
         it.matches(yearOrResolution) || (it.substringBefore('-') in installmentLabels && normalizeWorkCode(base) == null)
     }
     return (code ?: base.replace('_', ' ').trim()).take(MAX_KEYWORD_LENGTH)
+}
+
+private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
+
+internal fun subtitleRetryKeywords(keyword: String): List<String> {
+    val clean = releaseTags.replace(keyword, " ").trim().replace(Regex("""\s+"""), " ")
+    val base = subtitleBase(clean)
+    val code = normalizeWorkCode(base)
+    val show = if (code == null) base.replace(episodeSuffix, "").trim() else ""
+    val variants = code?.let(::workCodeQueries).orEmpty()
+    return (listOf(base, show) + variants)
+        .filter { it.isNotBlank() && it != keyword && it.length <= MAX_KEYWORD_LENGTH }
+        .distinct().take(3)
 }
 
 private val chineseLabels = setOf("中文", "简体中文", "繁体中文")
