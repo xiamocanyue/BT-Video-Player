@@ -29,3 +29,28 @@ internal fun subtitleLabelsDisambiguateLanguageAndMissingMetadata() {
     assertEquals(listOf("1 · en", "2 · en", "轨道 3", "轨道 4", "zh-Hant"), tracks.map { labels.getValue(it.trackId) })
     check(subtitleTrackLabels(emptyList()).isEmpty())
 }
+
+internal fun compactTrackLabelsKeepSuffixAndDistinguishCollisions() {
+    val tracks = listOf(
+        SubtitleTrackInfo(1L, "1234567🎞-long-original-A-episode.chs.srt", isExternal = true),
+        SubtitleTrackInfo(2L, "1234567🎞-long-original-B-episode.chs.srt", isExternal = true),
+        SubtitleTrackInfo(3L, "简体\n中文"),
+    )
+    val labels = subtitleTrackLabels(tracks)
+    assertEquals("1 · 1234567🎞…ode.chs.srt", labels[1L])
+    assertEquals("2 · 1234567🎞…ode.chs.srt", labels[2L])
+    assertEquals("简体 中文", labels[3L])
+}
+
+internal fun quickSubtitleToggleRestoresThePrimaryOrOpensThePicker() {
+    val first = SubtitleTrackInfo(1L, "英文")
+    val last = SubtitleTrackInfo(2L, "简中", isExternal = true, isSelected = true)
+    val other = last.copy(trackId = 3L, isSelected = false)
+    assertEquals(null, emptyList<SubtitleTrackInfo>().trackToEnable(null))
+    assertEquals(1L, listOf(first, other).trackToEnable(null))
+    assertEquals(2L, listOf(first, other, last.copy(isSelected = false)).trackToEnable(last))
+    assertEquals(3L, listOf(first, other).trackToEnable(last))
+    assertEquals(null, listOf(first.copy(trackId = 2L)).trackToEnable(last))
+    assertEquals(null, listOf(other, other.copy(trackId = 4L)).trackToEnable(last))
+    assertEquals(null, listOf(other.copy(isBtCompanion = true)).trackToEnable(last))
+}

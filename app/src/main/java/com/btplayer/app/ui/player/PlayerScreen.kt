@@ -12,7 +12,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.ClosedCaption
+import androidx.compose.material.icons.outlined.ClosedCaptionDisabled
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -48,7 +49,6 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -171,6 +171,7 @@ internal fun PlayerScreen(
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
+    var lastPrimary by remember(title) { mutableStateOf<SubtitleTrackInfo?>(null) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var isLongPressBoost by remember { mutableStateOf(false) }
     var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -770,8 +771,25 @@ internal fun PlayerScreen(
                             }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
+                                val primary = subtitleTracks.firstOrNull { it.isSelected }
+                                IconButton(onClick = {
+                                    showSpeedPicker = false
+                                    if (primary != null) {
+                                        lastPrimary = primary
+                                        onSelectSubtitleTrack(null)
+                                    } else {
+                                        val id = subtitleTracks.trackToEnable(lastPrimary)
+                                        if (id == null) showSubtitleSheet = true else onSelectSubtitleTrack(id)
+                                    }
+                                }) {
+                                    Icon(
+                                        if (primary == null) Icons.Outlined.ClosedCaptionDisabled else Icons.Outlined.ClosedCaption,
+                                        contentDescription = if (primary == null) "开启字幕" else "关闭字幕",
+                                        tint = if (primary == null) Color.White else palette.accent,
+                                    )
+                                }
                                 IconButton(onClick = {
                                     showSpeedPicker = false
                                     showSubtitleSheet = true
@@ -789,7 +807,7 @@ internal fun PlayerScreen(
                                         .clip(CircleShape)
                                         .background(if (showSpeedPicker) palette.accent else Color.White.copy(alpha = 0.14f))
                                         .clickable { showSpeedPicker = !showSpeedPicker }
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                        .padding(horizontal = 6.dp, vertical = 5.dp),
                                 )
                             }
                         }
@@ -822,114 +840,86 @@ internal fun PlayerScreen(
             onDismissRequest = { showSubtitleSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = palette.cardSurface,
+            dragHandle = null,
         ) {
+            var adjusting by remember { mutableStateOf(false) }
+            val scroll = key(adjusting) { rememberScrollState() }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 18.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .verticalScroll(scroll)
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+                if (adjusting) {
+                    val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { adjusting = false }) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回字幕选择", tint = palette.inkPrimary)
+                        }
+                        Text("字幕调节", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                            color = palette.inkPrimary)
+                        CompactPillButton("重置本片字幕", onClick = {
+                            lastPrimary = null
+                            onResetSubtitleSettings()
+                        })
+                    }
+                    SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
+                    SubtitleScaleControls(subtitleScale, onSubtitleScaleChange)
+                    if (external != null) {
+                        CompactPillButton("字幕乱码？更改外挂字幕编码", onClick = {
+                            showSubtitleSheet = false
+                            onChangeSubtitleEncoding(external.trackId)
+                        })
+                    }
+                    return@Column
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("字幕下载", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                        color = palette.inkPrimary)
+                    CompactPillButton("已下载", onClick = {
+                        showSubtitleSheet = false
+                        onOpenSubtitleTab(title, SubtitleTab.DOWNLOADS)
+                    })
+                    CompactPillButton("搜在线字幕", icon = Icons.Outlined.Search, primary = true, onClick = {
+                        showSubtitleSheet = false
+                        onOpenSubtitleTab(title, SubtitleTab.SEARCH)
+                    })
+                }
+                Text("在线搜索会将片名或番号发送给所有已启用的字幕源。",
+                    style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("字幕选择", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                        color = palette.inkPrimary)
+                    CompactPillButton("本地外挂", icon = Icons.Outlined.FolderOpen, onClick = {
+                        showSubtitleSheet = false
+                        onPickLocalSubtitle()
+                    })
+                    CompactPillButton("调节", onClick = { adjusting = true })
+                }
+                if (subtitleTracks.isEmpty()) {
+                    Text("暂无字幕", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                }
+                val labels = remember(subtitleTracks) { subtitleTrackLabels(subtitleTracks) }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text("字幕控制", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
-                    CompactPillButton(
-                        label = "已下载",
-                        icon = Icons.Outlined.Download,
-                        onClick = {
-                            showSubtitleSheet = false
-                            onOpenSubtitleTab(title, SubtitleTab.DOWNLOADS)
-                        },
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CompactPillButton(
-                        label = "本地外挂",
-                        icon = Icons.Outlined.FolderOpen,
-                        onClick = {
-                            showSubtitleSheet = false
-                            onPickLocalSubtitle()
-                        },
-                    )
-                    CompactPillButton(
-                        label = "搜在线字幕",
-                        icon = Icons.Outlined.Search,
-                        primary = true,
-                        onClick = {
-                            showSubtitleSheet = false
-                            onOpenSubtitleTab(title, SubtitleTab.SEARCH)
-                        },
-                    )
-                }
-                Text("搜在线字幕会将片名或番号发送给所有已启用的字幕源。", style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted)
-
-                if (onSelectSecondarySubtitle != null && subtitleTracks.size >= 2) {
-                    SecondarySubtitlePicker(subtitleTracks, onSelectSecondarySubtitle)
-                }
-
-                // Track List
-                val trackLabels = remember(subtitleTracks) { subtitleTrackLabels(subtitleTracks) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
-                    FilterChipPill(
-                        label = "关闭字幕",
-                        selected = subtitleTracks.none { it.isSelected },
-                        onClick = { onSelectSubtitleTrack(null) },
-                    )
-                    FilterChipPill("重置本片字幕", selected = false, onClick = onResetSubtitleSettings)
-                    subtitleTracks.filterNot { it.isBtCompanion }.forEach { track ->
+                    subtitleTracks.forEach { track ->
+                        val label = labels.getValue(track.trackId)
                         FilterChipPill(
-                            label = trackLabels.getValue(track.trackId),
+                            label = if (track.isBtCompanion) "BT · $label" else label,
                             selected = track.isSelected,
                             onClick = { onSelectSubtitleTrack(track.trackId) },
                         )
                     }
                 }
-
-                val companions = subtitleTracks.filter { it.isBtCompanion }
-                if (companions.isNotEmpty()) {
-                    Text("BT 同名字幕", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        companions.forEach { track ->
-                            val name = track.title.orEmpty()
-                            FilterChipPill(
-                                label = if (name.length > 28) "…" + name.takeLast(27) else name,
-                                selected = track.isSelected,
-                                onClick = { onSelectSubtitleTrack(track.trackId) },
-                            )
-                        }
-                    }
+                if (onSelectSecondarySubtitle != null && subtitleTracks.size >= 2) {
+                    SecondarySubtitlePicker(subtitleTracks, onSelectSecondarySubtitle)
                 }
-
-                val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
-                if (external != null) {
-                    CompactPillButton(
-                        label = "更改外挂字幕编码",
-                        primary = true,
-                        onClick = {
-                            showSubtitleSheet = false
-                            onChangeSubtitleEncoding(external.trackId)
-                        },
-                    )
-                } else {
-                    Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted)
-                }
-                HorizontalDivider(color = palette.hairline)
-
-                SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
-
-                SubtitleScaleControls(subtitleScale, onSubtitleScaleChange)
-
-                Spacer(Modifier.height(10.dp))
             }
         }
     }
