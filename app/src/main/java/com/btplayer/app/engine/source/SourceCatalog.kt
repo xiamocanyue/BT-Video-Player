@@ -9,6 +9,7 @@ import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceHttpResponse
 import com.btplayer.app.core.network.SourceNetworkPolicy
 import com.btplayer.app.data.db.RuleActivation
+import com.btplayer.app.data.db.SourceRuleEntity
 import com.btplayer.app.data.db.SourceRuleRepository
 import com.btplayer.app.domain.*
 import java.io.IOException
@@ -35,6 +36,17 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import okhttp3.HttpUrl
+
+// Keep the same priority in the source list and search queue, including on existing installs.
+private fun List<SourceRuleEntity>.inSearchOrder() = sortedBy { row ->
+    if (row.originKind != SourceOriginKind.BUILTIN) return@sortedBy 0
+    when (row.sourceId) {
+        "btplayer/knaben" -> -2
+        "jackett/thepiratebay", "jackett/torrentkitty", "jackett/u3c3", "jackett/sukebeinyaasi" -> -1
+        "jackett/dmhy", "jackett/mikan", "jackett/nyaasi" -> 1
+        else -> 0
+    }
+}
 
 internal class SourceCatalog(
     private val repository: SourceRuleRepository,
@@ -66,7 +78,7 @@ internal class SourceCatalog(
 
     private val observedRules = flow {
         loadStatus.first { !it.loading && it.initializationError == null }
-        emitAll(repository.observeRules())
+        emitAll(repository.observeRules().map { it.inSearchOrder() })
     }
 
     internal val activeRules = observedRules.map { rows ->
@@ -243,7 +255,7 @@ internal class SourceCatalog(
 
     internal suspend fun availableRules(): List<RuleV1> {
         ensureInitialized()
-        return repository.all().filter { it.enabled }.mapNotNull { decodeStoredRule(it.activeRuleJson) }
+        return repository.all().inSearchOrder().filter { it.enabled }.mapNotNull { decodeStoredRule(it.activeRuleJson) }
     }
 
     private fun decodeStoredRule(json: String): RuleV1? = try {

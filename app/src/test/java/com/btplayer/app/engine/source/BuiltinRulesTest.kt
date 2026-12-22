@@ -157,6 +157,23 @@ class BuiltinRulesTest {
         }
     }
 
+    fun catalogUsesSameSearchOrderForVisibleAndEnabledRules() = runBlocking {
+        val pack = readBuiltins(builtinFiles())
+        withCatalog(builtinPack = { pack }) { catalog ->
+            val all = catalog.availableRules().map { it.sourceId }
+            check(all.toSet() == pack.rules.values.map { it.sourceId }.toSet())
+            check(all.first() == "btplayer/knaben")
+            check(all.take(5).containsAll(listOf("jackett/torrentkitty", "jackett/u3c3", "jackett/sukebeinyaasi")))
+            check(all.takeLast(3).toSet() == setOf("jackett/dmhy", "jackett/mikan", "jackett/nyaasi"))
+            val visible = withTimeout(5_000) { catalog.sources.first { it.isNotEmpty() } }
+            check(visible.map { it.rule.sourceId } == all)
+            check(catalog.setEnabled(all.first(), false) is SourceResult.Success)
+            check(catalog.availableRules().map { it.sourceId } == all.drop(1))
+            val active = withTimeout(5_000) { catalog.activeRules.first { it.size == all.size - 1 } }
+            check(active.map { it.sourceId } == all.drop(1))
+        }
+    }
+
     fun builtinLoadPropagatesCancellation() {
         val cancelled = CancellationException("fixture")
         val thrown = runCatching { BuiltinRulesLoader.load(listOf("one.json")) { throw cancelled } }.exceptionOrNull()

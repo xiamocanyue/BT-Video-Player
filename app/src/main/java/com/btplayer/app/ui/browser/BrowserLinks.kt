@@ -15,8 +15,8 @@ private val privateSuffixes = setOf("internal", "intranet", "lan", "local", "loc
 
 internal enum class SiteCategory(val label: String) {
     GENERAL("综合磁力"),
-    ANIME("动漫影视"),
     CODE("番号资料"),
+    ANIME("动漫影视"),
     WEB("通用网页"),
 }
 
@@ -29,21 +29,21 @@ internal data class SearchSiteTemplate(
 
 internal val DEFAULT_BROWSER_TEMPLATES: List<SearchSiteTemplate> = listOf(
     SearchSiteTemplate("Knaben 聚合", "https://knaben.org/search/{keyword}/0/1/seeders", false, SiteCategory.GENERAL),
-    SearchSiteTemplate("BT4G", "https://bt4gprx.com/search?q={keyword}", false, SiteCategory.GENERAL),
     SearchSiteTemplate("BTDig", "https://btdig.com/search?q={keyword}", false, SiteCategory.GENERAL),
+    SearchSiteTemplate("TorrentKitty", "https://www.torrentkitty.cam/search/{keyword}/", false, SiteCategory.GENERAL),
+    SearchSiteTemplate("The Pirate Bay", "https://thepiratebay.org/search.php?q={keyword}", false, SiteCategory.GENERAL),
+    SearchSiteTemplate("U3C3", "https://u3c3.com/?search2=eelja3lfe1a1&search={keyword}", false, SiteCategory.CODE),
+    SearchSiteTemplate("Sukebei", "https://sukebei.nyaa.si/?f=0&c=0_0&q={keyword}", false, SiteCategory.CODE),
+    SearchSiteTemplate("BT4G", "https://bt4gprx.com/search?q={keyword}", false, SiteCategory.GENERAL),
     SearchSiteTemplate("SolidTorrents", "https://solidtorrents.to/search?q={keyword}", false, SiteCategory.GENERAL),
     SearchSiteTemplate("Bitsearch", "https://bitsearch.to/search?q={keyword}", false, SiteCategory.GENERAL),
     SearchSiteTemplate("1337x", "https://1337x.to/search/{keyword}/1/", false, SiteCategory.GENERAL),
-    SearchSiteTemplate("The Pirate Bay", "https://thepiratebay.org/search.php?q={keyword}", false, SiteCategory.GENERAL),
-    SearchSiteTemplate("TorrentKitty", "https://www.torrentkitty.cam/search/{keyword}/", false, SiteCategory.GENERAL),
+    SearchSiteTemplate("JavDB", "https://javdb.com/search?q={keyword}&f=all", false, SiteCategory.CODE),
+    SearchSiteTemplate("JavBus", "https://www.javbus.com/search/{keyword}", false, SiteCategory.CODE),
+    SearchSiteTemplate("OneJAV", "https://onejav.com/search/{keyword}", false, SiteCategory.CODE),
     SearchSiteTemplate("Nyaa", "https://nyaa.si/?f=0&c=0_0&q={keyword}", false, SiteCategory.ANIME),
     SearchSiteTemplate("动漫花园", "https://share.dmhy.org/topics/list?keyword={keyword}", false, SiteCategory.ANIME),
     SearchSiteTemplate("蜜柑计划", "https://mikanani.me/Home/Search?searchstr={keyword}", false, SiteCategory.ANIME),
-    SearchSiteTemplate("Sukebei", "https://sukebei.nyaa.si/?f=0&c=0_0&q={keyword}", false, SiteCategory.CODE),
-    SearchSiteTemplate("U3C3", "https://u3c3.com/?search2=eelja3lfe1a1&search={keyword}", false, SiteCategory.CODE),
-    SearchSiteTemplate("JavBus", "https://www.javbus.com/search/{keyword}", false, SiteCategory.CODE),
-    SearchSiteTemplate("JavDB", "https://javdb.com/search?q={keyword}&f=all", false, SiteCategory.CODE),
-    SearchSiteTemplate("OneJAV", "https://onejav.com/search/{keyword}", false, SiteCategory.CODE),
     SearchSiteTemplate("Bing 网页", "https://www.bing.com/search?q={keyword}", false, SiteCategory.WEB),
 )
 
