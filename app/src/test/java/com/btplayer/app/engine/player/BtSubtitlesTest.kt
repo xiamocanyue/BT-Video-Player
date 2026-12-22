@@ -109,6 +109,24 @@ class BtSubtitlesTest {
         assertEquals(listOf(13, 14, 15), order(BtSubtitlePreference.ENGLISH).take(3))
     }
 
+    fun bilingualTagsInEitherOrderSurviveTheTrackLimit() {
+        val names = ((1..12).map { "other$it" } + listOf(
+            "[简日双语]", "【日繁雙字】", "（英中双语）", "中日双字", "日簡", "繁日", "英繁雙語", "日英",
+        )).map { "Season/Show.01.$it.srt" }.toTypedArray()
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(13, 17, 14, 18, 19, 15, 16, 20) + (1..4), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(14, 18, 19), order(BtSubtitlePreference.TRADITIONAL).take(3))
+        assertEquals(listOf(15, 19, 20), order(BtSubtitlePreference.ENGLISH).take(3))
+        check(candidates(*names, preference = BtSubtitlePreference.MANUAL).none { it.shouldSelect(null) })
+    }
+
+    fun bilingualTagsRequireWholeTokens() {
+        val names = listOf("日中行程", "簡日記", "英中词典", "双语", "日常", "en", "zh")
+            .map { "Season/Show.01.$it.srt" }.toTypedArray()
+        val order = candidates(*names, preference = BtSubtitlePreference.ENGLISH).map { it.file.fileIndex }
+        assertEquals(listOf(6, 7, 1, 2, 3, 4, 5), order)
+    }
+
     fun shortChineseTagsAreRankedBeforeTheLimitButNotInsideWords() {
         val names = (listOf("简介", "繁星", "英雄") + (1..9).map { "other$it" } +
             listOf("[简]", "【繁】", "（英）", "簡", "简英双字", "繁英雙字", "中英双字"))

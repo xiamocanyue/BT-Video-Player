@@ -152,6 +152,8 @@ object EngineJvmChecks {
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::bracketedLanguageTagsRankAheadOfUnlabelledTracks,
             BtSubtitlesTest()::bilingualLabelsAreRecognizedBeforeTheTrackLimit,
+            BtSubtitlesTest()::bilingualTagsInEitherOrderSurviveTheTrackLimit,
+            BtSubtitlesTest()::bilingualTagsRequireWholeTokens,
             BtSubtitlesTest()::shortChineseTagsAreRankedBeforeTheLimitButNotInsideWords,
             BtSubtitlesTest()::chineseRegionAndScriptTagsRespectThePreferredVariant,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
