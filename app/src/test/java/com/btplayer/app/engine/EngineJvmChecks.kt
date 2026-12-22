@@ -253,6 +253,7 @@ object EngineJvmChecks {
             BrowserLinksTest()::browserKeepsOriginalKeywordWhenSwitchingSites,
             BrowserLinksTest()::browserOpensTypedAddressesWithoutSearchingThem,
             BrowserLinksTest()::browserLimitsAndCanonicalizesSharedLinks,
+            BrowserLinksTest()::snifferResultsAreClearedWhenLeavingThePage,
             BrowserLinksTest()::browserAllowsVpnFakeIpAndBlocksLocalLanAddresses,
             BuiltinRulesTest()::keywordAndVariantLookupsKeepPerSourcePagination,
             ::previewProgressCountsOnlyTargetBlocksAndVerification,
