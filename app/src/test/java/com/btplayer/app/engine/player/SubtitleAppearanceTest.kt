@@ -67,6 +67,20 @@ class SubtitleAppearanceTest {
         }
     }
 
+    fun mpvCaptionsStayRelativeToVideoAcrossRotationAndControls() {
+        val appearance = SubtitleAppearance(position = SubtitlePosition.RAISED)
+        fun checkPosition(height: Int, controls: Int, expected: String) {
+            val options = appearance.renderStyle(height, controls).mpvStyleOptions()
+            assertEquals("no", options["sub-use-margins"])
+            assertEquals("no", options["sub-scale-with-window"])
+            assertEquals(expected, options["sub-pos"])
+        }
+        checkPosition(1184, 0, "85")
+        checkPosition(720, 216, "70")
+        checkPosition(720, 0, "85")
+        checkPosition(1184, 0, "85")
+    }
+
     fun mpvStylesAreReversibleWithoutOverridingAss() {
         val preset = SubtitleAppearance(SubtitleColor.YELLOW, SubtitlePosition.RAISED, true).renderStyle().mpvStyleOptions()
         assertEquals("#ffdf70", preset["sub-color"])

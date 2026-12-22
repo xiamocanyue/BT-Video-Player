@@ -59,6 +59,10 @@ internal interface PlaybackBackend {
 // Keep native ASS styling and font selection intact. These are defaults for plain text subtitles.
 internal fun SubtitleRenderStyle.mpvStyleOptions() = mapOf(
     "sub-color" to "#" + color.argb.toString(16).takeLast(6),
+    // Let mpv track the displayed video rectangle through rotation, including the second track.
+    // Scaling against the entire window also enlarges the text margins in portrait.
+    "sub-use-margins" to "no",
+    "sub-scale-with-window" to "no",
     "sub-pos" to positionPercent.toString(),
     "sub-border-style" to if (darkBackground) "background-box" else "outline-and-shadow",
     "sub-back-color" to "#B8000000",
