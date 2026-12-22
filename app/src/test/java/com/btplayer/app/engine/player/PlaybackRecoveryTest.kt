@@ -2,6 +2,8 @@ package com.btplayer.app.engine.player
 
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.engine.stream.matchesPlaybackPath
+import java.io.File
+import java.io.IOException
 
 class PlaybackRecoveryTest {
     private val opening = BackendSnapshot(0L, null, false, false, false, false)
@@ -36,6 +38,35 @@ class PlaybackRecoveryTest {
             check(playbackProblem(opening.copy(failed = true), true, elapsed) == PlaybackProblem.BACKEND_ERROR)
             check(playbackProblem(opening.copy(loaded = true, buffering = true), true, elapsed) == null)
         }
+    }
+
+    fun streamReopenSkipsMissingSubtitlesAndFindsTheNewTrackId() {
+        val files = listOf(File("first.srt"), File("missing.srt"), File("last.ass"))
+        val loaded = mutableListOf<File>()
+        val id = restoreStreamSubtitles(
+            files, "3", files.last().absolutePath,
+            add = {
+                if (it == files[1]) throw IOException("Unavailable")
+                loaded.add(it)
+            },
+            findId = { path -> (loaded.indexOfFirst { it.absolutePath == path } + 1).toString() },
+        )
+        check(loaded == listOf(files.first(), files.last()))
+        check(id == "2")
+    }
+
+    fun streamReopenNeverReusesAMissingExternalSubtitleId() {
+        val missing = File("missing.srt")
+        val other = File("other.srt")
+        fun restore(id: String?, path: String?) = restoreStreamSubtitles(
+            listOf(missing, other), id, path,
+            add = { if (it == missing) throw IOException("Unavailable") },
+            findId = { if (it == other.absolutePath) "1" else null },
+        )
+        check(restore("1", missing.absolutePath) == "no")
+        check(restore("no", null) == "no")
+        check(restore("2", null) == "2")
+        check(restore(null, null) == null)
     }
 
     fun openAndReopenHaveIndependentTimeouts() {
