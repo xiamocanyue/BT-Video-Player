@@ -3,6 +3,7 @@ package com.btplayer.app.engine.player
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.engine.assertEquals
 import java.io.File
+import java.io.IOException
 
 class SecondarySubtitleTest {
     private val primary = SubtitleTrackInfo(1, isSelected = true)
@@ -39,6 +40,44 @@ class SecondarySubtitleTest {
         assertEquals(42, secondarySubtitlePosition(720, 188))
         assertEquals(45, secondarySubtitlePosition(480, 240))
         assertEquals(15, secondarySubtitlePosition(720, 0))
+    }
+
+    fun refreshingAnExternalTrackOnlyClearsTheRemovedSecondary() {
+        val active = SecondarySubtitle(2L, File("second.srt"))
+        for (id in listOf(1L, 2L, 3L)) {
+            val removed = mutableListOf<Long>()
+            val next = finishSubtitleReplacement(id, active, "1",
+                remove = { removed += it }, addedId = { error("unexpected lookup") },
+                selectPrimary = { error("unexpected rollback") })
+            assertEquals(listOf(id), removed)
+            assertEquals(if (id == active.id) null else active, next)
+        }
+    }
+
+    fun failedReplacementRestoresTheOriginalPrimaryEvenIfCleanupFails() {
+        val active = SecondarySubtitle(2L, File("second.srt"))
+        for (prior in listOf("1", "no")) for (cleanupFails in listOf(false, true)) {
+            var secondary = active.takeIf { prior != "no" }
+            var primary = "4"
+            val failed = IOException("stale track")
+            val removed = mutableListOf<Long>()
+            val thrown = runCatching {
+                secondary = finishSubtitleReplacement(2L, secondary, prior,
+                    remove = { id ->
+                        removed += id
+                        if (id == 2L) throw failed
+                        if (cleanupFails) throw IOException("cleanup")
+                    },
+                    addedId = { 4L },
+                    selectPrimary = { primary = it },
+                )
+            }.exceptionOrNull()
+            check(thrown === failed)
+            assertEquals(listOf(2L, 4L), removed)
+            assertEquals(prior, primary)
+            assertEquals(active.takeIf { prior != "no" }, secondary)
+            assertEquals(if (cleanupFails) 1 else 0, failed.suppressed.size)
+        }
     }
 
     fun onlyDistinctTracksCanBeSecondary() {

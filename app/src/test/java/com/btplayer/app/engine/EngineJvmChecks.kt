@@ -210,6 +210,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::missingDocumentUrisDoNotGroupUnrelatedTracks,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
             SecondarySubtitleTest()::secondaryPositionClearsTheToolbarAndResetsWhenHidden,
+            SecondarySubtitleTest()::refreshingAnExternalTrackOnlyClearsTheRemovedSecondary,
+            SecondarySubtitleTest()::failedReplacementRestoresTheOriginalPrimaryEvenIfCleanupFails,
             SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
             SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
             SecondarySubtitleTest()::indexedCueRecoveryBoundsLocalReadsAndSkipsStreams,
