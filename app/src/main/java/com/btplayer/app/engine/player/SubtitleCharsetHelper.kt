@@ -1,8 +1,8 @@
 package com.btplayer.app.engine.player
 
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
@@ -16,6 +16,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Locale
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -202,10 +203,11 @@ class SubtitleCharsetHelper {
         }
     }
 
-    private fun scanZip(input: InputStream, consume: (String, ByteArray) -> Unit) {
+    private fun scanZip(input: InputStream, consume: (String, ByteArray) -> Unit) = try {
         val paths = mutableSetOf<java.nio.file.Path>()
         var total = 0
-        ZipInputStream(CompressedLimit(input), ZipNameCharset).use { zip ->
+        val archive = SubtitleZipInput(input, MAX_EXPANDED)
+        ZipInputStream(archive, ZipNameCharset).use { zip ->
             while (true) {
                 val entry = try {
                     zip.nextEntry
@@ -230,7 +232,12 @@ class SubtitleCharsetHelper {
                 }
                 zip.closeEntry()
             }
+            archive.checkEnd(paths.size)
         }
+    } catch (failure: EOFException) {
+        throw IncompleteSubtitleZip(failure)
+    } catch (failure: ZipException) {
+        throw IncompleteSubtitleZip(failure)
     }
 
     fun decode(bytes: ByteArray, charset: Charset? = null): String = decodeWithCharset(bytes, charset).text
@@ -407,25 +414,6 @@ class SubtitleCharsetHelper {
                 output.position(written)
                 return Charset.forName("GBK").newDecoder().decode(input, output, true)
             }
-        }
-    }
-
-    private class CompressedLimit(input: InputStream) : FilterInputStream(input) {
-        private var remaining = MAX_EXPANDED
-
-        override fun read(): Int {
-            val result = super.read()
-            if (result >= 0 && --remaining < 0) throw IOException("Subtitle archive exceeds size limit")
-            return result
-        }
-
-        override fun read(bytes: ByteArray, offset: Int, length: Int): Int {
-            val result = super.read(bytes, offset, minOf(length, remaining + 1))
-            if (result > 0) {
-                remaining -= result
-                if (remaining < 0) throw IOException("Subtitle archive exceeds size limit")
-            }
-            return result
         }
     }
 

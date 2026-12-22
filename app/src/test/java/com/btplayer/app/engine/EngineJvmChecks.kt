@@ -183,6 +183,7 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::previewDecodesEntitiesOnceAndSkipsVttCueTags,
             SubtitleCharsetTest()::platformTextKeepsLineBreaksAndUnrecognizedMarkup,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
+            SubtitleCharsetTest()::localZipRequiresTheEndRecordBeforeShowingOrExtractingEpisodes,
             SubtitleCharsetTest()::zipNamesPreferUtf8AndSupportLegacyChineseWithoutChangingContents,
             SubtitleCharsetTest()::zipNamesRejectInvalidUtf8FlagsAndUnsafeTrailingEntries,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,

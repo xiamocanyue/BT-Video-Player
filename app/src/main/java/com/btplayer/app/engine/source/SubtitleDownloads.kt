@@ -3,17 +3,15 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.domain.DownloadedSubtitle
 import com.btplayer.app.domain.SubtitleCandidate
-import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
+import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
+import com.btplayer.app.engine.player.hasZipEnd
 import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.util.zip.ZipEntry
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
@@ -90,25 +88,6 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
                 Files.deleteIfExists(temp)
             }
         }
-    }
-
-    // ZipInputStream can finish successfully when the download stops between two entries.
-    // Check the end record and its optional comment before trusting any readable episode.
-    private fun hasZipEnd(bytes: ByteArray): Boolean {
-        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-        val last = bytes.size - ZipEntry.ENDHDR
-        for (end in last downTo maxOf(0, last - 0xffff)) {
-            if (data.getInt(end).toLong() != ZipEntry.ENDSIG) continue
-            val commentSize = data.getShort(end + ZipEntry.ENDCOM).toInt() and 0xffff
-            if (commentSize != last - end) continue
-            val directory = data.getInt(end + ZipEntry.ENDOFF)
-            val size = data.getInt(end + ZipEntry.ENDSIZ)
-            if (directory in ZipEntry.LOCHDR..(end - ZipEntry.CENHDR) &&
-                size in ZipEntry.CENHDR..(end - directory) &&
-                data.getInt(directory).toLong() == ZipEntry.CENSIG
-            ) return true
-        }
-        return false
     }
 
     private fun validate(bytes: ByteArray, fileName: String, hint: String?): String {

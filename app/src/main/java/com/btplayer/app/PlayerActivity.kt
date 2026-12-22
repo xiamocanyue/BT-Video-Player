@@ -35,6 +35,7 @@ import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.engine.player.AspectMode
+import com.btplayer.app.engine.player.IncompleteSubtitleZip
 import com.btplayer.app.engine.player.PlaybackEngine
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
@@ -154,6 +155,8 @@ class PlayerActivity : ComponentActivity() {
                         throw cancelled
                     } catch (_: UnsupportedSubtitleArchive) {
                         Toast.makeText(this@PlayerActivity, UnsupportedSubtitleArchive.MESSAGE, Toast.LENGTH_LONG).show()
+                    } catch (error: IncompleteSubtitleZip) {
+                        Toast.makeText(this@PlayerActivity, error.message, Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
                         val message = when {
                             entry != null -> "无法读取所选条目，请重新打开 ZIP 字幕包"
