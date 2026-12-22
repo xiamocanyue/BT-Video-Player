@@ -27,6 +27,7 @@ import com.btplayer.app.domain.SubscriptionPreview
 import com.btplayer.app.engine.source.normalizeWorkCode
 import com.btplayer.app.engine.source.searchWorkCode
 import com.btplayer.app.engine.source.clearSourceCovers
+import com.btplayer.app.engine.source.SubtitleLibrary
 import com.btplayer.app.ui.detail.MediaLookup
 import com.btplayer.app.ui.detail.MediaRouteViewModel
 import com.btplayer.app.ui.detail.ActorRouteViewModel
@@ -76,6 +77,9 @@ internal sealed interface PendingParse {
 class BtPlayerViewModel(application: Application) : AndroidViewModel(application) {
     private val container = (application as BtPlayerApp).container
     internal val subtitleProviders get() = container.subtitleSearch.providers
+    internal val subtitleLibrary by lazy {
+        SubtitleLibrary(container.storage, container.torrents, container.subtitleCharsetHelper)
+    }
     internal suspend fun saveSubtitleKey(value: String) = container.settings.setOpenSubtitlesKey(value)
 
     internal suspend fun saveSubtitleAppearance(style: SubtitleAppearance) {
