@@ -199,6 +199,37 @@ internal fun previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified() =
     assertEquals(PreviewSlotStatus.SUCCEEDED, result.finalStates[4].status)
 }
 
+internal fun previewDecoderFailuresRetryOnlyMissingSlots() = runBlocking {
+    for (local in listOf(true, false)) {
+        val plans = (0..4).map { index ->
+            PreviewSlotPlan(index, index * 1_000_000L, 0L, if (local) emptyList() else listOf(index))
+        }
+        var clock = 0L
+        val order = mutableListOf<Int>()
+        val result = runPreviewSlotScheduler(
+            targetCount = 5, slotPlans = plans, cachedIndices = setOf(2),
+            updatePlan = { slots -> check(slots.none { it.slotIndex == 2 }) },
+            readBuffer = { req, _ -> PreviewSlotsBufferState(req, false, false) },
+            onStatesChanged = { states -> check(states[2].status == PreviewSlotStatus.SUCCEEDED) },
+            onReady = {}, awaitMore = { clock += 500L }, nowMs = { clock },
+            decode = { slot ->
+                order.add(slot.slotIndex)
+                clock += 600L // Even if the backoff has elapsed, try untouched ready slots first.
+                when {
+                    slot.slotIndex == 0 -> PreviewSlotOutcome.RetryableError("broken frame")
+                    slot.slotIndex == 3 && order.count { it == 3 } == 1 -> PreviewSlotOutcome.RetryableError("empty frame")
+                    else -> PreviewSlotOutcome.Succeeded()
+                }
+            },
+        )
+        assertEquals(listOf(0, 1, 3, 4, 0, 3), order)
+        assertEquals(listOf(2, 1, 0, 2, 1), result.finalStates.map { it.attempts })
+        check(result.allAttempted && result.terminalFailures == 1)
+        check(result.finalStates.first().status == PreviewSlotStatus.TERMINAL)
+        check(result.finalStates.drop(1).all { it.status == PreviewSlotStatus.SUCCEEDED })
+    }
+}
+
 internal fun previewSlotYieldRetryCapIndependentAndFixedSlotMapping() = runBlocking {
     // Slot 0 yields on unexpected missing piece 99; slots 1 & 2 succeed; slot 0's own retry cap must NOT be reset!
     val plans = listOf(

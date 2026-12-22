@@ -289,39 +289,17 @@ class FramePreviewEngine(
         val ref = run.ticket?.ref
         val durationUs = run.backend?.durationUs ?: run.mediaIndex?.durationMs?.takeIf { it > 0L }?.times(1_000L)
 
-        // Completed local file path: decode all remaining slots directly without BT piece waiting.
-        if (ref == null) {
-            val remaining = (0 until count).filterNot(run.cachedIndices::contains)
-            val states = (0 until count).map { idx ->
-                PreviewSlotState(idx, if (idx in run.cachedIndices) PreviewSlotStatus.SUCCEEDED else PreviewSlotStatus.READY)
-            }.toMutableList()
-            updateState(run.work) { it.copy(slotStates = states.toList()) }
-            for (idx in remaining) {
-                currentCoroutineContext().ensureActive()
-                val reqUs = durationUs?.let { previewSamplePoint(it, idx, count) } ?: (idx * 1_000_000L)
-                states[idx] = states[idx].copy(status = PreviewSlotStatus.DECODING, targetMs = reqUs / 1_000L)
-                updateState(run.work) { it.copy(slotStates = states.toList()) }
-                val outcome = decodeSlot(run, PreviewSlotPlan(idx, reqUs, 0L, emptyList()))
-                states[idx] = states[idx].copy(
-                    status = if (outcome is PreviewSlotOutcome.Succeeded) PreviewSlotStatus.SUCCEEDED else PreviewSlotStatus.TERMINAL,
-                )
-                updateState(run.work) { it.copy(slotStates = states.toList()) }
+        // A verified local payload has no piece dependencies, but needs the same per-slot retries.
+        val slotPlans = if (ref == null) {
+            (0 until count).filterNot(run.cachedIndices::contains).map { index ->
+                val time = durationUs?.let { previewSamplePoint(it, index, count) } ?: index * 1_000_000L
+                PreviewSlotPlan(index, time, 0L, emptyList())
             }
-            val frames = run.work.frameCount.get()
-            if (previewSamplesComplete(frames, count, allAttempted = true, run.frameError != null, run.missedFrames, false)) {
-                run.reason = PreviewEndReason.COMPLETE
-            }
-            if (frames == 0) throw run.frameError ?: IOException("The system decoder returned no frames")
-            return
-        }
-
-        // BT range path: build exact keyframe slot plans (or proportional fallback) and run ready-order state machine.
-        val pieceLen = run.pieceLengthBytes.toInt().coerceAtLeast(1)
-        val slotPlans = planPreviewSlots(
+        } else planPreviewSlots(
             count = count,
             fileOffset = run.fileOffsetBytes,
             fileSize = ref.sizeBytes,
-            pieceLength = pieceLen,
+            pieceLength = run.pieceLengthBytes.toInt().coerceAtLeast(1),
             durationUs = durationUs,
             mediaIndex = run.mediaIndex,
             cachedIndices = run.cachedIndices,
@@ -340,16 +318,21 @@ class FramePreviewEngine(
             targetCount = count,
             slotPlans = slotPlans,
             cachedIndices = run.cachedIndices,
-            updatePlan = { active -> coordinator.planPreviewSlots(ref, active) },
+            updatePlan = { active -> if (ref != null) coordinator.planPreviewSlots(ref, active) },
             readBuffer = { requiredPieces, publish ->
-                val buffer = coordinator.previewBufferState(ref, pieces = requiredPieces)
-                if (publish) publishBuffer(run.work, buffer)
-                PreviewSlotsBufferState(buffer.verifiedPieces, buffer.budgetExhausted, buffer.waitingForPlan)
+                if (ref == null) PreviewSlotsBufferState(emptySet(), false, false) else {
+                    val buffer = coordinator.previewBufferState(ref, pieces = requiredPieces)
+                    if (publish) publishBuffer(run.work, buffer)
+                    PreviewSlotsBufferState(buffer.verifiedPieces, buffer.budgetExhausted, buffer.waitingForPlan)
+                }
             },
             onStatesChanged = { states -> updateState(run.work) { it.copy(slotStates = states) } },
             onReady = { showDecoding(run.work) },
             awaitMore = {
-                updateState(run.work) { it.copy(statusHint = "正在缓冲剩余采样分片…", waitingForData = true) }
+                updateState(run.work) {
+                    if (ref == null) it.copy(statusHint = "正在重试未出图的位置…")
+                    else it.copy(statusHint = "正在缓冲剩余采样分片…", waitingForData = true)
+                }
                 delay(POLL_MS)
             },
             decode = { slot -> decodeSlot(run, slot) },
@@ -358,10 +341,10 @@ class FramePreviewEngine(
 
         if (result.budgetExhausted) run.reason = PreviewEndReason.BYTE_BUDGET
         val frames = run.work.frameCount.get()
-        if (frames == count || (result.allAttempted && frames > 0 && result.terminalFailures == 0 &&
-                run.frameError == null && run.missedFrames == 0)
-        ) {
+        if (frames == count || (result.allAttempted && frames > 0 && result.terminalFailures == 0)) {
             run.reason = PreviewEndReason.COMPLETE
+        } else if (!result.budgetExhausted && result.terminalFailures > 0 && run.frameError != null) {
+            run.reason = PreviewEndReason.ERROR
         }
         if (frames == 0 && run.reason != PreviewEndReason.BYTE_BUDGET) {
             throw run.frameError ?: IOException("The system decoder returned no frames")
@@ -379,11 +362,9 @@ class FramePreviewEngine(
             val slotDeadlineNs = minOf(run.deadline, System.nanoTime() + SLOT_READ_BUDGET_NS)
             source.beginSlotRead(slotDeadlineNs)
         }
-        var abortedByYield = false
         val frame = try {
             decoder.frameAt(slot.requestUs)
         } catch (yield: PreviewSlotYieldException) {
-            abortedByYield = true
             val actual = source?.snapshotSlotActualPieces().orEmpty()
             val missing = (yield.missingPieces + source?.snapshotSlotMissingPieces().orEmpty()).distinct()
             recordSlotTelemetry(run, slot, actual, yielded = true, published = false)
@@ -400,7 +381,6 @@ class FramePreviewEngine(
             val missing = source?.snapshotSlotMissingPieces().orEmpty()
             val actual = source?.snapshotSlotActualPieces().orEmpty()
             if (missing.isNotEmpty() || source?.slotYielded == true) {
-                abortedByYield = true
                 // Platform MediaMetadataRetriever may wrap our IOException into a generic RuntimeException.
                 recordSlotTelemetry(run, slot, actual, yielded = true, published = false)
                 DiagnosticLog.i("BtPreview", "Slot yield(wrapped) index=${slot.slotIndex} planned=${slot.plannedPieces} " +
@@ -411,14 +391,11 @@ class FramePreviewEngine(
             run.frameError = error
             val detail = source?.lastReadError ?: DiagnosticLog.errorSummary(error)
             DiagnosticLog.w("BtPreview", "Frame index=${slot.slotIndex} failed · $detail")
-            if (error is UnsupportedPreviewFormat && run.work.frameCount.get() == 0) throw error
             recordSlotTelemetry(run, slot, actual, yielded = false, published = false)
-            if (run.decoderRebuilds < MAX_DECODER_REBUILDS && source != null) {
-                maybeRebuildDecoder(run)
-                return PreviewSlotOutcome.RetryableError(detail, actual)
-            }
-            run.missedFrames++
-            return PreviewSlotOutcome.TerminalError(detail, actual)
+            // A retriever can reject one HEVC keyframe after opening the video successfully.
+            // Keep the diagnostic for the zero-frame case, but let other slots decode.
+            if (error !is UnsupportedPreviewFormat) maybeRebuildDecoder(run)
+            return PreviewSlotOutcome.RetryableError(detail, actual)
         } finally {
             source?.endSlotRead(run.deadline)
         }
@@ -431,9 +408,9 @@ class FramePreviewEngine(
                 maybeRebuildDecoder(run)
                 return PreviewSlotOutcome.YieldedMissing(missing, actual)
             }
-            run.missedFrames++
+            if (run.frameError == null) run.frameError = IOException("Decoder returned null frame")
             recordSlotTelemetry(run, slot, actual, yielded = false, published = false)
-            return PreviewSlotOutcome.TerminalError("Decoder returned null frame", actual)
+            return PreviewSlotOutcome.RetryableError("Decoder returned null frame", actual)
         }
 
         val actual = source?.snapshotSlotActualPieces().orEmpty()
@@ -453,7 +430,6 @@ class FramePreviewEngine(
             return PreviewSlotOutcome.Succeeded(actual)
         } finally {
             frame.bitmap.recycle()
-            if (abortedByYield) maybeRebuildDecoder(run)
         }
     }
 
@@ -514,14 +490,23 @@ class FramePreviewEngine(
         if (source.isClosed || run.work.cancelRequested || run.decoderRebuilds >= MAX_DECODER_REBUILDS) return
         run.decoderRebuilds++
         DiagnosticLog.i("BtPreview", "Rebuilding preview decoder attempt=${run.decoderRebuilds}")
+        // Keep the current decoder usable if opening its replacement hits another missing piece.
+        val previous = run.backend
+        var fresh: PreviewBackend? = null
         try {
-            run.backend?.close()
-        } catch (_: Exception) {
+            fresh = backendFactory()
+            source.setReadDeadline(minOf(run.deadline, System.nanoTime() + SLOT_READ_BUDGET_NS))
+            fresh.open(source)
+            run.backend = fresh
+        } catch (error: Exception) {
+            runCatching { fresh?.close() }
+            if (isReadCancellation(error, source.isClosed || run.work.cancelRequested)) throw error
+            DiagnosticLog.w("BtPreview", "Decoder rebuild failed · ${DiagnosticLog.errorSummary(error)}")
+            return
+        } finally {
+            source.setReadDeadline(run.deadline)
         }
-        val fresh = backendFactory()
-        source.setReadDeadline(run.deadline)
-        fresh.open(source)
-        run.backend = fresh
+        runCatching { previous?.close() }
     }
 
     private suspend fun finishFailure(run: PreviewRun, error: Exception) {
@@ -766,7 +751,6 @@ class FramePreviewEngine(
         var frameDirectory: File? = null
         var cacheHit = false
         var extension = ""
-        var missedFrames = 0
         var mediaIndex: ContainerMediaIndex? = null
         var fileOffsetBytes: Long = 0L
         var pieceLengthBytes: Long = 0L

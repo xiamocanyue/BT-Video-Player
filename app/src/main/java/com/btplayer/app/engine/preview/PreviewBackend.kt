@@ -38,10 +38,19 @@ class PlatformPreviewBackend : PreviewBackend {
     override var durationUs: Long? = null
         private set
 
-    override fun open(source: PreviewDataSource) = open(
-        setRetrieverSource = { retriever.setDataSource(source) },
-        setExtractorSource = { it.setDataSource(source) },
-    )
+    override fun open(source: PreviewDataSource) {
+        // Android may close a decoder's data source on release. The preview job owns the shared range input.
+        val input = object : MediaDataSource() {
+            override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int) =
+                source.readAt(position, buffer, offset, size)
+            override fun getSize() = source.size
+            override fun close() = Unit
+        }
+        open(
+            setRetrieverSource = { retriever.setDataSource(input) },
+            setExtractorSource = { it.setDataSource(input) },
+        )
+    }
 
     override fun open(file: File) = open(
         setRetrieverSource = { retriever.setDataSource(file.absolutePath) },

@@ -316,7 +316,7 @@ fun PreviewFramesScreen(
                         }
                         if (canRetry) {
                             CompactPillButton(
-                                label = "重试预览",
+                                label = if (frames.isEmpty()) "重试预览" else "重试缺失画面",
                                 icon = Icons.Outlined.Refresh,
                                 primary = !canRelax && !isUnsupportedFormat,
                                 onClick = onRetryPreview,
@@ -549,6 +549,7 @@ private fun statusText(state: PreviewState, count: Int, target: Int): String = w
         PreviewEndReason.DEADLINE,
         PreviewEndReason.PIECE_UNAVAILABLE -> "$count/$target · 节点长时间无新分片，可重试或直接播放"
         PreviewEndReason.CANCELLED -> "$count/$target · 已取消预览"
-        PreviewEndReason.ERROR, null -> "$count/$target · 预览结束"
+        PreviewEndReason.ERROR -> "$count/$target · 部分画面提取失败，已保留成功画面"
+        null -> "$count/$target · 预览结束"
     }
 }
