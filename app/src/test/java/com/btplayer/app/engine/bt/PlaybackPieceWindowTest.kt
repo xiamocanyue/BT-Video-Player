@@ -213,6 +213,56 @@ class PlaybackPieceWindowTest {
         check(deadlines.isEmpty())
     }
 
+    fun playbackIgnoresPreviewReadsAndRollingPlansUntilTheLastSessionCloses() {
+        val scheduler = PieceScheduler(MIB)
+        val deadlines = mutableMapOf<Int, Int>()
+        val changes = mutableListOf<Int>()
+        var preferred = emptySet<Int>()
+        fun apply() {
+            changes.clear()
+            scheduler.apply(true, false, { false }, { _, pieces, _ -> preferred = pieces }, { piece, delay ->
+                changes.add(piece)
+                if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay
+            })
+        }
+        scheduler.registerPreview(3L, null, Long.MAX_VALUE)
+        scheduler.planPreview(3L, mapOf(90 to MIB))
+        apply()
+        check(90 in deadlines && scheduler.previewWaitingForPlan(3L))
+        val charged = scheduler.previewChargedBytes(3L)
+        scheduler.openPlayback(1L, 0, 100, emptyList())
+        scheduler.openPlayback(2L, 0, 100, emptyList())
+        scheduler.observePlaybackRead(2L, 10, 0, PieceUse.PLAYBACK, 1_000_000)
+        apply()
+        check(90 !in deadlines && 90 !in preferred && !scheduler.previewWaitingForPlan(3L))
+        check(deadlines.getValue(11) > 0)
+        val before = deadlines.toMap()
+        val playbackPieces = preferred.toSet()
+        scheduler.planPreviewSlots(3L, listOf(PreviewSlotPlan(0, 0, 0, listOf(80)))) { MIB }
+        // Simulate a preview HTTP response still draining while its owner is being revoked.
+        TorrentReadRef(TorrentFileRef("demo", 0), 101L * MIB, 4, 1, Job(), probeBudgetId = 3, release = {}).use { ref ->
+            val overlap = PieceWaiter(ref, PieceUse.PREVIEW, 0, null, 11L * MIB, 1)
+            overlap.key = PieceKey("demo", 1, 11)
+            val rejected = runCatching { scheduler.demand(overlap, MIB, false) }.exceptionOrNull()
+            check(rejected is PreviewBlockedByPlayback)
+            scheduler.closeRef(1L)
+            apply()
+            check(changes.isEmpty())
+            assertEquals(before, deadlines)
+            assertEquals(playbackPieces, preferred)
+            assertEquals(setOf(PieceUse.PLAYBACK), scheduler.focusUses)
+            assertEquals(charged, scheduler.previewChargedBytes(3L))
+        }
+        scheduler.closeRef(3L)
+        scheduler.closeRef(2L)
+        apply()
+        check(deadlines.isEmpty())
+        scheduler.registerPreview(5L, null, Long.MAX_VALUE)
+        scheduler.planPreview(5L, mapOf(80 to MIB))
+        apply()
+        assertEquals(setOf(80), deadlines.keys)
+    }
+
     fun rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll() {
         val scheduler = PieceScheduler(MIB)
         scheduler.registerPreview(1L, null, Long.MAX_VALUE)
