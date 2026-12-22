@@ -14,11 +14,12 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.engine.source.OPEN_SUBTITLES
+import com.btplayer.app.engine.source.SubtitleLibrary
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.player.SubtitleAppearanceDialog
 import com.btplayer.app.ui.theme.LocalBtPalette
 
-private enum class SubtitlePage { OVERVIEW, APPEARANCE, SOURCES }
+private enum class SubtitlePage { OVERVIEW, APPEARANCE, SOURCES, DOWNLOADS }
 
 internal fun SubtitleAppearance.styleSummary(): String =
     listOf(color.label, position.label, if (darkBackground) "半透明黑底" else "无底色").joinToString(" · ")
@@ -34,6 +35,7 @@ internal fun sourceSummary(providers: Map<String, String>): String = when {
 internal fun SubtitleManagementDialog(
     appearance: SubtitleAppearance,
     preference: BtSubtitlePreference,
+    library: SubtitleLibrary,
     providers: Map<String, String>,
     saveAppearance: suspend (SubtitleAppearance) -> Unit,
     selectPreference: (BtSubtitlePreference) -> Unit,
@@ -46,6 +48,7 @@ internal fun SubtitleManagementDialog(
     when (page) {
         SubtitlePage.APPEARANCE -> SubtitleAppearanceDialog(appearance, saveAppearance) { page = SubtitlePage.OVERVIEW }
         SubtitlePage.SOURCES -> SubtitleSourcesDialog(providers, saveKey) { page = SubtitlePage.OVERVIEW }
+        SubtitlePage.DOWNLOADS -> SubtitleLibraryDialog(library) { page = SubtitlePage.OVERVIEW }
         SubtitlePage.OVERVIEW -> AlertDialog(
             onDismissRequest = dismiss,
             containerColor = palette.cardSurface,
@@ -53,6 +56,8 @@ internal fun SubtitleManagementDialog(
             text = {
                 Column(Modifier.fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     SubtitleOption("字幕样式", appearance.styleSummary()) { page = SubtitlePage.APPEARANCE }
+                    HorizontalDivider(color = palette.hairline)
+                    SubtitleOption("已下载字幕", "查看占用空间，按视频或单个文件删除") { page = SubtitlePage.DOWNLOADS }
                     HorizontalDivider(color = palette.hairline)
                     Text("BT 同名字幕优先语言", style = MaterialTheme.typography.titleSmall)
                     FlowRow(

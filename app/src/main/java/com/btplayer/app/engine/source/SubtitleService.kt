@@ -81,7 +81,7 @@ internal class SubtitleService(
 
     override suspend fun removeDownload(mediaKey: String, item: DownloadedSubtitle) = withContext(Dispatchers.IO) {
         val key = PlaybackMediaKey.parse(mediaKey) ?: return@withContext false
-        downloading.withLock { files.remove(directory(key), item) }
+        downloading.withLock { btSubtitleWrites.withLock { files.remove(directory(key), item) } }
     }
 
     override suspend fun fetch(candidate: SubtitleCandidate, mediaKey: String) = attempt {
@@ -103,9 +103,7 @@ internal class SubtitleService(
             // Do not delay task removal during network I/O or ZIP validation. Once validated,
             // recheck ownership and commit under the same lock as removal of the task directory.
             val pending = files.prepare(candidate, response.body, response.url.pathSegments.last())
-            if (key is PlaybackMediaKey.Bt) {
-                btSubtitleWrites.withLock { pending.save(directory(key)) }
-            } else pending.save(directory(key))
+            btSubtitleWrites.withLock { pending.save(directory(key)) }
         }
     }
 

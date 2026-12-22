@@ -360,6 +360,7 @@ fun BtPlayerRoot(
                     SubtitleManagementDialog(
                         appearance = settings.subtitleAppearance,
                         preference = settings.btSubtitlePreference,
+                        library = viewModel.subtitleLibrary,
                         providers = providers,
                         saveAppearance = viewModel::saveSubtitleAppearance,
                         selectPreference = { choice -> viewModel.updateSettings { it.copy(btSubtitlePreference = choice) } },

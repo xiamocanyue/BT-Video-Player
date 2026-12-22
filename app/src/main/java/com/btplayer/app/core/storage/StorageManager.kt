@@ -41,7 +41,7 @@ class StorageManager(context: Context, private val snapshots: AtomicSnapshot = A
     private val directoryLock = Any()
 
     // A completed online download must not recreate meta/subtitles after a task is forgotten.
-    // Hold only for the final lookup and write, or for removal of the marked task directory.
+    // Serialize final writes and confirmed removals, including local downloads. Never hold during network I/O.
     internal val btSubtitleWrites = Mutex()
 
     companion object {
@@ -167,15 +167,41 @@ class StorageManager(context: Context, private val snapshots: AtomicSnapshot = A
     suspend fun subtitleDirectory(identity: TorrentStorageIdentity, fileIndex: Int): File =
         withContext(Dispatchers.IO) {
             require(fileIndex >= 0)
-            val dirs = torrentDirectories(identity)
-            val marker = readMarkerFrom(markerFile(dirs)) ?: throw IOException("Missing task marker")
-            checkMarker(marker, identity)
-            child(child(dirs.meta, "subtitles"), fileIndex.toString())
+            child(torrentSubtitleRoot(identity), fileIndex.toString())
         }
+
+    internal fun torrentSubtitleRoot(identity: TorrentStorageIdentity): File =
+        checkedSubtitleRoot(torrentDirectories(identity), identity)
+
+    private fun checkedSubtitleRoot(dirs: TorrentDirectories, identity: TorrentStorageIdentity): File {
+        val marker = readMarkerFrom(markerFile(dirs)) ?: throw IOException("Missing task marker")
+        checkMarker(marker, identity)
+        return child(dirs.meta, "subtitles")
+    }
+
+    internal fun localSubtitleRoot(): File = child(app.filesDir.canonicalFile, "subtitles")
+
+    // Resolve volumes only once per scan. Omit tasks without subtitles, mark unavailable roots as null.
+    internal fun torrentSubtitleRoots(identities: List<TorrentStorageIdentity>): Map<TorrentStorageIdentity, File?> {
+        val volumes = volumeRoots()
+        return buildMap {
+            for (id in identities) {
+                val root = try {
+                    val volume = volumes[id.volumeId] ?: throw IOException("Volume unavailable")
+                    val dirs = torrentDirectories(volume, id.torrentId)
+                    if (Files.notExists(child(dirs.meta, "subtitles").toPath(), NOFOLLOW_LINKS)) continue
+                    checkedSubtitleRoot(dirs, id)
+                } catch (_: IOException) {
+                    null
+                }
+                put(id, root)
+            }
+        }
+    }
 
     suspend fun subtitleDirectory(mediaKey: PlaybackMediaKey): File = withContext(Dispatchers.IO) {
         require(mediaKey !is PlaybackMediaKey.Bt)
-        val root = cachePaths().subtitles
+        val root = localSubtitleRoot()
         createPrivateRoot(root)
         child(root, mediaStorageKey(mediaKey))
     }
@@ -290,7 +316,7 @@ class StorageManager(context: Context, private val snapshots: AtomicSnapshot = A
     }
 
     private fun cachePaths() = ManagedCacheDirectories(
-        child(app.filesDir.canonicalFile, "subtitles"),
+        localSubtitleRoot(),
         child(app.cacheDir.canonicalFile, "previews"),
         child(app.cacheDir.canonicalFile, "covers"),
         child(app.cacheDir.canonicalFile, "share_exports"),
@@ -327,7 +353,7 @@ class StorageManager(context: Context, private val snapshots: AtomicSnapshot = A
         return null
     }
 
-    private fun mediaStorageKey(mediaKey: PlaybackMediaKey): String =
+    internal fun mediaStorageKey(mediaKey: PlaybackMediaKey): String =
         MessageDigest.getInstance("SHA-256").digest(mediaKey.encoded.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 

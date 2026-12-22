@@ -30,6 +30,7 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     private val invalidName = Regex("""[^\p{L}\p{N} ._()\[\]-]+""")
 
     fun list(directory: File): List<DownloadedSubtitle> {
+        if (!Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS)) return emptyList()
         val folder = File(directory, "online")
         if (!Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS)) return emptyList()
         return folder.listFiles().orEmpty().mapNotNull { file ->
@@ -43,6 +44,13 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     fun remove(directory: File, item: DownloadedSubtitle): Boolean {
         val current = list(directory).firstOrNull { it == item } ?: return false
         return Files.deleteIfExists(current.file.toPath())
+    }
+
+    // Caller holds the download write lock. Recheck the entire confirmed set before deleting anything.
+    fun removeAll(directory: File, confirmed: List<DownloadedSubtitle>): Boolean {
+        val current = list(directory)
+        if (current.isEmpty() || current.size != confirmed.size || current.toSet() != confirmed.toSet()) return false
+        return current.all { Files.deleteIfExists(it.file.toPath()) }
     }
 
     // Only inspect matching files on an explicit download. Listing and deleting stay metadata-only.
