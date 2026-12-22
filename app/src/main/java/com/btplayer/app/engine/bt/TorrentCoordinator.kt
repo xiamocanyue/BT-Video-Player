@@ -2984,25 +2984,23 @@ class TorrentCoordinator internal constructor(
 
     private fun sampleTargetDiagnostics(task: Task, nowNs: Long) {
         val scheduler = task.scheduler ?: return
+        val prevSampleNs = task.lastTargetSampleNs
+        val elapsedMs = if (prevSampleNs == 0L) 1_000L else ((nowNs - prevSampleNs) / 1_000_000L).coerceAtLeast(250L)
+        task.lastTargetSampleNs = nowNs
+        // Drain even if the last target just finished and the current window is empty.
+        task.newlyVerifiedTargetBytesPerSec = scheduler.sampleVerifiedTargetBytesPerSec(elapsedMs) {
+            pieceSize(task, it)
+        }
+
         val targets = scheduler.targetPieceSnapshots()
         if (targets.isEmpty() || task.pieceCount <= 0) {
             task.lastTargetPieces = emptyList()
-            task.newlyVerifiedTargetBytesPerSec = 0L
-            task.previousTargetPieceSet = emptySet()
-            task.previousTargetVerifiedSet = emptySet()
+            task.previousPlayableMs = null
+            task.playableDeltaMsPerSec = null
             return
         }
         val targetSet = targets.mapTo(hashSetOf()) { it.first }
         val verifiedNow = targetSet.filterTo(hashSetOf()) { it in 0 until task.pieceCount && task.handle.havePiece(it) }
-        val prevSampleNs = task.lastTargetSampleNs
-        val elapsedMs = if (prevSampleNs == 0L) 1_000L else ((nowNs - prevSampleNs) / 1_000_000L).coerceAtLeast(250L)
-        // Only count newly verified bytes that belong to THIS task's current target pieces (never background tasks).
-        val newlyVerified = verifiedNow.filter { it in task.previousTargetPieceSet && it !in task.previousTargetVerifiedSet }
-        val newlyBytes = newlyVerified.sumOf { pieceSize(task, it).toLong() }
-        task.newlyVerifiedTargetBytesPerSec = (newlyBytes * 1_000L / elapsedMs)
-        task.previousTargetPieceSet = targetSet
-        task.previousTargetVerifiedSet = verifiedNow
-        task.lastTargetSampleNs = nowNs
 
         // Track playable seconds delta per second from active playback ref on this task.
         val activePlayableMs = refs.values.firstOrNull {
@@ -3387,8 +3385,6 @@ class TorrentCoordinator internal constructor(
         var newlyVerifiedTargetBytesPerSec: Long = 0L
         var playableDeltaMsPerSec: Long? = null
         var previousPlayableMs: Long? = null
-        var previousTargetPieceSet: Set<Int> = emptySet()
-        var previousTargetVerifiedSet: Set<Int> = emptySet()
         var lastTargetSampleNs: Long = 0L
         var localWaitCount: Long = 0L
         var readFailureCount: Long = 0L

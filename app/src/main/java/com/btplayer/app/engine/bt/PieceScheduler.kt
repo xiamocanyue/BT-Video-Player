@@ -56,6 +56,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
     private val maxProbePieces = maxOf(2, (4 * 1024 * 1024) / pieceLength)
     private var active = emptyMap<Int, Int>()
     private var prioritized = emptySet<Int>()
+    private val completedTargets = mutableSetOf<Int>()
     private var pieceRoles = emptyMap<Int, PieceTrackRole>()
     private var focusUntilNs: Long? = null
     var focused = false
@@ -263,6 +264,13 @@ internal class PieceScheduler(private val pieceLength: Int) {
         }
     }
 
+    /** Multiple window updates can occur between two diagnostics samples. */
+    fun sampleVerifiedTargetBytesPerSec(elapsedMs: Long, pieceSize: (Int) -> Int): Long {
+        val bytes = completedTargets.sumOf { pieceSize(it).toLong() }
+        completedTargets.clear()
+        return bytes * 1_000L / elapsedMs
+    }
+
     /** Current prioritized/timed target pieces with their track role and deadline, for diagnostics. */
     fun targetPieceSnapshots(): List<Triple<Int, PieceTrackRole, Int?>> =
         prioritized.sorted().map { piece ->
@@ -415,6 +423,16 @@ internal class PieceScheduler(private val pieceLength: Int) {
             val chosen = if (shouldUpdate) rawDelay else prev!!
             if (shouldUpdate) update(piece, chosen)
             committed[piece] = chosen
+        }
+        // A verified piece leaves the window before diagnostics run. A seek can also
+        // drop a target, so only record departures confirmed by the piece snapshot.
+        if (allowNetwork) {
+            for (piece in prioritized) {
+                if (piece in preferred) continue
+                // A scan bound alone does not confirm an individual piece. Only -1
+                // denotes an entirely verified snapshot.
+                if (lastMissingPiece == -1 || (verified[piece] ?: isVerified(piece))) completedTargets.add(piece)
+            }
         }
         active = committed
         prioritized = preferred
