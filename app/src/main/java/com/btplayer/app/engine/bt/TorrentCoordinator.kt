@@ -714,11 +714,13 @@ class TorrentCoordinator internal constructor(
         }
     }
 
+    @JvmOverloads
     internal fun reportPlaybackMetrics(
         file: TorrentFileRef,
         paused: Boolean,
         continuousPlayableMs: Long?,
         blockedOnMissingPiece: Boolean,
+        verifiedToEnd: Boolean = false,
     ) {
         post {
             var changed = false
@@ -726,11 +728,13 @@ class TorrentCoordinator internal constructor(
                 if (!owner.playback || owner.ref.file != file || !owner.ref.lifetime.isActive) continue
                 if (owner.playbackPaused != paused ||
                     owner.continuousPlayableMs != continuousPlayableMs ||
+                    owner.verifiedToEnd != verifiedToEnd ||
                     owner.blockedOnMissingPiece != blockedOnMissingPiece
                 ) {
                     owner.playbackPaused = paused
                     owner.continuousPlayableMs = continuousPlayableMs
                     owner.blockedOnMissingPiece = blockedOnMissingPiece
+                    owner.verifiedToEnd = verifiedToEnd
                     changed = true
                 }
             }
@@ -2453,12 +2457,15 @@ class TorrentCoordinator internal constructor(
             val task = tasks[torrentId]
             val blocked = owner.blockedOnMissingPiece ||
                 (task != null && task.pieceWaits.keys.any { it.ref.probeBudgetId == owner.ref.id })
+            val verifiedFile = owner.ref.sizeBytes > 0L &&
+                task?.fileProgress?.getOrNull(owner.ref.file.fileIndex) == owner.ref.sizeBytes
             BandwidthCoordinator.PlaybackDemandSnapshot(
                 torrentId = torrentId,
                 activeStreaming = task?.scheduler?.hasPlaybackSession == true,
                 paused = owner.playbackPaused,
                 continuousPlayableMs = owner.continuousPlayableMs,
                 blockedOnMissingPiece = blocked,
+                verifiedToEnd = verifiedFile || owner.verifiedToEnd,
             )
         }
         val accessors = tasks.values.filter { !it.deleteRequested && !it.removalPosted && it.handle.isValid }.map { task ->
@@ -3308,6 +3315,7 @@ class TorrentCoordinator internal constructor(
         var playbackPaused: Boolean = false,
         var continuousPlayableMs: Long? = null,
         var blockedOnMissingPiece: Boolean = false,
+        var verifiedToEnd: Boolean = false,
     )
     private data class PlaybackSeekTrace(val generation: Long, val targetMs: Long, var remainingRanges: Int = 4)
     private data class TimedPieceWait(val report: PieceWaitReport, val recordedNs: Long) {

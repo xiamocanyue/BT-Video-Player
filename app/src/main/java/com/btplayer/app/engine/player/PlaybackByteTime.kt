@@ -13,7 +13,11 @@ internal data class ContinuousPlayableResult(
     val audioEndMs: Long?,
     val blockingRole: PieceTrackRole?,
     val blockingPiece: Int?,
-)
+) {
+    fun coversEnd(positionMs: Long, durationMs: Long?): Boolean =
+        !estimated && blockingPiece == null && playableMs != null && durationMs != null &&
+            durationMs > 0 && positionMs in 0L..durationMs && playableMs >= durationMs - positionMs
+}
 
 /**
  * Computes contiguous verified playable duration from [positionMs] using track sample tables and verified bitmap.

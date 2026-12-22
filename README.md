@@ -98,6 +98,10 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
+## BT 播放到片尾时的带宽协调
+
+播放的文件已经全部校验，或精确索引确认剩余音视频都能连续播到片尾时，播放器不会因为剩余时间短而限制其他下载。跳转后如果实际读取仍要等待缺片，会重新优先保障播放。
+
 ## 手机浏览网页
 
 内置浏览器默认按手机宽度排版，支持双指缩放。遇到需要左右滚动的宽表格，可点右上角「⋮」→「查看网页全貌」，再选「使用手机排版」切回。切换无需刷新，选择在本次浏览期间有效。收藏站点和系统浏览器打开也在这个菜单里。
