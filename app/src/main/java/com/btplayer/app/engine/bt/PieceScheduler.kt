@@ -213,7 +213,10 @@ internal class PieceScheduler(private val pieceLength: Int) {
                     if (piece !in charged) {
                         val startup = playbackWindows[id]?.startup.orEmpty()
                         val inStartup = startup.any { piece in it }
-                        val totalLimit = maxProbePieces + maxOf(4, 16 * 1024 * 1024 / pieceLength)
+                        // Located metadata may span more than 16 MiB. Reserve its mapped pieces
+                        // without increasing the independent allowance for arbitrary probe reads.
+                        val startupCount = startup.sumOf { it.last.toLong() - it.first + 1 }
+                        val totalLimit = maxProbePieces + maxOf(4L, 16L * 1024 * 1024 / pieceLength, startupCount)
                         if (charged.size >= totalLimit || (!inStartup && charged.size >= maxProbePieces &&
                                 charged.count { old -> startup.none { old in it } } >= maxProbePieces)
                         ) throw PieceUnavailable("Probe piece budget exhausted", PieceFailure.BUDGET)

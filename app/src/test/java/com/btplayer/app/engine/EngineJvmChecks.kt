@@ -54,6 +54,7 @@ import com.btplayer.app.engine.preview.PreviewFrameCacheTest
 import com.btplayer.app.engine.preview.splitPreviewSamplingPreservesPreviousOutput
 import com.btplayer.app.engine.preview.coverLuminanceHasPicture
 import com.btplayer.app.engine.player.containerIndexHandlesTwoEntryElstSampleAAndFallbacks
+import com.btplayer.app.engine.player.largeTailMoovUsesBoundedReadsAndExactOffsets
 import com.btplayer.app.engine.player.continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek
 import com.btplayer.app.engine.player.offsetAtInvertsTimeInterpolation
 import com.btplayer.app.engine.player.playbackInterpolationIsMonotonic
@@ -218,6 +219,7 @@ object EngineJvmChecks {
             PlatformSrtTest()::switchingAtTheSamePositionAndLateImportsRespectSelection,
             PlatformSrtTest()::replacementKeepsThePreviousCueAndFileOnFailure,
             ::containerIndexHandlesTwoEntryElstSampleAAndFallbacks,
+            ::largeTailMoovUsesBoundedReadsAndExactOffsets,
             ::continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek,
             ::previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified,
             ::previewSlotYieldRetryCapIndependentAndFixedSlotMapping,
