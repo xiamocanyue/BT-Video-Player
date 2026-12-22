@@ -580,14 +580,20 @@ internal fun SiteCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    text = site.name,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.inkPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Text(
+                        text = site.name,
+                        modifier = Modifier.weight(1f, fill = false),
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.inkPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isPublicDhtHost(host)) {
+                        Text("公开 DHT", color = palette.accent, fontSize = 10.sp, maxLines = 1)
+                    }
+                }
                 Text(
                     text = host.ifBlank { site.category.label },
                     fontSize = 11.sp,

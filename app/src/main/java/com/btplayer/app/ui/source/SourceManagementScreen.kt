@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.core.diagnostics.CrashLog
 import com.btplayer.app.core.model.SourceOriginKind
+import com.btplayer.app.core.model.SourceRuleSummary
 import com.btplayer.app.domain.*
 import com.btplayer.app.ui.browser.BrowserActivity
 import com.btplayer.app.ui.components.*
@@ -33,6 +34,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.launch
 
 private sealed interface CatalogDialog {
+    data object Types : CatalogDialog
     data object Subscription : CatalogDialog
     data class Review(val preview: SubscriptionPreview) : CatalogDialog
     data class Override(val source: SourceSummary) : CatalogDialog
@@ -100,7 +102,9 @@ internal fun SourceManagementScreen(
     }
 
     Column(Modifier.fillMaxSize().background(LocalBtPalette.current.windowBg).statusBarsPadding()) {
-        SourcePageHeader("源规则管理", onBack)
+        SourcePageHeader("源规则管理", onBack) {
+            TextButton(onClick = { dialog = CatalogDialog.Types }, enabled = !busy) { Text("类型说明") }
+        }
         LazyColumn(
             Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(16.dp),
@@ -191,6 +195,18 @@ internal fun SourceManagementScreen(
     val inlineError = operationError?.let { "${it.description()} · 可重试或取消" }
     when (val active = dialog) {
         null -> Unit
+        CatalogDialog.Types -> AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("搜索源类型") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("综合磁力适合按片名或关键词搜索。番号站适合按作品编号搜索，动漫站适合查找番剧和动画。")
+                    Text("BT4G 和 BTDig 是公开 DHT 搜索站点，在搜索页点站名直达，不参与内置规则的聚合搜索。")
+                    Text("这两个站点的公开搜索无需登录。频繁访问可能触发人机验证或 IP 限流，可稍后重试。")
+                }
+            },
+            confirmButton = { TextButton(onClick = dismiss) { Text("知道了") } },
+        )
         CatalogDialog.Subscription -> AddressDialog(
             "添加规则订阅", "订阅地址", "", "预览订阅", busy, inlineError, dismiss,
         ) { address -> run {
@@ -317,7 +333,7 @@ private fun SourceCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(source.name, style = MaterialTheme.typography.titleMedium)
-                val summary = sourceCategoryLabels(source.capabilities) + listOf(origin, rule.activeRevision, health) +
+                val summary = sourceCategoryLabels(source.capabilities, rule) + listOf(origin, rule.activeRevision, health) +
                     listOfNotNull("已切换镜像".takeIf { source.mirrorDegraded })
                 Text(summary.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
             }
@@ -455,9 +471,21 @@ internal fun SourceLicensesScreen(sources: List<SourceSummary>, onBack: () -> Un
 internal fun alternativeRuleOrigin(source: SourceSummary): SourceOriginKind? =
     source.availableRuleOrigins.firstOrNull { it != source.rule.originKind }
 
-internal fun sourceCategoryLabels(capabilities: SourceCapabilities): List<String> = buildList {
+internal fun sourceCategoryLabels(
+    capabilities: SourceCapabilities,
+    rule: SourceRuleSummary? = null,
+): List<String> = buildList {
     if (capabilities.search || capabilities.detail || capabilities.actorSearch || capabilities.actorWorks) add("资料站")
-    if (capabilities.magnetSearch) add("磁力站")
+    if (capabilities.magnetSearch) {
+        // A subscription can replace a builtin with the same ID and different content.
+        val builtin = rule?.takeIf { it.originKind == SourceOriginKind.BUILTIN }?.sourceId
+        add(when (builtin) {
+            "btplayer/knaben", "jackett/1337x", "jackett/thepiratebay", "jackett/torrentkitty" -> "综合磁力"
+            "jackett/sukebeinyaasi", "jackett/u3c3", "jackett/xxxclub" -> "番号"
+            "jackett/dmhy", "jackett/mikan", "jackett/nyaasi" -> "动漫"
+            else -> "磁力站"
+        })
+    }
     if (capabilities.subtitleSearch) add("字幕源")
 }
 

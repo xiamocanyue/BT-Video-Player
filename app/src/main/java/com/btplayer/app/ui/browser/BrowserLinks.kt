@@ -76,6 +76,8 @@ internal fun browserDestination(raw: String, site: SearchSiteTemplate? = null): 
     return BrowserDestination(url, text)
 }
 
+internal fun isPublicDhtHost(host: String): Boolean = host == "bt4gprx.com" || host == "btdig.com"
+
 internal fun browserTemplateOrOrigin(template: String, query: String): HttpUrl? {
     val trimmed = query.trim()
     if (trimmed.isNotEmpty()) return browserTemplate(template, trimmed)
