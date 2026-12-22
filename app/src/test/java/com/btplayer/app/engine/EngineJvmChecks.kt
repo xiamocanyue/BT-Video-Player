@@ -6,6 +6,7 @@ import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWind
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlatformSrtTest
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
+import com.btplayer.app.engine.player.MpvOptionsTest
 import com.btplayer.app.engine.player.SecondarySubtitleTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.BtSubtitlesTest
@@ -209,6 +210,9 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::repeatedDocumentsRefreshOnlyTheirOwnTrack,
             SubtitleCharsetTest()::missingDocumentUrisDoNotGroupUnrelatedTracks,
             SubtitleCharsetTest()::replacementRollsBackAndRejectsStaleDrafts,
+            MpvOptionsTest()::subtitleSlidersOnlyWriteChangedPropertiesAndNeverLogSpeed,
+            MpvOptionsTest()::playbackLogCoalescesBurstsAndReportsTheLastValue,
+            MpvOptionsTest()::reloadAndPartialFailureReplayAllPlaybackOptions,
             SecondarySubtitleTest()::secondaryPositionClearsTheToolbarAndResetsWhenHidden,
             SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
             SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
