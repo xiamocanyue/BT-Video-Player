@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 
 internal enum class SubtitleEncoding(val label: String) {
     AUTO("自动识别"), UTF8("UTF-8"), GB18030("GB18030"), GBK("GBK"), BIG5("Big5"),
-    UTF16LE("UTF-16LE"), UTF16BE("UTF-16BE");
+    UTF16LE("UTF-16LE"), UTF16BE("UTF-16BE"), WINDOWS_1252("Windows-1252");
 
     fun charsetOrNull(): Charset? = if (this == AUTO) null else Charset.forName(label)
 }
@@ -152,7 +152,31 @@ class SubtitleCharsetHelper {
         }
         if (best != null) return best
         val gbk = Charset.forName("GBK")
-        return DecodedSubtitle(strict(bytes, gbk).also(::checkText), gbk)
+        return try {
+            DecodedSubtitle(strict(bytes, gbk).also(::checkText), gbk)
+        } catch (failure: CharacterCodingException) {
+            // A single-byte charset accepts almost anything. Only fall back after all other
+            // decoders fail and a Western letter or punctuation mark touches a Latin word.
+            val western = Charset.forName("windows-1252")
+            val text = decodeOrNull(bytes, western) ?: throw failure
+            if (!hasWesternText(text)) throw failure
+            DecodedSubtitle(text, western)
+        }
+    }
+
+    private fun hasWesternText(text: String): Boolean {
+        fun Char?.asciiLetter() = this != null && (this in 'a'..'z' || this in 'A'..'Z')
+        val punctuation = "‘’“”–—…"
+        // A truncated multibyte run after an ASCII word can look like "HelloÄãº".
+        // Count isolated accents and smart punctuation, including an accent next to a quote.
+        fun Char?.boundary() = this == null || code < 128 || this in punctuation
+        return text.indices.any { i ->
+            val c = text[i]
+            if (c.code < 128 || !(c.isLetter() || c in punctuation)) return@any false
+            val before = text.getOrNull(i - 1)
+            val after = text.getOrNull(i + 1)
+            (before.asciiLetter() && after.boundary()) || (after.asciiLetter() && before.boundary())
+        }
     }
 
     // GBK pairs can form legal two-byte UTF-8. Reconsider UTF-8 only if adjacent letters

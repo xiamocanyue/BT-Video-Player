@@ -32,6 +32,38 @@ class SubtitleServiceTest {
         }
     """
 
+    private fun Fixture.serveSrt(payload: () -> ByteArray) {
+        respond = { request, response ->
+            val body = if (request.url.encodedPath == "/strapi/api/search/download/id_1") {
+                """{"download_url":"/uploads/demo.srt"}""".toResponseBody()
+            } else payload().toResponseBody()
+            response.body(body).build()
+        }
+    }
+
+    fun westernDownloadPreservesBytesForOfflineReplay() = test { api ->
+        val text = cue.replace("片尾", "“Café” — déjà vu!")
+        val bytes = text.toByteArray(charset("windows-1252"))
+        serveSrt { bytes }
+        val candidate = sample.copy(languageCode = "fr")
+        val file = (api.fetch(candidate, key) as SourceResult.Success).value
+        check(file.readBytes().contentEquals(bytes))
+        check(SubtitleCharsetHelper().decode(file.readBytes()) == text)
+        respond = { _, _ -> error("Offline replay should not use the network") }
+        check((api.fetch(candidate, key) as SourceResult.Success).value == file)
+    }
+
+    fun truncatedChineseDownloadIsNotCachedAsWesternText() = test { api ->
+        val complete = cue.replace("片尾", "Hello你好").trimEnd().toByteArray(charset("GBK"))
+        var payload = complete.copyOf(complete.size - 1)
+        serveSrt { payload }
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(api.downloaded(key).isEmpty())
+        payload = complete
+        val retry = (api.fetch(sample, key) as SourceResult.Success).value
+        check(retry.readBytes().contentEquals(complete))
+    }
+
     private class Fixture {
         val requests = mutableListOf<Request>()
         var respond: (Request, Response.Builder) -> Response = { _, response -> response.code(404).build() }

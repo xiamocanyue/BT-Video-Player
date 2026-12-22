@@ -13,6 +13,43 @@ import kotlinx.coroutines.runBlocking
 
 class SubtitleCharsetTest {
     private val helper = SubtitleCharsetHelper()
+
+    fun westernSubtitlesSupportFallbackAndExplicitCorrection() = runBlocking {
+        val western = charset("windows-1252")
+        val text = cue("“Café” — déjà vu!")
+        val bytes = text.toByteArray(western)
+        val decoded = helper.decodeWithCharset(bytes)
+        assertEquals(western, decoded.charset)
+        assertEquals(text, decoded.text)
+        assertEquals("“Café” — déjà vu!", subtitlePreview(decoded.text))
+        val ambiguous = cue("François").toByteArray(western)
+        assertEquals(charset("GB18030"), helper.decodeWithCharset(ambiguous).charset)
+        val source = SubtitleSource("sample.srt", ambiguous)
+        val draft = SubtitleDraft(SubtitleSession(), Uri.EMPTY, source, null, helper)
+        assertThrows<IOException> { helper.decode(byteArrayOf(-17, -69, -65) + bytes) }
+        assertThrows<IOException> { helper.decode(bytes + 0.toByte()) }
+        assertThrows<IOException> { helper.decode(byteArrayOf(-1)) }
+        assertEquals(cue("François"), draft.decode(SubtitleEncoding.WINDOWS_1252).text)
+    }
+
+    fun westernFallbackRequiresMoreThanAnAdjacentMultibyteRun() {
+        val western = charset("windows-1252")
+        for ((line, cs) in listOf("Hello你好" to charset("GBK"), "ABC世界" to Charsets.UTF_8)) {
+            val original = cue(line).trimEnd().toByteArray(cs)
+            val truncated = original.copyOf(original.size - 1)
+            assertThrows<IOException> { helper.decode(truncated) }
+            assertThrows<IOException> { helper.decode(truncated + "\r\n".encodeToByteArray()) }
+            assertEquals(String(truncated, western), helper.decode(truncated, western))
+        }
+        // A standalone dash forces the legacy multibyte decoders to fail without supplying
+        // an ASCII neighbour of its own. The word must supply the evidence for the fallback.
+        for (line in listOf("Café", "“Été”", "¿Qué tal?", "It’s fine!")) {
+            val text = cue("— $line")
+            val bytes = text.toByteArray(western)
+            assertEquals(text, helper.decode(bytes))
+        }
+    }
+
     private fun cue(text: String) = "1\r\n00:00:01,000 --> 00:00:03,000\r\n$text\r\n\r\n"
 
     fun ambiguousGbkIsNotMistakenForMixedScriptUtf8() {
@@ -49,7 +86,8 @@ class SubtitleCharsetTest {
         }
         for (encoding in SubtitleEncoding.entries) {
             val cs = encoding.charsetOrNull() ?: Charsets.UTF_8
-            assertEquals(cue("你好"), helper.decode(cue("你好").toByteArray(cs), cs))
+            val sample = cue(if (encoding == SubtitleEncoding.WINDOWS_1252) "ça va ?" else "你好")
+            assertEquals(sample, helper.decode(sample.toByteArray(cs), cs))
         }
         assertThrows<IOException> { helper.decode(byteArrayOf(-1, -1), Charsets.UTF_8) }
         assertThrows<IOException> { helper.decode(byteArrayOf(0, 1, 2), Charsets.UTF_8) }

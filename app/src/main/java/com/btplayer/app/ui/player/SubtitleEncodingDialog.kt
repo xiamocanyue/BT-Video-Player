@@ -97,7 +97,7 @@ internal fun SubtitleEncodingDialog(
                         })
                     }
                 }
-                Text("简体中文可试 GBK 或 GB18030，繁体中文可试 Big5。", color = palette.inkMuted,
+                Text("简体中文可试 GBK 或 GB18030，繁体中文可试 Big5。西欧语言可试 Windows-1252。", color = palette.inkMuted,
                     style = MaterialTheme.typography.bodySmall)
             }
         },
