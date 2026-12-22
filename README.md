@@ -173,7 +173,9 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 - 升级后会清除已停用字幕服务的旧密钥。已下载的字幕仍可离线加载。
 - 可在「源规则与域名」中启用 [字幕订阅规则](docs/archive/PHASE2_WORK.md#在线字幕搜索与下载)。
 
-支持 SRT、VTT、ASS、SSA 和 ZIP，系统播放器回退模式仅支持 SRT。下载体小于 8 MiB，单文件最多 4 MiB，ZIP 最多 128 项、解压总量最多 16 MiB。不支持 RAR、7z。
+系统播放器只能加载 SRT 或含 SRT 的 ZIP。搜索到 ASS、SSA 或 VTT 时，点「仅下载」可保存原件。在「已下载」中，这些文件会标注「系统播放器不支持」，仍可删除。若字幕源标错格式，下载后会按实际文件判断能否加载。
+
+支持 SRT、VTT、ASS、SSA 和 ZIP。下载体小于 8 MiB，单文件最多 4 MiB，ZIP 最多 128 项、解压总量最多 16 MiB。不支持 RAR、7z。
 
 ---
 

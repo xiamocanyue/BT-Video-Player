@@ -196,6 +196,7 @@ class PlayerActivity : ComponentActivity() {
                         initialTab = tab,
                         mediaKey = target.mediaKey.encoded,
                         api = container.subtitleSearch,
+                        platformPlayer = platformPlayer,
                         durationMs = playbackState.durationMs,
                         load = { file ->
                             val draft = container.playerController.prepareSubtitle(

@@ -71,6 +71,7 @@ import com.btplayer.app.ui.player.subtitleLabelsKeepLongSelectionKeysOutOfTheDis
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
 import com.btplayer.app.ui.player.preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds
 import com.btplayer.app.ui.player.platformSyncRequiresASelectedAppTimedTrack
+import com.btplayer.app.ui.player.onlineActionsFollowTheCurrentSubtitleBackend
 import com.btplayer.app.ui.player.subtitleNudgesPreservePrecisionAndStopAtBothLimits
 import com.btplayer.app.ui.player.queuedSubtitleStepsUseThePreviousResult
 import java.io.File
@@ -198,6 +199,7 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::previewShowsOnlyThreeLinesAfterSubtitleBreaks,
             SubtitleCharsetTest()::previewDecodesEntitiesOnceAndSkipsVttCueTags,
             SubtitleCharsetTest()::platformTextKeepsLineBreaksAndUnrecognizedMarkup,
+            SubtitleCharsetTest()::systemPlayerDistinguishesMissingSrtFromDamagedZip,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::localZipRequiresTheEndRecordBeforeShowingOrExtractingEpisodes,
             SubtitleCharsetTest()::zipNamesPreferUtf8AndSupportLegacyChineseWithoutChangingContents,
@@ -322,6 +324,7 @@ object EngineJvmChecks {
             ::quickJumpSnapKeepsDirectionAndStepLimit,
             ::preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds,
             ::platformSyncRequiresASelectedAppTimedTrack,
+            ::onlineActionsFollowTheCurrentSubtitleBackend,
             ::subtitleNudgesPreservePrecisionAndStopAtBothLimits,
             ::queuedSubtitleStepsUseThePreviousResult,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,

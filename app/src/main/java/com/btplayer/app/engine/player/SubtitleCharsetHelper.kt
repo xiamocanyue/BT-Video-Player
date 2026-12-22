@@ -21,6 +21,8 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal class MissingSrtInZip : IOException("No SRT subtitles in archive")
+
 internal class UnsupportedSubtitleArchive : IOException(MESSAGE) {
     companion object {
         const val MESSAGE = "不支持 RAR 或 7z，请先解压或改用 ZIP"
@@ -168,6 +170,8 @@ class SubtitleCharsetHelper {
                 hasCues(bytes) -> selected = candidate
             }
         }
+        // Only report a missing SRT after the whole archive passed validation.
+        if (srtOnly && entries.isEmpty()) throw MissingSrtInZip()
         // Keep the first entry available for manual encoding selection if automatic detection failed.
         return selected ?: first ?: throw IOException("No supported subtitles in archive")
     }

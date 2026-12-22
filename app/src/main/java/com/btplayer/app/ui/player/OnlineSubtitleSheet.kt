@@ -25,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.IncompleteSubtitleZip
+import com.btplayer.app.engine.player.MissingSrtInZip
 import com.btplayer.app.engine.source.SubtitleSearchReport
 import com.btplayer.app.engine.source.hasSupportedSize
 import com.btplayer.app.engine.source.searchAllSubtitles
@@ -42,6 +43,22 @@ import kotlinx.coroutines.launch
 
 internal enum class SubtitleTab { SEARCH, DOWNLOADS }
 
+// Unknown formats and ZIPs need the downloaded bytes before we can decide.
+internal fun subtitleDownloadOnly(format: String?, srtOnly: Boolean): Boolean =
+    srtOnly && when (format?.trim()?.removePrefix(".")?.lowercase()) {
+        "ass", "ssa", "vtt", "webvtt" -> true
+        else -> false
+    }
+
+internal fun DownloadedSubtitle.loadIssue(srtOnly: Boolean): String? = when {
+    sizeBytes == 0L -> "空文件，请重新下载"
+    !hasSupportedSize -> "文件过大，请换一份字幕"
+    subtitleDownloadOnly(file.extension, srtOnly) -> "系统播放器不支持"
+    else -> null
+}
+
+private const val SYSTEM_FORMATS = "仅加载 SRT 或含 SRT 的 ZIP"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OnlineSubtitleSheet(
@@ -49,6 +66,7 @@ internal fun OnlineSubtitleSheet(
     initialTab: SubtitleTab,
     mediaKey: String,
     api: SubtitleSearchApi,
+    platformPlayer: Boolean,
     durationMs: Long?,
     load: suspend (File) -> Unit,
     dismiss: () -> Unit,
@@ -59,6 +77,8 @@ internal fun OnlineSubtitleSheet(
     val providers by api.providers.collectAsState(initial = emptyMap())
     var settings by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(initialTab == SubtitleTab.DOWNLOADS) }
+    val srtOnly by rememberUpdatedState(platformPlayer)
+    var savedFormat by remember(mediaKey, offline) { mutableStateOf<String?>(null) }
     var query by remember { mutableStateOf(initialQuery) }
     var autoSearchPending by remember { mutableStateOf(initialQuery.isNotBlank()) }
     var report by remember { mutableStateOf<SubtitleSearchReport?>(null) }
@@ -74,6 +94,7 @@ internal fun OnlineSubtitleSheet(
 
     fun reset() {
         report = null
+        savedFormat = null
         error = null
         language = "全部"
     }
@@ -82,6 +103,7 @@ internal fun OnlineSubtitleSheet(
         canCancel = cancellable
         focus.clearFocus()
         status = label
+        savedFormat = null
         error = null
         job = scope.launch {
             try {
@@ -111,16 +133,26 @@ internal fun OnlineSubtitleSheet(
             dismiss()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: MissingSrtInZip) {
+            error = "ZIP 中没有 SRT 字幕，请选择其他文件。"
         } catch (_: IncompleteSubtitleZip) {
             error = "字幕 ZIP 不完整或已损坏，请在「在线搜索」中重新下载。"
         } catch (_: Exception) {
             error = "文件已保存，播放器未能加载。可在「已下载」重试，或改选 SRT 字幕。"
         }
     }
-    fun download(item: SubtitleCandidate) = runRequest("正在下载并加载字幕…") {
-        when (val result = api.fetch(item, mediaKey)) {
-            is SourceResult.Success -> loadFile(result.value)
-            is SourceResult.Failure -> error = result.error.subtitleMessage()
+    fun download(item: SubtitleCandidate) {
+        val saveOnly = subtitleDownloadOnly(item.format, srtOnly)
+        runRequest(if (saveOnly) "正在下载字幕…" else "正在下载并加载字幕…") {
+            when (val result = api.fetch(item, mediaKey)) {
+                is SourceResult.Success -> {
+                    // The source's format hint can differ from the validated file.
+                    val format = result.value.extension.uppercase()
+                    if (saveOnly || subtitleDownloadOnly(format, srtOnly)) savedFormat = format
+                    else loadFile(result.value)
+                }
+                is SourceResult.Failure -> error = result.error.subtitleMessage()
+            }
         }
     }
     val context = LocalContext.current
@@ -210,6 +242,14 @@ internal fun OnlineSubtitleSheet(
                     if (canCancel) TextButton(onClick = { job?.cancel() }) { Text("取消") }
                 }
             }
+            savedFormat?.let { format ->
+                val message = if (subtitleDownloadOnly(format, srtOnly)) {
+                    "已保存 $format，系统播放器无法加载。"
+                } else {
+                    "已保存 $format，可在「已下载」中加载。"
+                }
+                Hint(message)
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(vertical = 8.dp)) }
             LazyColumn(
@@ -224,19 +264,20 @@ internal fun OnlineSubtitleSheet(
                     } else {
                         item {
                             val invalid = downloads.count { !it.hasSupportedSize }
-                            val statusText = if (invalid == 0) "可离线加载" else "$invalid 份大小异常"
+                            val statusText = when {
+                                invalid > 0 -> "$invalid 份大小异常"
+                                srtOnly -> SYSTEM_FORMATS
+                                else -> "可离线加载"
+                            }
                             Hint(if (downloads.isEmpty()) "当前视频还没有下载过字幕" else
                                 "本视频共 " + downloads.size + " 份 · " + formatBytes(downloads.sumOf { it.sizeBytes }) + " · " + statusText)
                         }
                         items(downloads, key = { it.file.name }) { entry ->
-                            val note = when {
-                                entry.sizeBytes == 0L -> "空文件，请重新下载"
-                                !entry.hasSupportedSize -> "文件过大，请换一份字幕"
-                                else -> formatRelativeTime(entry.modifiedMs)
-                            }
+                            val issue = entry.loadIssue(srtOnly)
+                            val note = issue ?: formatRelativeTime(entry.modifiedMs)
                             val detail = listOf(entry.file.extension.uppercase(), formatBytes(entry.sizeBytes), note).joinToString(" · ")
                             SubtitleRow(entry.displayName.substringBeforeLast('.'), detail, "加载", idle,
-                                remove = { pendingRemoval = entry }, actionEnabled = entry.hasSupportedSize) {
+                                remove = { pendingRemoval = entry }, actionEnabled = issue == null) {
                                 runRequest("正在加载…") { loadFile(entry.file) }
                             }
                         }
@@ -295,12 +336,16 @@ internal fun OnlineSubtitleSheet(
                                 }
                             }
                         }
-                        item { Hint("共 " + visible.size + " 条 · 下载并加载后可在字幕控制中更改编码") }
+                        item {
+                            val hint = if (srtOnly) SYSTEM_FORMATS else "下载并加载后可在字幕控制中更改编码"
+                            Hint("共 " + visible.size + " 条 · " + hint)
+                        }
                         items(visible) { (item, label) ->
                             val detail = listOfNotNull(response.sources[item.sourceId]?.take(32), label,
                                 item.format?.take(12)?.uppercase(),
                                 item.downloadCount?.let { it.toString() + " 次下载" }).joinToString("  ·  ")
-                            SubtitleRow(item.title, detail, "下载并加载", idle) { download(item) }
+                            val action = if (subtitleDownloadOnly(item.format, srtOnly)) "仅下载" else "下载并加载"
+                            SubtitleRow(item.title, detail, action, idle) { download(item) }
                         }
                     }
                 }
