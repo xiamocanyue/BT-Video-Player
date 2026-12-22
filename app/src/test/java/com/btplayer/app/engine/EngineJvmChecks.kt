@@ -17,6 +17,7 @@ import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.BuiltinRulesTest
 import com.btplayer.app.engine.source.SearchRuleExtensionTest
 import com.btplayer.app.engine.source.SubtitleServiceTest
+import com.btplayer.app.engine.source.SubtitleLibraryTest
 import com.btplayer.app.ui.AggregateSearchTest
 import com.btplayer.app.ui.player.chineseSubtitleFiltersPreserveUnspecifiedResults
 import com.btplayer.app.ui.player.compactChineseSubtitleTagsStayInFilters
@@ -83,6 +84,8 @@ object EngineJvmChecks {
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
             ::diagnosticsKeepSanitizedEventsWithoutNativeLogcat,
+            SubtitleLibraryTest()::inventorySeparatesLocalAndBtAndCountsOnlyDownloads,
+            SubtitleLibraryTest()::confirmedRemovalRejectsChangedOrForeignFilesAndPreservesOtherVideos,
             SubtitleServiceTest()::downloadedMinuteSrtReplaysFromOriginalBytes,
             SubtitleServiceTest()::onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes,
             SubtitleServiceTest()::allEnabledSubtitleSourcesKeepTheirOwnResultsAndFailures,
@@ -153,6 +156,7 @@ object EngineJvmChecks {
             BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
             SubtitleAppearanceTest()::storedStyleDefaultsAndValuesRoundTrip,
+            SubtitleAppearanceTest()::managementSummaryReflectsStoredStyleAndConfiguredSources,
             SubtitleAppearanceTest()::scalePercentRoundsLegacyValuesAndPreservesEverySliderStep,
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,

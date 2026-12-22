@@ -9,8 +9,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -85,7 +83,6 @@ import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentFocusReason
 import com.btplayer.app.core.model.TorrentPauseReason
 import com.btplayer.app.data.settings.AppSettings
-import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.data.settings.ProxyMode
 import com.btplayer.app.data.settings.ThemeMode
 import com.btplayer.app.domain.StorageCleanupSummary
@@ -123,7 +120,6 @@ private fun formatUploadLimitLabel(kbps: Int): String {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
@@ -134,7 +130,7 @@ fun SettingsScreen(
     onOpenShareReceive: () -> Unit,
     onOpenSourceRules: () -> Unit,
     onOpenSourceLicenses: () -> Unit,
-    onOpenSubtitleSources: () -> Unit,
+    onOpenSubtitleManagement: () -> Unit,
     engineDiagnosticsFlow: StateFlow<TorrentEngineDiagnostics> = remember { MutableStateFlow(TorrentEngineDiagnostics()) },
     cards: List<TorrentCardUiModel> = emptyList(),
     modifier: Modifier = Modifier,
@@ -194,9 +190,9 @@ fun SettingsScreen(
                     )
                     ShortcutCard(
                         icon = Icons.Outlined.Subtitles,
-                        title = "字幕源管理",
-                        subtitle = "在线搜索 · API Key",
-                        onClick = onOpenSubtitleSources,
+                        title = "字幕管理",
+                        subtitle = "样式 · 语言 · 字幕源",
+                        onClick = onOpenSubtitleManagement,
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -328,21 +324,6 @@ fun SettingsScreen(
                         onUpdateSettings { it.copy(immersivePlaybackEnabled = checked) }
                     },
                 )
-                HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 12.dp))
-                Text("BT 同名字幕优先语言", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                Text("下次播放时生效。选择「手动」后，字幕只加入列表，不自动切换。",
-                    style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    BtSubtitlePreference.entries.forEach { choice ->
-                        FilterChipPill(choice.label, settings.btSubtitlePreference == choice, {
-                            onUpdateSettings { it.copy(btSubtitlePreference = choice) }
-                        })
-                    }
-                }
             }
         }
 

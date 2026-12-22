@@ -7,6 +7,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -48,14 +49,21 @@ internal fun SubtitleSourcesDialog(
     AlertDialog(
         onDismissRequest = { if (!saving) dismiss() },
         containerColor = palette.cardSurface,
-        title = { Text("字幕源管理") },
+        title = { Text("字幕源与 API Key") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Subtitles.website", style = MaterialTheme.typography.titleSmall)
-                Text("无需密钥，访客有每日限额。仅在点击搜索时向选中的源发送关键词。")
+                Text("Subtitles.website · 免 Key", style = MaterialTheme.typography.titleSmall)
+                Text("本应用使用访客额度，每天 10 次 API 请求，按 UTC 零点重置。搜索和下载都会发送请求。",
+                    style = MaterialTheme.typography.bodySmall)
+                SourceLink("查看官方额度说明", "https://www.subtitles.website/docs/")
                 HorizontalDivider(color = palette.hairline)
                 Text(if (configured) "OpenSubtitles · 已启用" else "OpenSubtitles · 未配置",
                     style = MaterialTheme.typography.titleSmall)
+                Text("需要 API Key。免费接口每个 IP 每秒最多 5 次请求。本应用未登录字幕账号，下载另受匿名每日额度限制。",
+                    style = MaterialTheme.typography.bodySmall)
+                Text("登录官网，在 API Consumers 中选择已注册的应用或注册应用，复制 API Key 后粘贴到下方。",
+                    style = MaterialTheme.typography.bodySmall)
+                SourceLink("打开 OpenSubtitles 官方申请页", "https://www.opensubtitles.com/en/consumers")
                 OutlinedTextField(
                     value = key,
                     onValueChange = { key = it.take(256); error = false },
@@ -82,4 +90,19 @@ internal fun SubtitleSourcesDialog(
         },
         dismissButton = { TextButton(onClick = dismiss, enabled = !saving) { Text("关闭") } },
     )
+}
+
+@Composable
+private fun SourceLink(label: String, url: String) {
+    val handler = LocalUriHandler.current
+    var failed by remember { mutableStateOf(false) }
+    TextButton(onClick = {
+        try {
+            handler.openUri(url)
+            failed = false
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+    }) { Text(label) }
+    if (failed) Text("无法打开浏览器，请访问 $url", style = MaterialTheme.typography.bodySmall)
 }

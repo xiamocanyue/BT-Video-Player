@@ -6,8 +6,21 @@ import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitlePosition
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.ui.player.subtitleScalePercent
+import com.btplayer.app.ui.settings.sourceSummary
+import com.btplayer.app.ui.settings.styleSummary
+import com.btplayer.app.engine.source.OPEN_SUBTITLES
+import com.btplayer.app.engine.source.WEBSITE
 
 class SubtitleAppearanceTest {
+    fun managementSummaryReflectsStoredStyleAndConfiguredSources() {
+        assertEquals("白色 · 默认 · 无底色", SubtitleAppearance().styleSummary())
+        assertEquals("暖黄 · 较高 · 半透明黑底", SubtitleAppearance.decode("YELLOW", "HIGH", true).styleSummary())
+        assertEquals("正在读取字幕源…", sourceSummary(emptyMap()))
+        val providers = mapOf(WEBSITE to "Subtitles.website", "demo" to "OpenSubtitles")
+        assertEquals("2 个可用源 · OpenSubtitles 未配置", sourceSummary(providers))
+        assertEquals("3 个可用源 · OpenSubtitles 已配置", sourceSummary(providers + (OPEN_SUBTITLES to "OpenSubtitles")))
+    }
+
     fun scalePercentRoundsLegacyValuesAndPreservesEverySliderStep() {
         for (percent in 60..180) {
             assertEquals(percent, subtitleScalePercent(percent / 100f))
