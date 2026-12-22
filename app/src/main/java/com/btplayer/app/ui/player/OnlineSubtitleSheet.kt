@@ -128,6 +128,10 @@ internal fun OnlineSubtitleSheet(
             reset()
         }
     }
+    val rows = remember(results) {
+        results.orEmpty().map { it to subtitleLanguage(it.languageCode) }
+    }
+    val languages = remember(rows) { subtitleLanguageFilters(rows.map { it.second }) }
     if (settings) SubtitleSourcesDialog(providers, saveKey) { settings = false }
     pendingRemoval?.let { item ->
         AlertDialog(
@@ -160,7 +164,7 @@ internal fun OnlineSubtitleSheet(
         )
     }
     val visible = remember(results, language) {
-        results.orEmpty().filter { language == "全部" || subtitleLanguage(it.languageCode) == language }
+        rows.filter { (_, label) -> matchesSubtitleLanguage(label, language) }
     }
 
     ModalBottomSheet(
@@ -241,17 +245,15 @@ internal fun OnlineSubtitleSheet(
                         item { Hint("没有找到字幕，试试缩短片名、改用原名或更换字幕源。") }
                     } else if (!results.isNullOrEmpty()) {
                         item {
-                            val languages = results.orEmpty().map { subtitleLanguage(it.languageCode) }.distinct()
-                                .sortedBy { when (it) { "中文" -> 0; "英语" -> 1; "日语" -> 2; else -> 3 } }
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                (listOf("全部") + languages).forEach { label ->
+                                languages.forEach { label ->
                                     FilterChipPill(label, language == label, { if (idle) language = label })
                                 }
                             }
                         }
                         item { Hint("共 " + visible.size + " 条 · 下载并加载后可在字幕控制中更改编码") }
-                        items(visible) { item ->
-                            val detail = listOfNotNull(subtitleLanguage(item.languageCode),
+                        items(visible) { (item, label) ->
+                            val detail = listOfNotNull(label,
                                 item.format?.take(12)?.uppercase(),
                                 item.downloadCount?.let { it.toString() + " 次下载" }).joinToString("  ·  ")
                             SubtitleRow(item.title, detail, "下载并加载", idle) { download(item) }

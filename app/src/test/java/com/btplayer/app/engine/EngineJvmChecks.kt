@@ -17,6 +17,9 @@ import com.btplayer.app.engine.source.BuiltinRulesTest
 import com.btplayer.app.engine.source.SearchRuleExtensionTest
 import com.btplayer.app.engine.source.SubtitleServiceTest
 import com.btplayer.app.ui.AggregateSearchTest
+import com.btplayer.app.ui.player.chineseSubtitleFiltersPreserveUnspecifiedResults
+import com.btplayer.app.ui.player.compactChineseSubtitleTagsStayInFilters
+import com.btplayer.app.ui.player.subtitleLabelsRespectScriptBeforeRegion
 import com.btplayer.app.ui.BrowserLinksTest
 import com.btplayer.app.engine.source.RuleSubscriptionTest
 import com.btplayer.app.engine.source.SourceMirrorsTest
@@ -222,6 +225,9 @@ object EngineJvmChecks {
             SearchRuleExtensionTest()::newSearchSourcesExtractExpectedFields,
             AggregateSearchTest()::pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts,
             AggregateSearchTest()::retriesPreserveUnrelatedPageCursors,
+            ::subtitleLabelsRespectScriptBeforeRegion,
+            ::chineseSubtitleFiltersPreserveUnspecifiedResults,
+            ::compactChineseSubtitleTagsStayInFilters,
             BrowserLinksTest()::browserRejectsUnsafeRoutesAndEncodesTemplateQueries,
             BrowserLinksTest()::browserLimitsAndCanonicalizesSharedLinks,
             BrowserLinksTest()::browserAllowsVpnFakeIpAndBlocksLocalLanAddresses,
