@@ -29,6 +29,18 @@ internal fun preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds() {
     }
 }
 
+internal fun queuedSubtitleStepsUseThePreviousResult() {
+    fun apply(initial: Long, vararg steps: Int): Long {
+        val pending = steps.map(::subtitleDelayStep)
+        return pending.fold(initial) { current, change -> change(current) }
+    }
+    assertEquals(500L, apply(0L, 100, 100, 100, 100, 100))
+    assertEquals(275L, apply(-125L, 500, -100))
+    assertEquals(100L, apply(-125L, 500, 0, 100))
+    assertEquals(59_900L, apply(59_960L, 500, 100, -100))
+    assertEquals(-59_500L, apply(-59_960L, -100, 500))
+}
+
 internal fun subtitleNudgesPreservePrecisionAndStopAtBothLimits() {
     assertEquals(-25L, nudgeSubtitleDelayMs(-125, 100))
     assertEquals(375L, nudgeSubtitleDelayMs(-125, 500))

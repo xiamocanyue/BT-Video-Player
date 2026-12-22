@@ -373,8 +373,8 @@ class PlayerActivity : ComponentActivity() {
                         )
                     },
                     onResetSubtitleSettings = { scope.launch { container.playerController.resetSubtitleSettings() } },
-                    onSubtitleDelayChange = { delayMs ->
-                        scope.launch { container.playerController.setSubtitleDelayMs(delayMs) }
+                    onSubtitleDelayChange = { change ->
+                        scope.launch { container.playerController.updateSubtitleDelayMs(playbackHost, change) }
                     },
                     onSubtitleScaleChange = { scale ->
                         scope.launch { container.playerController.setSubtitleScale(scale) }
