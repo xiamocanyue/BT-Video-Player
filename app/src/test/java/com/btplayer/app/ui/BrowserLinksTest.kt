@@ -88,6 +88,23 @@ class BrowserLinksTest {
         check(sharedBrowserLinks(many).size == MAX_BROWSER_LINKS)
     }
 
+    fun snifferResultsAreClearedWhenLeavingThePage() {
+        val session = BrowserSession({}, { error(it) })
+        val page = checkNotNull(browserUrl("https://example.org/list"))
+        val links = listOf(
+            checkNotNull(browserLink("magnet:?xt=urn:btih:${"ab".repeat(20)}")),
+            checkNotNull(browserLink("https://example.org/demo.torrent")),
+        )
+        session.navigate(page)
+        session.links = links
+        check(session.links.size == 2)
+        session.navigate(checkNotNull(browserUrl("https://example.org/next")))
+        check(session.links.isEmpty())
+        session.links = links
+        session.home()
+        check(session.links.isEmpty() && session.current == null)
+    }
+
     fun browserAllowsVpnFakeIpAndBlocksLocalLanAddresses() {
         check(!isForbiddenBrowserAddress(InetAddress.getByName("1.1.1.1")))
         check(!isForbiddenBrowserAddress(InetAddress.getByName("198.18.0.42"))) // Clash/V2Ray Fake-IP

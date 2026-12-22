@@ -257,6 +257,7 @@ object EngineJvmChecks {
             BrowserLinksTest()::browserOpensTypedAddressesWithoutSearchingThem,
             BrowserLinksTest()::defaultSitesPrioritizeGeneralAndCodeSearch,
             BrowserLinksTest()::browserLimitsAndCanonicalizesSharedLinks,
+            BrowserLinksTest()::snifferResultsAreClearedWhenLeavingThePage,
             BrowserLinksTest()::browserAllowsVpnFakeIpAndBlocksLocalLanAddresses,
             BuiltinRulesTest()::keywordAndVariantLookupsKeepPerSourcePagination,
             ::previewProgressCountsOnlyTargetBlocksAndVerification,

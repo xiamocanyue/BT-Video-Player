@@ -370,70 +370,32 @@ internal fun BrowserScreen(
                     Spacer(Modifier.height(12.dp))
                 }
             } else {
-                // Active WebView with Floating Magnet Sniffer Pill
-                Box(Modifier.fillMaxWidth().weight(1f)) {
-                    Column(Modifier.fillMaxSize()) {
-                        session.pageError?.let { err ->
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(palette.danger.copy(alpha = 0.14f))
-                                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(err, color = palette.danger, style = MaterialTheme.typography.bodySmall)
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CompactPillButton(label = "重试", icon = Icons.Outlined.Refresh, primary = true, onClick = session::reload)
-                                    CompactPillButton(label = "换个站点", icon = Icons.Outlined.Apps, onClick = session::home)
-                                    CompactPillButton(
-                                        label = "系统浏览器",
-                                        icon = Icons.AutoMirrored.Outlined.OpenInNew,
-                                        onClick = { open(current, true) },
-                                    )
-                                }
-                            }
-                        }
-                        AndroidView(
-                            factory = session::create,
-                            onRelease = session::release,
-                            modifier = Modifier.fillMaxWidth().weight(1f),
-                        )
-                    }
-
-                    // Prominent Floating Sniffer Pill whenever magnets or .torrent links are detected
-                    if (session.links.isNotEmpty()) {
-                        Surface(
+                Column(Modifier.fillMaxWidth().weight(1f)) {
+                    session.pageError?.let { err ->
+                        Column(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 16.dp, vertical = 14.dp)
-                                .clickable {
-                                    session.scan()
-                                    showLinks = true
-                                },
-                            shape = CircleShape,
-                            color = palette.accent,
-                            shadowElevation = 6.dp,
+                                .fillMaxWidth()
+                                .background(palette.danger.copy(alpha = 0.14f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Link,
-                                    contentDescription = null,
-                                    tint = palette.onAccent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Text(
-                                    text = "已嗅探到 ${session.links.size} 条磁力 / 种子 · 点击查看解析",
-                                    color = palette.onAccent,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                            Text(err, color = palette.danger, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                CompactPillButton(label = "重试", icon = Icons.Outlined.Refresh, primary = true, onClick = session::reload)
+                                CompactPillButton(label = "换个站点", icon = Icons.Outlined.Apps, onClick = session::home)
+                                CompactPillButton(
+                                    label = "系统浏览器",
+                                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    onClick = { open(current, true) },
                                 )
                             }
                         }
                     }
+                    AndroidView(
+                        factory = session::create,
+                        onRelease = session::release,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
                 }
 
                 // Clean Minimal Bottom Toolbar
@@ -462,15 +424,29 @@ internal fun BrowserScreen(
                         IconButton(onClick = session::reload) {
                             Icon(Icons.Outlined.Refresh, "刷新", tint = palette.inkPrimary)
                         }
-                        CompactPillButton(
-                            label = if (session.links.isNotEmpty()) "嗅探 (${session.links.size})" else "嗅探链接",
-                            icon = Icons.Outlined.Link,
-                            primary = session.links.isNotEmpty(),
+                        val count = session.links.size
+                        TextButton(
                             onClick = {
                                 session.scan()
                                 showLinks = true
                             },
-                        )
+                            contentPadding = PaddingValues(start = 8.dp, end = 24.dp),
+                            colors = ButtonDefaults.textButtonColors(contentColor = palette.inkPrimary),
+                        ) {
+                            Icon(Icons.Outlined.Link, null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            BadgedBox(
+                                badge = {
+                                    if (count > 0) {
+                                        Badge(containerColor = palette.accent, contentColor = palette.onAccent) {
+                                            Text(count.toString())
+                                        }
+                                    }
+                                },
+                            ) {
+                                Text("嗅探", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }
