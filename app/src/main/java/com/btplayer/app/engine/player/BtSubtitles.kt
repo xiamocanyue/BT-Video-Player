@@ -22,9 +22,13 @@ import kotlinx.coroutines.withContext
 internal data class SubtitleChoice(val id: Long?, val file: File? = null, val autoRank: Int? = null)
 
 internal data class BtSubtitle(val file: TorrentFileRef, val rank: Int, val preference: BtSubtitlePreference) {
-    fun shouldSelect(current: SubtitleChoice?): Boolean =
-        preference != BtSubtitlePreference.MANUAL &&
-            (current == null || (current.autoRank != null && rank < current.autoRank))
+    fun rememberedBy(saved: SavedSubtitle?) = saved is SavedSubtitle.Bt && saved.index == file.fileIndex
+
+    fun shouldSelect(current: SubtitleChoice?, saved: SavedSubtitle? = null): Boolean {
+        if (current != null && current.autoRank == null) return false
+        if (rememberedBy(saved)) return true
+        return preference != BtSubtitlePreference.MANUAL && (current == null || rank < requireNotNull(current.autoRank))
+    }
 }
 
 // Treat brackets and "+" like dots in [CHS], 【CHT】 or (CHS+ENG), never split inside a word.
@@ -67,16 +71,23 @@ internal fun btSubtitleCandidates(
     target: BtSubtitleTarget,
     files: List<TorrentFileLayout>,
     preference: BtSubtitlePreference,
+    remembered: SavedSubtitle.Bt? = null,
 ): List<BtSubtitle> {
     val video = target.file
     val stem = files.getOrNull(video.fileIndex)?.relativePath?.substringBeforeLast('.') ?: return emptyList()
-    // Bound both the number of live piece watches and the total number of external tracks.
-    return sameStemCompanions(files, video.fileIndex).map { files[it] }.filter {
+    val ranked = sameStemCompanions(files, video.fileIndex).map { files[it] }.filter {
         it.sizeBytes in 1L..SubtitleCharsetHelper.MAX_FILE.toLong() &&
             it.relativePath.substringAfterLast('.').lowercase() in target.extensions
     }.sortedBy {
         languageRank(it.relativePath.substringBeforeLast('.').drop(stem.length), preference)
-    }.take(MAX_BT_SUBTITLE_TRACKS).mapIndexed { rank, file ->
+    }
+    // A change of language preference can push the saved track beyond the watch limit.
+    // Reserve the last slot only for an eligible match, keeping the normal order for reset.
+    val savedRank = remembered?.let { saved -> ranked.indexOfFirst { it.fileIndex == saved.index } } ?: -1
+    val watched = if (savedRank >= MAX_BT_SUBTITLE_TRACKS) {
+        ranked.take(MAX_BT_SUBTITLE_TRACKS - 1) + ranked[savedRank]
+    } else ranked.take(MAX_BT_SUBTITLE_TRACKS)
+    return watched.mapIndexed { rank, file ->
         BtSubtitle(TorrentFileRef(video.torrentId, file.fileIndex), rank, preference)
     }
 }

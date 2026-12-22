@@ -24,6 +24,7 @@ import com.btplayer.app.core.storage.StorageManager
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.db.TorrentRepository
 import com.btplayer.app.data.settings.AppSettingsStore
+import com.btplayer.app.data.storage.AtomicSnapshot
 import com.btplayer.app.domain.EngineError
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
@@ -34,6 +35,7 @@ import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PlaybackTicket
 import com.btplayer.app.engine.stream.StaleCommittedReadMode
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -63,6 +65,7 @@ class MpvPlayerController(
     private val storage: StorageManager,
     private val subtitles: SubtitleCharsetHelper,
     private val settings: AppSettingsStore,
+    private val snapshots: AtomicSnapshot,
 ) : PlaybackSessionController {
     private val app = context.applicationContext
     private val mutex = Mutex()
@@ -94,8 +97,8 @@ class MpvPlayerController(
     private var hasFocus = false
     private var seeking = 0L
     private var speed = 1f
-    private var subtitleDelay = 0L
-    private var subtitleScale = 1f
+    private val mutableSubtitleSettings = MutableStateFlow(SubtitleSettings())
+    internal val subtitleSettings = mutableSubtitleSettings.asStateFlow()
     private var selectedSubtitle: SubtitleChoice? = null
 
     private val audio = requireNotNull(app.getSystemService(AudioManager::class.java))
@@ -200,6 +203,7 @@ class MpvPlayerController(
                 }
             }
             media = item
+            restoreSubtitleSettings(item)
             if (target is PlaybackTarget.Torrent) {
                 item.pieceBytes = try {
                     repository.find(target.file.torrentId)?.pieceLength?.toLong()?.takeIf { it > 0 } ?: 0L
@@ -510,14 +514,101 @@ class MpvPlayerController(
     }
 
     suspend fun setSubtitleDelayMs(delayMs: Long) = operation {
-        subtitleDelay = delayMs.coerceIn(-60_000L, 60_000L)
+        updateSubtitleSettings(subtitleSettings.value.copy(delayMs = delayMs.coerceIn(-60_000L, 60_000L)))
         applyOptions()
     }
 
     suspend fun setSubtitleScale(scale: Float) = operation {
-        require(scale.isFinite() && scale in 0.25f..5f)
-        subtitleScale = scale
+        require(scale.isFinite())
+        updateSubtitleSettings(subtitleSettings.value.copy(scale = scale.coerceIn(0.6f, 1.8f)))
         applyOptions()
+    }
+
+    private suspend fun subtitleDirectory(target: PlaybackTarget): File = when (target) {
+        is PlaybackTarget.Torrent -> {
+            val identity = repository.find(target.file.torrentId)?.storageIdentity()
+                ?: throw IOException("Task is unavailable")
+            storage.subtitleDirectory(identity, target.file.fileIndex)
+        }
+        else -> storage.subtitleDirectory(target.mediaKey)
+    }
+
+    // A missing document, cleared cache or unavailable storage must never prevent playback.
+    private suspend fun <T> subtitleIo(block: suspend () -> T): T? = try {
+        withContext(Dispatchers.IO) { block() }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        DiagnosticLog.w("BtPlayer", "Subtitle memory unavailable")
+        null
+    }
+
+    private suspend fun restoreSubtitleSettings(item: Media) {
+        val directory = subtitleIo { subtitleDirectory(item.target) } ?: return
+        val memory = SubtitleMemory(directory, snapshots)
+        item.memory = memory
+        val saved = subtitleIo { memory.read() } ?: return
+        mutableSubtitleSettings.value = saved
+        when (val choice = saved.choice) {
+            SavedSubtitle.Off -> selectedSubtitle = SubtitleChoice(null)
+            is SavedSubtitle.Imported -> {
+                val file = subtitleIo {
+                    val (original, source) = memory.original(choice)
+                    val origin = memory.downloadedArchive(choice) ?: original
+                    val draft = SubtitleDraft(item.subtitles, Uri.fromFile(origin), source, null, subtitles)
+                    val decoded = draft.decode(choice.encoding)
+                    item.subtitles.install(draft, choice.encoding, decoded, directory, subtitles) {}
+                        .also {
+                            val track = item.subtitles.tracks.single()
+                            track.cachedSource = original
+                            track.downloadId = choice.downloadId
+                        }
+                }
+                if (file != null) selectedSubtitle = SubtitleChoice(null, file)
+            }
+            else -> Unit // Embedded tracks and BT file indices are resolved when available.
+        }
+    }
+
+    private fun updateSubtitleSettings(value: SubtitleSettings) {
+        val item = media ?: return
+        if (subtitleSettings.value == value) return
+        mutableSubtitleSettings.value = value
+        item.settingsDirty = true
+        item.subtitleSaveJob?.cancel()
+        item.subtitleSaveJob = scope.launch {
+            delay(300)
+            operation { if (media === item) flushSubtitleSettings(item) }
+        }
+    }
+
+    private suspend fun flushSubtitleSettings(item: Media) {
+        if (!item.settingsDirty) return
+        val memory = item.memory ?: return
+        val value = subtitleSettings.value
+        if (subtitleIo { memory.write(value) } != null) item.settingsDirty = false
+    }
+
+    internal suspend fun resetSubtitleSettings() = operation {
+        val item = media ?: return@operation
+        updateSubtitleSettings(SubtitleSettings())
+        applyOptions()
+        selectedSubtitle = null
+        val current = backend?.takeIf { item.loaded } ?: return@operation
+        try {
+            val available = current.externalSubtitles()
+            for (candidate in item.btCandidates) {
+                if (!candidate.shouldSelect(null)) continue
+                val file = item.subtitles.tracks.firstOrNull { it.btFile == candidate.file }?.file ?: continue
+                val id = available.entries.firstOrNull { it.value == file }?.key ?: continue
+                selectedSubtitle = SubtitleChoice(id, file, candidate.rank)
+                break
+            }
+            current.selectSubtitle(selectedSubtitle?.id ?: item.defaultEmbedded)
+            mutableTracks.value = current.displayTracks()
+        } catch (_: IOException) {
+            DiagnosticLog.w("BtPlayer", "Cannot restore automatic subtitle selection")
+        }
     }
 
     private suspend fun PlaybackBackend.displayTracks(): List<SubtitleTrackInfo> {
@@ -525,7 +616,7 @@ class MpvPlayerController(
         val imports = media?.subtitles?.tracks?.takeIf { it.isNotEmpty() } ?: return tracks
         val byName = imports.associateBy { it.file.name }
         return tracks.map { track ->
-            val imported = if (track.isExternal) byName[track.title] else null
+            val imported = if (track.isExternal) track.title?.let(byName::get) else null
             if (imported == null) track else track.copy(
                 title = imported.entryName.substringAfterLast('/'), isBtCompanion = imported.btFile != null,
             )
@@ -548,12 +639,16 @@ class MpvPlayerController(
         try {
             val files = repository.files(video.file.torrentId).map { it.layout() }
             val preference = settings.settings.first().btSubtitlePreference
-            val candidates = btSubtitleCandidates(video, files, preference)
+            val remembered = subtitleSettings.value.choice as? SavedSubtitle.Bt
+            val candidates = btSubtitleCandidates(video, files, preference, remembered)
+            operation { item.btCandidates = candidates }
             completedBtSubtitles(candidates, coordinator::observeFileCachedRanges).collect { candidate ->
                 try {
                     val source = coordinator.readBtSubtitle(candidate.file, subtitles)
                     val draft = SubtitleDraft(item.subtitles, Uri.EMPTY, source, null, subtitles, candidate.file)
-                    val decoded = draft.decode(SubtitleEncoding.AUTO)
+                    val saved = subtitleSettings.value.choice as? SavedSubtitle.Bt
+                    val encoding = saved?.takeIf { candidate.rememberedBy(it) }?.encoding ?: SubtitleEncoding.AUTO
+                    val decoded = draft.decode(encoding)
                     if (subtitles.detectFormat(decoded.text) == null) return@collect
                     // A seek or Surface replacement may begin between decoding and taking the lock.
                     while (true) {
@@ -561,7 +656,7 @@ class MpvPlayerController(
                         val done = operation {
                             if (media !== item) return@operation true
                             if (!item.subtitleReady.value) return@operation false
-                            installSubtitle(item, draft, SubtitleEncoding.AUTO, decoded, candidate)
+                            installSubtitle(item, draft, encoding, decoded, candidate)
                             true
                         }
                         if (done) break
@@ -580,12 +675,21 @@ class MpvPlayerController(
     }
 
     suspend fun selectSubtitleTrack(trackId: Long?) = operation {
-        if (trackId == null) selectedSubtitle = SubtitleChoice(null)
-        val backend = backend ?: return@operation
+        val item = media ?: return@operation
+        val current = backend
+        if (trackId != null && current == null) return@operation
         try {
-            backend.selectSubtitle(trackId)
-            selectedSubtitle = SubtitleChoice(trackId, trackId?.let { backend.externalSubtitles()[it] })
-            mutableTracks.value = backend.displayTracks()
+            val file = trackId?.let { current?.externalSubtitles()?.get(it) }
+            current?.selectSubtitle(trackId)
+            val tracks = current?.displayTracks().orEmpty()
+            val choice = when {
+                trackId == null -> SavedSubtitle.Off
+                file != null -> item.subtitles.tracks.firstOrNull { it.file == file }?.savedChoice()
+                else -> rememberEmbedded(tracks, trackId)
+            }
+            selectedSubtitle = SubtitleChoice(trackId, file)
+            updateSubtitleSettings(subtitleSettings.value.copy(choice = choice))
+            mutableTracks.value = tracks
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
         }
@@ -600,34 +704,42 @@ class MpvPlayerController(
     internal suspend fun prepareSubtitle(
         host: Any?, uri: Uri? = null, trackId: Long? = null, downloadedFor: String? = null,
     ): SubtitleDraft {
-        val (session, previous, srtOnly) = operation {
+        val (item, previous, srtOnly) = operation {
             val item = media ?: throw IOException("No playback session")
             if (host != null && activeHost !== host) throw IOException("Player changed")
             if (downloadedFor != null && item.target.mediaKey.encoded != downloadedFor) throw IOException("Player changed")
             val previous = if (downloadedFor != null) {
                 item.subtitles.tracks.firstOrNull { it.uri == uri }
+                    ?: item.subtitles.tracks.firstOrNull { it.matchesRestoredDownload(uri) }
             } else trackId?.let { id ->
                 val file = backend?.externalSubtitles()?.get(id)
                 item.subtitles.tracks.firstOrNull { it.file == file } ?: throw IOException("Subtitle changed")
             }
-            Triple(item.subtitles, previous, backend is PlatformPlaybackBackend)
+            Triple(item, previous, backend is PlatformPlaybackBackend)
         }
+        val session = item.subtitles
         previous?.btFile?.let { ref ->
             val source = coordinator.readBtSubtitle(ref, subtitles)
             return SubtitleDraft(session, previous.uri, source, previous, subtitles)
         }
-        val original = previous?.uri ?: requireNotNull(uri)
+        val original = if (downloadedFor == null && previous != null) previous.uri else requireNotNull(uri)
         require(original.scheme == "content" || original.scheme == "file")
-        val display = displayName(original) ?: throw IOException("Subtitle name is unavailable")
-        val name = when {
-            downloadedFor != null -> display.substringAfter('-')
-            previous != null && !display.endsWith(".zip", true) -> previous.entryName
-            else -> display
-        }
         val source = withContext(Dispatchers.IO) {
-            app.contentResolver.openInputStream(original)?.use { input ->
-                subtitles.readSource(input, name, srtOnly, previous?.entryName)
-            } ?: throw IOException("Cannot read subtitle")
+            suspend fun readDocument(): SubtitleSource {
+                val display = displayName(original) ?: throw FileNotFoundException("Subtitle name is unavailable")
+                val name = when {
+                    downloadedFor != null -> display.substringAfter('-')
+                    previous != null && !display.endsWith(".zip", true) -> previous.entryName
+                    else -> display
+                }
+                return app.contentResolver.openInputStream(original)?.use { input ->
+                    subtitles.readSource(input, name, srtOnly, previous?.entryName)
+                } ?: throw FileNotFoundException("Cannot read subtitle")
+            }
+            val memory = item.memory
+            if (trackId != null && downloadedFor == null && previous != null && memory != null) {
+                memory.readForEncoding(previous, srtOnly, ::readDocument)
+            } else readDocument()
         }
         return SubtitleDraft(session, original, source, previous, subtitles)
     }
@@ -645,7 +757,8 @@ class MpvPlayerController(
         decoded: DecodedSubtitle,
         candidate: BtSubtitle? = null,
     ) {
-        val select = candidate?.shouldSelect(selectedSubtitle) ?: true
+        val saved = subtitleSettings.value.choice
+        val select = candidate?.shouldSelect(selectedSubtitle, saved) ?: true
         val current = backend?.takeIf { item.loaded }
         // A new backend may already have restored this SRT from the previous one.
         if (candidate != null && current is PlatformPlaybackBackend) {
@@ -667,20 +780,26 @@ class MpvPlayerController(
         if (backend is PlatformPlaybackBackend && !draft.source.name.endsWith(".srt", true)) {
             throw IOException("系统播放器支持 SRT 外挂字幕")
         }
-        val directory = when (val target = item.target) {
-            is PlaybackTarget.Torrent -> {
-                val identity = repository.find(target.file.torrentId)?.storageIdentity()
-                    ?: throw IOException("Task is unavailable")
-                storage.subtitleDirectory(identity, target.file.fileIndex)
-            }
-            else -> storage.subtitleDirectory(item.target.mediaKey)
-        }
+        val directory = subtitleDirectory(item.target)
         // Commit the file and its track together. A failed import never enters the list replayed after a seek.
         withContext(NonCancellable) {
             val file = item.subtitles.install(draft, encoding, decoded, directory, subtitles) {
                 current?.subtitle(it, replaceId, select)
             }
-            if (select) selectedSubtitle = SubtitleChoice(null, file, candidate?.rank)
+            if (select) {
+                val automatic = candidate?.takeUnless { it.rememberedBy(saved) }
+                selectedSubtitle = SubtitleChoice(null, file, automatic?.rank)
+            }
+            if (candidate == null) {
+                val track = item.subtitles.tracks.first { it.file == file }
+                if (track.btFile == null) {
+                    track.downloadId = draft.replacing?.downloadId
+                    track.cachedSource = subtitleIo {
+                        item.memory?.copySource(draft.source, draft.replacing?.cachedSource)
+                    }
+                }
+                updateSubtitleSettings(subtitleSettings.value.copy(choice = track.savedChoice()))
+            }
             if (current != null) {
                 item.loadedSubtitles = item.subtitles.tracks.size
                 mutableTracks.value = current.displayTracks()
@@ -947,11 +1066,18 @@ class MpvPlayerController(
             item.loaded = true
             item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item)) }
             postDualTrackPlan(item, force = true)
+            val embedded = current.subtitleTracks().filterNot { it.isExternal }
+            item.defaultEmbedded = embedded.firstOrNull { it.isSelected }?.trackId
+            val remembered = subtitleSettings.value.choice as? SavedSubtitle.Embedded
+            if (remembered != null && selectedSubtitle?.file == null) {
+                // A backend replacement can invalidate an in-memory ID as well as a persisted one.
+                selectedSubtitle = remembered.resolveId(embedded)?.let { SubtitleChoice(it) }
+            }
             for (external in item.subtitles.tracks.drop(item.loadedSubtitles)) {
                 val file = external.file
                 if (current is PlatformPlaybackBackend && !file.extension.equals("srt", true)) continue
                 try {
-                    current.subtitle(file, select = external.btFile == null)
+                    current.subtitle(file, select = selectedSubtitle?.file == file)
                 } catch (_: IOException) {
                     DiagnosticLog.w("BtPlayer", "Cannot restore external subtitle")
                 }
@@ -959,11 +1085,12 @@ class MpvPlayerController(
             item.loadedSubtitles = item.subtitles.tracks.size
             val choice = selectedSubtitle
             if (choice?.file != null) {
-                current.externalSubtitles().entries.firstOrNull { it.value == choice.file }?.let {
-                    current.selectSubtitle(it.key)
-                }
-            } else if (choice != null && (choice.id == null || current.subtitleTracks().any { it.trackId == choice.id })) {
+                val id = current.externalSubtitles().entries.firstOrNull { it.value == choice.file }?.key
+                if (id != null) current.selectSubtitle(id) else selectedSubtitle = null
+            } else if (choice != null && (choice.id == null || embedded.any { it.trackId == choice.id })) {
                 current.selectSubtitle(choice.id)
+            } else {
+                selectedSubtitle = null
             }
         }
         if (progress.loaded && !progress.reopening && !progress.failed) item.subtitleReady.value = true
@@ -1141,7 +1268,8 @@ class MpvPlayerController(
 
     private suspend fun applyOptions() {
         try {
-            backend?.options(speed, mutableAspect.value, subtitleDelay, subtitleScale)
+            val options = subtitleSettings.value
+            backend?.options(speed, mutableAspect.value, options.delayMs, options.scale)
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Apply playback options failed · ${DiagnosticLog.errorSummary(error)}")
         }
@@ -1149,6 +1277,7 @@ class MpvPlayerController(
 
     private suspend fun saveProgress(force: Boolean) {
         val item = media ?: return
+        if (force) flushSubtitleSettings(item)
         if (item.reopenStartedMs != null) return
         val now = SystemClock.elapsedRealtime()
         if (!force && (mutableState.value.phase != PlaybackPhase.PLAYING || now - lastWrite < 5_000)) return
@@ -1191,6 +1320,7 @@ class MpvPlayerController(
             item?.indexJob?.cancel()
             item?.cachedRangeJob?.cancel()
             item?.btSubtitleJob?.cancel()
+            item?.subtitleSaveJob?.cancel()
             item?.pieceSnapshotJob?.cancel()
             (item?.target as? PlaybackTarget.Torrent)?.let { t ->
                 coordinator.postPlaybackPlan(t.file, seeking, item.backendEpoch, null)
@@ -1204,10 +1334,12 @@ class MpvPlayerController(
                 abandonFocus()
                 mutableEngine.value = null
                 selectedSubtitle = null
+                mutableSubtitleSettings.value = SubtitleSettings()
                 // Delete only our generated UTF-8 copies, never the original payload.
-                if (item != null && item.subtitles.tracks.any { it.btFile != null }) {
+                if (item != null && item.subtitles.tracks.isNotEmpty()) {
                     withContext(NonCancellable + Dispatchers.IO) {
-                        item.subtitles.tracks.filter { it.btFile != null }.forEach { it.file.delete() }
+                        item.subtitles.tracks.forEach { it.file.delete() }
+                        subtitleIo { item.memory?.prune() }
                     }
                 }
             }
@@ -1286,6 +1418,11 @@ class MpvPlayerController(
         val torrentSizeBytes: Long? = null,
     ) {
         val subtitles = SubtitleSession()
+        var memory: SubtitleMemory? = null
+        var subtitleSaveJob: Job? = null
+        var settingsDirty = false
+        var btCandidates = emptyList<BtSubtitle>()
+        var defaultEmbedded: Long? = null
         val subtitleReady = MutableStateFlow(false)
         var btSubtitleJob: Job? = null
         var btSubtitleTarget: BtSubtitleTarget? = null

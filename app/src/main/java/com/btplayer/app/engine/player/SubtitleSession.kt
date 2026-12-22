@@ -7,7 +7,7 @@ import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** The original bytes exist only for the lifetime of the picker. Reopen the URI for later edits. */
+/** Keep the original bytes in memory only while previewing or applying an import. */
 internal class SubtitleDraft(
     val session: SubtitleSession,
     val uri: Uri,
@@ -25,7 +25,42 @@ internal class SubtitleDraft(
 
 /** One list per video, serialized by the controller. Only successful imports are replayed after a seek. */
 internal class SubtitleSession {
-    class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding, val btFile: TorrentFileRef?)
+    class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding, val btFile: TorrentFileRef?) {
+        var cachedSource: File? = null
+        var downloadId: String? = null
+
+        // A restored track reads its private copy. Only an explicit download may reconnect
+        // it to a live file, and only within this video's own directory.
+        fun matchesRestoredDownload(request: Uri?): Boolean =
+            downloadId != null && downloadId == managedId(managedName(request))
+
+        private fun managedName(request: Uri?): String? {
+            val directory = cachedSource?.parentFile ?: return null
+            val name = File(request?.path ?: return null).name
+            return name.takeIf { request == Uri.fromFile(File(File(directory, "online"), name)) }
+        }
+
+        private fun managedId(name: String?): String? {
+            if (name == null) return null
+            val id = name.substringBefore('-')
+            return id.takeIf { downloadPrefix.matches(id) && name == "$id-$entryName" }
+        }
+
+        fun savedChoice(): SavedSubtitle? {
+            btFile?.let { return SavedSubtitle.Bt(it.fileIndex, encoding) }
+            val copy = cachedSource ?: return null
+            val managed = managedName(uri)
+            if (managed != null && downloadedZipName.matches(managed)) {
+                return SavedSubtitle.Imported(copy.name, entryName, encoding, archiveName = managed)
+            }
+            val name = entryName.substringAfterLast('/').substringAfterLast('\\').takeLast(512)
+            return SavedSubtitle.Imported(copy.name, name, encoding, downloadId ?: managedId(managed))
+        }
+
+        private companion object {
+            val downloadPrefix = Regex("[0-9a-f]{24}")
+        }
+    }
 
     private val imports = mutableListOf<Track>()
     val tracks: List<Track> get() = imports

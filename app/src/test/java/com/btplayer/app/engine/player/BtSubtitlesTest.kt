@@ -16,14 +16,38 @@ import kotlinx.coroutines.withTimeout
 class BtSubtitlesTest {
     private val video = BtSubtitleTarget(TorrentFileRef("sample", 0), srtOnly = false)
 
-    private fun candidates(vararg paths: String, preference: BtSubtitlePreference = BtSubtitlePreference.SIMPLIFIED) =
+    private fun candidates(
+        vararg paths: String,
+        preference: BtSubtitlePreference = BtSubtitlePreference.SIMPLIFIED,
+        remembered: SavedSubtitle.Bt? = null,
+    ) =
         btSubtitleCandidates(video, (listOf("Season/Show.01.mkv") + paths).mapIndexed { index, name ->
             TorrentFileLayout(index, name, when {
                 ".empty." in name -> 0L
                 ".huge." in name -> 4_194_305L
                 else -> 128L
             }, isPadding = ".padding." in name)
-        }, preference)
+        }, preference, remembered)
+
+    fun rememberedTrackSurvivesLanguageChangeWithinWatchLimit() {
+        val paths = ((1..12).map { "Season/Show.01.zh-CN.$it.srt" } + listOf(
+            "Season/Show.01.zh-TW.srt", "Season/Show.02.srt", "Season/Show.01.huge.srt",
+            "Season/Show.01.padding.srt", "Season/Show.01.sup", "Season/Show.01.empty.srt",
+        )).toTypedArray()
+        val saved = SavedSubtitle.Bt(13, SubtitleEncoding.BIG5)
+        val initial = candidates(*paths, preference = BtSubtitlePreference.TRADITIONAL)
+        check(initial.first().rememberedBy(saved))
+        val automatic = candidates(*paths)
+        assertEquals((1..12).toList(), automatic.map { it.file.fileIndex })
+        val restored = candidates(*paths, remembered = saved)
+        assertEquals((1..11).toList() + 13, restored.map { it.file.fileIndex })
+        assertEquals(automatic.take(11), restored.take(11))
+        check(restored.last().shouldSelect(SubtitleChoice(null, autoRank = 0), saved))
+        check(!restored.last().shouldSelect(SubtitleChoice(null), saved))
+        for (index in listOf(-1, 0, 1, 12, 14, 15, 16, 17, 18, 999)) {
+            assertEquals(automatic, candidates(*paths, remembered = saved.copy(index = index)))
+        }
+    }
 
     fun matchesOnlyBoundedSupportedSiblings() {
         val matches = candidates(

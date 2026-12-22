@@ -18,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -112,8 +111,7 @@ class PlayerActivity : ComponentActivity() {
             }
             var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
             var aspectMode by remember { mutableStateOf(PlayerAspectMode.FIT) }
-            var subtitleDelayMs by remember { mutableLongStateOf(0L) }
-            var subtitleScale by remember { mutableFloatStateOf(1.0f) }
+            val subtitleSettings by container.playerController.subtitleSettings.collectAsState()
             var fallbackCachedRanges by remember {
                 mutableStateOf(
                     if (target is PlaybackTarget.Local) listOf(CachedRangeSegment(0f, 1f)) else emptyList(),
@@ -243,8 +241,8 @@ class PlayerActivity : ComponentActivity() {
                     volumeFraction = volumeFraction,
                     playbackSpeed = playbackSpeed,
                     aspectMode = aspectMode,
-                    subtitleDelayMs = subtitleDelayMs,
-                    subtitleScale = subtitleScale,
+                    subtitleDelayMs = subtitleSettings.delayMs,
+                    subtitleScale = subtitleSettings.scale,
                     surfaceEpoch = surfaceEpoch,
                     cachedRanges = effectiveCachedRanges,
                     cachedRangesEstimated = effectiveCachedRangesEstimated,
@@ -344,12 +342,11 @@ class PlayerActivity : ComponentActivity() {
                             ),
                         )
                     },
+                    onResetSubtitleSettings = { scope.launch { container.playerController.resetSubtitleSettings() } },
                     onSubtitleDelayChange = { delayMs ->
-                        subtitleDelayMs = delayMs
                         scope.launch { container.playerController.setSubtitleDelayMs(delayMs) }
                     },
                     onSubtitleScaleChange = { scale ->
-                        subtitleScale = scale
                         scope.launch { container.playerController.setSubtitleScale(scale) }
                     },
                     onSearchOnlineSubtitles = { query ->

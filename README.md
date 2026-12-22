@@ -69,7 +69,7 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 178 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
 ## BT 同名字幕
 
@@ -82,6 +82,18 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 播放器会在筛选前识别文件名后缀中的语言标记，例如 `电影.[简].srt`、`电影.【繁】.ass` 和 `电影.英.srt`。标为「简英双字」或「繁英雙字」的字幕也能匹配英文偏好。
 
 只匹配视频同名或同名加英文句点后缀的 SRT、ASS、SSA、VTT 文本字幕，单个文件不超过 4 MiB。每个视频按优先级最多自动处理 12 份。不会向在线字幕源发送搜索请求。
+
+## 按视频记忆字幕
+
+播放器分别记住每个视频的字幕延迟、字号、手动选择的字幕轨和关闭状态。再次播放时，BT 同名字幕通过校验后会恢复上次选择和编码。未经手动选择的字幕仍跟随全局语言偏好。
+
+同名字幕超过 12 份时，播放器会在 12 条候选中给上次手动选择的有效字幕留一个位置。更改全局语言偏好后仍可恢复这条字幕。
+
+手动加载本地或在线字幕后，应用会在该视频的私有目录保留所选字幕的原始内容和编码。播放中若原文件已移除或读取权限失效，仍可用这份副本更改编码。ZIP 只保留选中的字幕文件，改选其他条目仍需要原压缩包。
+
+播放结束时清理多余副本，原文件和已下载的字幕不受影响。清除缓存或移除 BT 任务可能同时清除该视频的字幕记忆。
+
+点「字幕 → 重置本片字幕」可恢复自动选择、零延迟和默认字号，其他视频的设置保持不变。
 
 ## 外挂字幕编码
 

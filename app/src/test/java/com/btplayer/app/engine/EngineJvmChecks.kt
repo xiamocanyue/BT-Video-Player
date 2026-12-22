@@ -7,6 +7,7 @@ import com.btplayer.app.engine.player.PlatformSrtTest
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.BtSubtitlesTest
+import com.btplayer.app.engine.player.SubtitleMemoryTest
 import com.btplayer.app.engine.player.SubtitleCharsetTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
@@ -84,6 +85,24 @@ object EngineJvmChecks {
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
             BtSubtitlesTest()::matchesOnlyBoundedSupportedSiblings,
+            SubtitleMemoryTest()::settingsArePerVideoAndResetRestoresDefaults,
+            SubtitleMemoryTest()::embeddedSelectionFollowsLanguageAcrossBackendIds,
+            SubtitleMemoryTest()::embeddedSelectionDistinguishesRepeatedLanguagesAndIgnoresExternalTracks,
+            SubtitleMemoryTest()::untaggedAndLegacyEmbeddedSelectionsStaySeparate,
+            SubtitleMemoryTest()::damagedSettingsFallBackWithoutOpeningArbitraryFiles,
+            SubtitleMemoryTest()::importedSourcePreservesEncodingAndOnlyTheChosenEntry,
+            SubtitleMemoryTest()::restoredDownloadMatchesOnlyItsOwnFileAndRetainsManualEncoding,
+            SubtitleMemoryTest()::restoredLocalAndArchiveEntriesNeverClaimDownloadsByTitle,
+            SubtitleMemoryTest()::downloadedZipRestoresTheExactMemberAndSurvivesArchiveRemoval,
+            SubtitleMemoryTest()::missingZipKeepsItsIdentityUntilItIsDownloadedAgain,
+            SubtitleMemoryTest()::archiveMemoryRejectsUnsafeNamesAndUnmanagedSources,
+            SubtitleMemoryTest()::cleanupLeavesARecoverableSelectionWhenTheMainFileIsDamaged,
+            SubtitleMemoryTest()::cleanupProtectsTheFirstImportAndDoesNotUndoReset,
+            SubtitleMemoryTest()::failedBackupDoesNotDiscardSourceFiles,
+            SubtitleMemoryTest()::missingDocumentUsesOnlyTheCurrentTracksOriginalBytes,
+            SubtitleMemoryTest()::cachedSubtitleDoesNotOverrideLiveFilesOrValidationErrors,
+            SubtitleMemoryTest()::rememberedBtIndexBeatsAutomaticLanguageButNotNewUserChoices,
+            BtSubtitlesTest()::rememberedTrackSurvivesLanguageChangeWithinWatchLimit,
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
             BtSubtitlesTest()::bracketedLanguageTagsRankAheadOfUnlabelledTracks,
             BtSubtitlesTest()::bilingualLabelsAreRecognizedBeforeTheTrackLimit,

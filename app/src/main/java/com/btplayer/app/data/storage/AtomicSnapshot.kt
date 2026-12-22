@@ -16,10 +16,7 @@ class AtomicSnapshot {
     @Synchronized
     fun write(target: File, bytes: ByteArray, maxBytes: Int, isValid: (ByteArray) -> Boolean) {
         require(maxBytes > 0 && bytes.size <= maxBytes && isValid(bytes))
-        val backup = backupFile(target)
-        if (Files.isSymbolicLink(target.toPath()) || Files.isSymbolicLink(backup.toPath())) {
-            throw IOException("Symbolic link at snapshot path")
-        }
+        val backup = checkedBackup(target)
         val previous = readValid(target, maxBytes, isValid)
         if (previous != null) replace(backup, previous)
         replace(target, bytes)
@@ -32,6 +29,27 @@ class AtomicSnapshot {
     }
 
     internal fun backupFile(target: File) = File(target.parentFile, "${target.name}.bak")
+
+    /** Synchronize both copies before the caller removes files referenced by an older snapshot. */
+    @Synchronized
+    internal fun checkpoint(target: File, maxBytes: Int, isValid: (ByteArray) -> Boolean): ByteArray? {
+        require(maxBytes > 0)
+        val backup = checkedBackup(target)
+        val current = readValid(target, maxBytes, isValid)
+        val previous = readValid(backup, maxBytes, isValid)
+        val keep = current ?: previous ?: return null
+        if (current == null) replace(target, keep)
+        else if (!current.contentEquals(previous)) replace(backup, keep)
+        return keep
+    }
+
+    private fun checkedBackup(target: File): File {
+        val backup = backupFile(target)
+        if (Files.isSymbolicLink(target.toPath()) || Files.isSymbolicLink(backup.toPath())) {
+            throw IOException("Symbolic link at snapshot path")
+        }
+        return backup
+    }
 
     private fun readValid(file: File, maxBytes: Int, isValid: (ByteArray) -> Boolean): ByteArray? {
         val path = file.toPath()
