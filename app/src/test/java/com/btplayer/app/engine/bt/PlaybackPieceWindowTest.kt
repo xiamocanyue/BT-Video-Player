@@ -121,6 +121,23 @@ class PlaybackPieceWindowTest {
         assertEquals(mapOf(41 to 6_000), deadlines)
     }
 
+    fun unregisteredDualTrackReadsNeverClaimDeadlines() {
+        val scheduler = PieceScheduler(8 * MIB)
+        val video = TrackPieceNeed(18, PieceTrackRole.VIDEO, 0, true)
+        val audio = TrackPieceNeed(29, PieceTrackRole.AUDIO, 5_500, true)
+        scheduler.openPlayback(1, 0, 47, emptyList())
+        scheduler.updatePlaybackPlan(1, DualTrackPlan(0, 1, 15_000, listOf(video), listOf(audio)))
+
+        // advanceSeek can be followed by a disconnect or a rejected read before demand().
+        scheduler.observePlaybackRead(1, 23, 0, PieceUse.PLAYBACK, null)
+        scheduler.observePlaybackRead(1, 29, 0, PieceUse.PLAYBACK, null)
+        val deadlines = mutableMapOf<Int, Int?>()
+        scheduler.apply(true, false, { false }, { _, pieces, _ ->
+            assertEquals(setOf(18, 29), pieces)
+        }, { piece, delay -> deadlines[piece] = delay })
+        assertEquals(mapOf(18 to 0, 29 to 5_500), deadlines)
+    }
+
     fun cancelledDualTrackReadsReleaseOnlyTheirExtraDeadlines() {
         val size = 8 * MIB
         val scheduler = PieceScheduler(size)
@@ -161,6 +178,8 @@ class PlaybackPieceWindowTest {
 
             // A new audio selection can arrive without a seek or backend replacement.
             val oldAudio = block(29)
+            apply()
+            assertEquals(PieceTrackRole.AUDIO, scheduler.roleForPiece(29))
             scheduler.updatePlaybackPlan(session, plan.copy(audioPieces = listOf(audio.copy(piece = 30))))
             apply()
             check(deadlines[29] == 0 && deadlines[30] == 0)

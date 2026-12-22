@@ -19,7 +19,14 @@ internal class PieceScheduler(private val pieceLength: Int) {
         var firstGap: Int? = null
         var dualPlan: DualTrackPlan? = null
         /** Recent actual GET read pieces kept alongside a dual-track plan without wiping either track. */
-        val supplementalReads = LinkedHashSet<Int>()
+        fun supplementalReadRole(piece: Int): PieceTrackRole {
+            val plan = dualPlan ?: return PieceTrackRole.UNKNOWN
+            return when {
+                plan.audioPieces.any { it.piece == piece } -> PieceTrackRole.AUDIO
+                plan.videoPieces.any { it.piece == piece } -> PieceTrackRole.VIDEO
+                else -> PieceTrackRole.UNKNOWN
+            }
+        }
     }
 
     private class Budget(val limit: Long?, val expiresNs: Long) {
@@ -130,10 +137,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
     fun hintPlayback(ref: Long, seek: Int, generation: Long, indexedKeyframe: Boolean = false) {
         val window = playbackWindows[ref] ?: return
         if (generation < window.generation) return
-        if (generation > window.generation) {
-            window.dualPlan = null
-            window.supplementalReads.clear()
-        }
+        if (generation > window.generation) window.dualPlan = null
         window.generation = generation
         window.head = null
         window.firstGap = null
@@ -150,7 +154,6 @@ internal class PieceScheduler(private val pieceLength: Int) {
         if (plan.generation < window.generation) return
         if (plan.generation == window.generation && plan.epoch < window.epoch) return
         if (plan.generation > window.generation || plan.epoch > window.epoch) {
-            window.supplementalReads.clear()
             window.head = null
             window.firstGap = null
         }
@@ -162,9 +165,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
     }
 
     fun clearPlaybackPlan(ref: Long) {
-        val window = playbackWindows[ref] ?: return
-        window.dualPlan = null
-        window.supplementalReads.clear()
+        playbackWindows[ref]?.dualPlan = null
     }
 
     fun observePlaybackRead(ref: Long, piece: Int, generation: Long, use: PieceUse, bitrate: Long?) {
@@ -176,26 +177,16 @@ internal class PieceScheduler(private val pieceLength: Int) {
             window.firstGap = null
             window.keyframe = null
             window.dualPlan = null
-            window.supplementalReads.clear()
         }
         window.generation = generation
         if (use == PieceUse.PLAYBACK) {
             window.bitrate = bitrate
-            val plan = window.dualPlan
-            if (plan != null && plan.generation == generation) {
-                // Dual-track active: supplement the real read piece without letting one track wipe the other track!
-                window.hint = null
-                window.supplementalReads.remove(piece)
-                window.supplementalReads.add(piece)
-                while (window.supplementalReads.size > MAX_SUPPLEMENTAL_READS) {
-                    val oldest = window.supplementalReads.first()
-                    window.supplementalReads.remove(oldest)
-                }
-                return
-            }
+            window.hint = null
+            // A GET can close before registerRead. For indexed playback, only live waiters
+            // in apply() should add a deadline outside the audio/video plan.
+            if (window.dualPlan != null) return
             // Fallback single-window path (unindexed containers).
             if (piece != window.keyframe) window.keyframe = null
-            window.hint = null
             if (window.head?.first?.let { piece < it } == true) window.firstGap = null
             val count = playbackWindowPieces(pieceLength, bitrate)
             window.head = piece..minOf(window.last.toLong(), piece.toLong() + count - 1).toInt()
@@ -242,13 +233,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
         demands.add(waiter)
     }
 
-    fun remove(waiter: PieceWaiter) {
-        if (!demands.remove(waiter) || waiter.use != PieceUse.PLAYBACK) return
-        val window = playbackWindows[waiter.ref.probeBudgetId] ?: return
-        // Drop the GET hint even on disconnect or timeout. Other waiters still contribute
-        // deadline zero independently, and the dual-track plan keeps its own deadlines.
-        if (waiter.seekGeneration == window.generation) window.supplementalReads.remove(waiter.key.index)
-    }
+    fun remove(waiter: PieceWaiter) { demands.remove(waiter) }
 
     fun closeRef(id: Long) {
         playbackWindows.remove(id)
@@ -347,7 +332,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
                 if (window != null && waiter.seekGeneration < window.generation) continue
                 val piece = waiter.key.index
                 val role = if (waiter.use == PieceUse.PROBE) PieceTrackRole.PROBE
-                else window?.dualPlan?.let { roleInPlan(it, piece) } ?: PieceTrackRole.UNKNOWN
+                else window?.supplementalReadRole(piece) ?: PieceTrackRole.UNKNOWN
                 // Another Range read can move the fallback window while this request still waits.
                 // Keep its deadline independent of prefetch and merge overlapping reads by minimum.
                 add(piece, 0, waiter.use, role)
@@ -435,13 +420,6 @@ internal class PieceScheduler(private val pieceLength: Int) {
         prefer: (Int, PieceTrackRole) -> Unit,
         add: (Int, Int, PieceUse, PieceTrackRole) -> Unit,
     ) {
-        // Supplemental actual GET reads get urgent deadline 0 without crowding out the dual plan.
-        for (piece in window.supplementalReads) {
-            if (piece in window.first..last && missing(piece)) {
-                add(piece, 0, PieceUse.PLAYBACK, roleInPlan(plan, piece))
-            }
-        }
-
         val videoMissing = plan.videoPieces.filter { it.piece in window.first..last && missing(it.piece) }
         val audioMissing = plan.audioPieces.filter { it.piece in window.first..last && missing(it.piece) }
         val videoUrgent = videoMissing.filter { it.urgent }
@@ -590,12 +568,6 @@ internal class PieceScheduler(private val pieceLength: Int) {
         }
     }
 
-    private fun roleInPlan(plan: DualTrackPlan, piece: Int): PieceTrackRole = when {
-        plan.audioPieces.any { it.piece == piece } -> PieceTrackRole.AUDIO
-        plan.videoPieces.any { it.piece == piece } -> PieceTrackRole.VIDEO
-        else -> PieceTrackRole.UNKNOWN
-    }
-
     private fun quantizeDeadline(rawMs: Int): Int {
         if (rawMs <= 0) return 0
         return ((rawMs + 250) / 500) * 500
@@ -612,7 +584,6 @@ internal class PieceScheduler(private val pieceLength: Int) {
     internal companion object {
         const val ROLLING_PREVIEW_SLOTS = 3
         const val MAX_TIMED_DUAL_PIECES = 10
-        const val MAX_SUPPLEMENTAL_READS = 4
         const val DEADLINE_DIFF_THRESHOLD_MS = 500
     }
 }
