@@ -98,6 +98,10 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
+## 设置页
+
+「设置与存储」顶部的存储清理、接收分享、源规则和字幕管理入口使用更大的图标和字号。快捷卡片和下方分组会根据屏幕可用高度调整间距。使用大字体、分屏或展开分组时可上下滚动。
+
 ## 手机浏览网页
 
 内置浏览器默认按手机宽度排版，支持双指缩放。遇到需要左右滚动的宽表格，可点右上角「⋮」→「查看网页全貌」，再选「使用手机排版」切回。切换无需刷新，选择在本次浏览期间有效。收藏站点和系统浏览器打开也在这个菜单里。
