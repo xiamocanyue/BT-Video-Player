@@ -62,6 +62,54 @@ class SourceNetworkTest {
         assertEquals(listOf(InetAddress.getByName("1.1.1.1")), dns.lookup("1.1.1.1"))
     }
 
+    fun vpnDnsAcceptsFakeAddressesOnlyForDomainLookupsOnTheTunnel() {
+        val answers = listOf("198.18.0.1", "198.19.255.254").map(InetAddress::getByName)
+        val resolver = object : Dns {
+            override fun lookup(hostname: String) = answers
+        }
+        val vpn = PublicSourceDns(resolver, boundToVpn = true)
+        assertEquals(answers, vpn.lookup("search.example.com"))
+        for (ip in answers) {
+            check(!isPublicAddress(ip))
+            check(allowsSourceAddress("search.example.com", ip, boundToVpn = true))
+            check(!allowsSourceAddress("search.example.com", ip, boundToVpn = false))
+            assertThrows<UnsafeSourceAddress> { policy.url("https://${ip.hostAddress}/") }
+        }
+        for (host in listOf("198.18.0.1", "198.19.255.254", "198.18.1", "localhost", "host.local.",
+                "host.localhost", "router.lan", "server.internal", "bad..example.com")) {
+            assertThrows<UnknownHostException> { vpn.lookup(host) }
+        }
+        assertThrows<UnknownHostException> { PublicSourceDns(resolver).lookup("search.example.com") }
+    }
+
+    fun vpnDnsStillRejectsEveryMixedPrivateAnswer() {
+        val fake = InetAddress.getByName("198.18.0.2")
+        for (host in listOf("127.0.0.1", "10.0.0.1", "172.16.5.1", "192.168.1.1", "169.254.1.2",
+                "100.64.0.1", "0.0.0.0", "198.51.100.1", "::1", "fe80::1", "fd00::1", "::ffff:10.0.0.2")) {
+            val privateAddress = InetAddress.getByName(host)
+            val dns = PublicSourceDns(object : Dns {
+                override fun lookup(hostname: String) = listOf(fake, privateAddress)
+            }, boundToVpn = true)
+            assertThrows<UnknownHostException> { dns.lookup("search.example.com") }
+            check(!allowsSourceAddress("search.example.com", privateAddress, boundToVpn = true))
+        }
+    }
+
+    fun vpnRouteRequiresAnApprovedHttpsSourceOnEachHop() {
+        val config = SourceNetworkSettings()
+        val source = SourceNetworkPolicy(allowHttp = true, allowedHosts = setOf("example.com"))
+        check(config.canUseSourceVpn(request.url, source))
+        check(!config.canUseSourceVpn(request.url, policy))
+        check(!config.canUseSourceVpn(request.url, source.copy(allowedHosts = setOf("other.example.com"))))
+        val downgrade = redirectedSourceRequest(request, "http://example.com/plain", 0, source)
+        check(!config.canUseSourceVpn(downgrade.url, source))
+        check(!config.canUseSourceVpn(source.url("https://example.com:8443/"), source))
+        check(!config.copy(dohEnabled = true).canUseSourceVpn(request.url, source))
+        for (proxy in listOf(SourceProxy.HTTP_CONNECT, SourceProxy.SOCKS5)) {
+            check(!config.copy(proxy = proxy).canUseSourceVpn(request.url, source))
+        }
+    }
+
     fun sourceUrlRequiresHttpsUnlessExplicitlyAllowed() {
         listOf("http://example.com", "file:///tmp/a", "content://example.com/a", "data:text/plain,test",
             "https://user:pass@example.com", "https://[::ffff:127.0.0.1]/").forEach {

@@ -131,7 +131,7 @@ class AppContainer(context: Context) {
                 ProxyMode.SOCKS5 -> SourceProxy.SOCKS5
             }
             SourceNetworkSettings(proxy, config.proxyHost, config.proxyPort, config.dohEnabled, config.dohUrl)
-        }) { line ->
+        }, activeVpn = networkMonitor::activeSourceVpn) { line ->
             engineScope.launch(Dispatchers.IO) { DiagnosticLog.i("BtSource", line) }
         }
     }

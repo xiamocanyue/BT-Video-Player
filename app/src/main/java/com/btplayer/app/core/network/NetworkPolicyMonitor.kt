@@ -32,6 +32,13 @@ class NetworkPolicyMonitor(context: Context, scope: CoroutineScope) {
         context.applicationContext.getSystemService(ConnectivityManager::class.java),
     )
 
+    // Require positive VPN identification. A missing NOT_VPN flag alone is insufficient.
+    internal fun activeSourceVpn(): Network? {
+        val active = connectivity.activeNetwork ?: return null
+        val capabilities = connectivity.getNetworkCapabilities(active) ?: return null
+        return active.takeIf { capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
+    }
+
     val state: StateFlow<NetworkPolicyState> = callbackFlow {
         var active: Network? = null
         var capabilities: NetworkCapabilities? = null
