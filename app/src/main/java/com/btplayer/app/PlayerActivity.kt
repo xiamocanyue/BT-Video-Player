@@ -41,6 +41,7 @@ import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.ui.player.OnlineSubtitleSheet
 import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
+import com.btplayer.app.ui.player.torrentSubtitleTitle
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
 import com.btplayer.app.ui.player.supportsSubtitleSync
 import com.btplayer.app.ui.theme.BtPlayerTheme
@@ -365,7 +366,12 @@ class PlayerActivity : ComponentActivity() {
                         scope.launch { container.playerController.setSubtitleScale(scale) }
                     },
                     onSearchOnlineSubtitles = { query ->
-                        if (!subtitleBusy) onlineTitle = query
+                        if (!subtitleBusy) scope.launch {
+                            onlineTitle = if (torrentTarget == null) query else {
+                                val name = container.playerController.torrentFileName(playbackHost, torrentTarget)
+                                torrentSubtitleTitle(name, query, torrentTarget.file.torrentId)
+                            }
+                        }
                     },
                 )
             }

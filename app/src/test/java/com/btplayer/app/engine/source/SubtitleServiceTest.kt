@@ -5,6 +5,7 @@ import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
+import com.btplayer.app.ui.player.torrentSubtitleTitle
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -434,6 +435,39 @@ class SubtitleServiceTest {
         check(subtitleKeyword("ABC-123 720p sample.mp4") == "ABC-123")
         check(subtitleKeyword("content://private/secret.mkv").isEmpty())
         check(!query.toString().contains(query.keyword))
+    }
+
+    fun torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId() {
+        val id = "ad5d3327-2144-480b-8136-b6dddc0fd3bd"
+        fun keyword(file: String?, title: String) = subtitleKeyword(torrentSubtitleTitle(file, title, id))
+        check(keyword("Sample.Show.S01E02.1080p.mp4", id) == "Sample Show S01E02")
+        check(keyword("Sample.Show.S01E01.1080p.mp4", "剧集合集") == "Sample Show S01E01")
+        check(keyword("1PONDO-123456_002.mkv", "1PONDO-123456_001") == "1PONDO-123456_002")
+        check(keyword(null, id).isEmpty())
+        check(keyword(" ", "BT:$id:1").isEmpty())
+        check(keyword(id.uppercase() + ".mp4", "剧集合集") == "剧集合集")
+        check(keyword(null, "magnet:?xt=example").isEmpty())
+        check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
+    }
+
+    fun subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels() {
+        check(subtitleKeyword("Example.Show.Episode.12.1080p.mp4") == "Example Show Episode 12")
+        check(subtitleKeyword("示例剧集_EP03_720p.mkv") == "示例剧集 EP03")
+        check(subtitleKeyword("/private/Sample.Movie.Part.02.2024.1080p.mkv") == "Sample Movie Part 02 2024")
+        check(subtitleKeyword("Classic Film Disc 01.mkv") == "Classic Film Disc 01")
+        check(subtitleKeyword("Show.S01E02.720p.mkv") == "Show S01E02")
+        check(subtitleKeyword("ep02.mkv") == "EP-02")
+        check(subtitleKeyword("Example.ABC-123.1080p.mp4") == "ABC-123")
+    }
+
+    fun subtitleKeywordKeepsMultipartCodesDistinct() {
+        check(subtitleKeyword("[1pondo-123456_001_1080p].mp4") == "1PONDO-123456_001")
+        check(subtitleKeyword("1PONDO-123456_002.mkv") == "1PONDO-123456_002")
+        check(subtitleKeyword("1PONDO-123456-002.mkv") == "1PONDO-123456_002")
+        check(subtitleKeyword("1PONDO-123456_001 1PONDO-123456_002.mkv") == "1PONDO-123456 001 1PONDO-123456 002")
+        check(subtitleKeyword("1pondo-123456_0012.mp4") == "1pondo-123456 0012")
+        check(subtitleKeyword("ABC_123_1080p_BluRay.mp4") == "ABC-123")
+        check(subtitleKeyword("Sample_Movie_2024_1080p_x265.mkv") == "Sample Movie 2024")
     }
 
     fun wholeSecondSrtCuesArePlayableWithoutChangingOtherText() {

@@ -147,6 +147,11 @@ class MpvPlayerController(
     internal suspend fun openForHost(host: Any, target: PlaybackTarget, resumeAtMs: Long, paused: Boolean) =
         openInternal(target, resumeAtMs, host, paused)
 
+    // For BT playback Media.title is the selected file's basename, even when streaming over HTTP.
+    internal suspend fun torrentFileName(host: Any, target: PlaybackTarget.Torrent): String? = operation {
+        media?.takeIf { activeHost === host && it.target == target }?.title
+    }
+
     private suspend fun openInternal(
         target: PlaybackTarget,
         resumeAtMs: Long,
