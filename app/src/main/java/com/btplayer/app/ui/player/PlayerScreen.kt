@@ -54,7 +54,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -954,20 +953,7 @@ internal fun PlayerScreen(
 
                 SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
 
-                // Scale slider
-                Column {
-                    Text(
-                        text = "字号缩放：${(subtitleScale * 100).toInt()}%",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = palette.inkPrimary,
-                    )
-                    Slider(
-                        value = subtitleScale,
-                        onValueChange = onSubtitleScaleChange,
-                        valueRange = 0.6f..1.8f,
-                    )
-                }
+                SubtitleScaleControls(subtitleScale, onSubtitleScaleChange)
 
                 Spacer(Modifier.height(10.dp))
             }
