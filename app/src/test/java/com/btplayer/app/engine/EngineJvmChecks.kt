@@ -86,6 +86,7 @@ object EngineJvmChecks {
             SubtitleServiceTest()::onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes,
             SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
             SubtitleServiceTest()::explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation,
+            SubtitleServiceTest()::invalidSizedDownloadsStayRemovableAndAreNeverReused,
             SubtitleServiceTest()::incompleteOnlineZipIsNotSavedEvenWhenTheFirstEpisodePlays,
             SubtitleServiceTest()::interruptedEpisodePackIsRepairedOnlyFromACompleteDownload,
             SubtitleServiceTest()::openSubtitlesUsesFileIdAndIsolatesCredentials,

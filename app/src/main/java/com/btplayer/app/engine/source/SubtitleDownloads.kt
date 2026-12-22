@@ -17,6 +17,13 @@ import kotlinx.coroutines.ensureActive
 
 internal const val MAX_SUBTITLE_DOWNLOAD_BYTES = 8 * 1024 * 1024
 
+// Archives have a separate download limit. Single files must also fit the player's decoder.
+internal val DownloadedSubtitle.hasSupportedSize: Boolean
+    get() {
+        val limit = if (file.extension == "zip") MAX_SUBTITLE_DOWNLOAD_BYTES else SubtitleCharsetHelper.MAX_FILE
+        return sizeBytes in 1L..limit.toLong()
+    }
+
 /** Keep the original encoding for offline replay and manual re-decoding. The player writes its own UTF-8 track. */
 internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     private val saved = Regex("[0-9a-f]{24}-.+\\.(srt|vtt|ass|ssa|zip)")
@@ -27,8 +34,8 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
         if (!Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS)) return emptyList()
         return folder.listFiles().orEmpty().mapNotNull { file ->
             if (!saved.matches(file.name) || !Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) return@mapNotNull null
-            val size = file.length()
-            if (size > 0) DownloadedSubtitle(file, size, file.lastModified()) else null
+            // Keep damaged downloads visible so the user can remove them.
+            DownloadedSubtitle(file, file.length(), file.lastModified())
         }.sortedByDescending { it.modifiedMs }
     }
 
@@ -45,7 +52,7 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     }
 
     private fun isUsable(item: DownloadedSubtitle): Boolean {
-        if (item.sizeBytes > MAX_SUBTITLE_DOWNLOAD_BYTES) return false
+        if (!item.hasSupportedSize) return false
         return try {
             val bytes = ByteArray(item.sizeBytes.toInt())
             DataInputStream(Files.newInputStream(item.file.toPath(), NOFOLLOW_LINKS)).use {
