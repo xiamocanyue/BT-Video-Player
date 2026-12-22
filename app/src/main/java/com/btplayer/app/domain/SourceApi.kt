@@ -63,7 +63,8 @@ interface SubtitleSearchApi {
     val providers: Flow<Map<String, String>> get() = flowOf(emptyMap())
     suspend fun search(query: SubtitleQuery): SourceResult<List<SubtitleCandidate>>
     suspend fun fetch(candidate: SubtitleCandidate, mediaKey: String): SourceResult<File>
-    suspend fun downloaded(mediaKey: String): List<File> = emptyList()
+    suspend fun downloaded(mediaKey: String): List<DownloadedSubtitle> = emptyList()
+    suspend fun removeDownload(mediaKey: String, item: DownloadedSubtitle): Boolean = false
 }
 
 sealed interface SourceResult<out T> {
@@ -249,6 +250,11 @@ data class MagnetCandidate(
     val upstream: String? = null,
 ) {
     override fun toString(): String = "MagnetCandidate(<redacted>)"
+}
+
+data class DownloadedSubtitle(val file: File, val sizeBytes: Long, val modifiedMs: Long) {
+    val displayName: String get() = file.name.substringAfter('-')
+    override fun toString() = "DownloadedSubtitle(<redacted>)"
 }
 
 data class SubtitleQuery(

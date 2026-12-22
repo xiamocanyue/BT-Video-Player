@@ -108,11 +108,103 @@ class SubtitleServiceTest {
         check(requests.single().header("Connection") == "close")
         check(results.single() == sample)
         val file = (api.fetch(sample, key) as SourceResult.Success).value
-        check(file.parentFile.name == "online" && file.readBytes().contentEquals(gbk))
-        check(api.downloaded(key).single() == file && api.downloaded("LOCAL:other").isEmpty())
+        val folder = requireNotNull(file.parentFile)
+        check(folder.name == "online" && file.readBytes().contentEquals(gbk))
+        val saved = api.downloaded(key).single()
+        check(saved.file == file && saved.sizeBytes == gbk.size.toLong() && saved.modifiedMs == file.lastModified())
+        check(saved.displayName == file.name.substringAfter('-') && api.downloaded("LOCAL:other").isEmpty())
         check((api.fetch(sample, key) as SourceResult.Success).value == file)
         check(requests.size == 3 && requests.none { it.header("Api-Key") != null })
         check(requests.last().header("Connection") == "close")
+
+        val other = "BT:another:0"
+        val sibling = (api.fetch(sample, other) as SourceResult.Success).value
+        val temp = File(folder, ".subtitle-upload.part").apply { writeText("unrelated") }
+        val unmanaged = File(folder, "manual.srt").apply { writeText(cue) }
+        check(!api.removeDownload(other, saved) && !api.removeDownload("bad", saved))
+        check(!api.removeDownload(key, DownloadedSubtitle(unmanaged, unmanaged.length(), unmanaged.lastModified())))
+        check(!api.removeDownload(key, saved.copy(modifiedMs = saved.modifiedMs - 1)))
+        check(api.downloaded(key) == listOf(saved) && file.exists())
+        check(api.removeDownload(key, saved) && !api.removeDownload(key, saved))
+        check(!file.exists() && api.downloaded(key).isEmpty())
+        check(temp.exists() && unmanaged.exists() && sibling.readBytes().contentEquals(gbk))
+        check(requests.size == 5)
+        check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(gbk))
+        check(requests.size == 7)
+    }
+
+    fun explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation() = test { api ->
+        var content = cue
+        respond = { request, response ->
+            val body = if (request.url.encodedPath == "/strapi/uploads/demo.srt") content
+                else """{"download_url":"/uploads/demo.srt"}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        file.writeText("1\n00:00:")
+        check(api.downloaded(key).single().file == file && requests.size == 2)
+
+        content = "<html>blocked</html>"
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(requests.size == 4 && file.readText() == "1\n00:00:")
+        content = cue
+        check((api.fetch(sample, key) as SourceResult.Success).value == file)
+        check(file.readText() == cue && api.downloaded(key).single().file == file)
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
+    }
+
+    private fun episodePack(): Pair<ByteArray, ByteArray> {
+        val output = ByteArrayOutputStream()
+        val firstOnly = ZipOutputStream(output).use { zip ->
+            zip.setComment("PK\u0005\u0006".padEnd(65_535, 'a'))
+            zip.putNextEntry(ZipEntry("第一集.srt"))
+            zip.write(cue.encodeToByteArray())
+            zip.closeEntry()
+            val partial = output.toByteArray()
+            zip.putNextEntry(ZipEntry("第二集.srt"))
+            zip.write(cue.replace("片尾", "第二集").encodeToByteArray())
+            zip.closeEntry()
+            partial
+        }
+        return firstOnly to output.toByteArray()
+    }
+
+    private fun Fixture.serveEpisodePack(content: () -> ByteArray) {
+        respond = { request, response ->
+            response.body(if (request.url.encodedPath.startsWith("/strapi/uploads/")) content().toResponseBody()
+                else """{"download_url":"/uploads/episodes.zip"}""".toResponseBody()).build()
+        }
+    }
+
+    fun incompleteOnlineZipIsNotSavedEvenWhenTheFirstEpisodePlays() = test { api ->
+        val (firstOnly, full) = episodePack()
+        var content = firstOnly
+        serveEpisodePack { content }
+        val response = api.fetch(sample, key)
+        check(response is SourceResult.Failure && response.error is SourceError.Blocked)
+        content = full.copyOf(full.size - 1) // Last byte of the ZIP comment is missing.
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(api.downloaded(key).isEmpty())
+        content = full
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        check(file.extension == "zip" && file.readBytes().contentEquals(full))
+    }
+
+    fun interruptedEpisodePackIsRepairedOnlyFromACompleteDownload() = test { api ->
+        val (firstOnly, full) = episodePack()
+        var content = full
+        serveEpisodePack { content }
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        file.writeBytes(firstOnly)
+        check(api.downloaded(key).single().file == file && requests.size == 2)
+        content = full.copyOf(full.size - 1)
+        check(api.fetch(sample, key) is SourceResult.Failure)
+        check(file.readBytes().contentEquals(firstOnly) && requests.size == 4)
+        content = full
+        check((api.fetch(sample, key) as SourceResult.Success).value == file)
+        val second = file.inputStream().use { SubtitleCharsetHelper().readSource(it, file.name, false, "第二集.srt") }
+        check(second.bytes.decodeToString().contains("第二集"))
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 6)
     }
 
     fun openSubtitlesUsesFileIdAndIsolatesCredentials() = test("test-key") { api ->
@@ -220,6 +312,19 @@ class SubtitleServiceTest {
         check(api.downloaded(key).isEmpty())
         content = zip("folder/ok.srt")
         check((api.fetch(sample, key) as SourceResult.Success).value.extension == "zip")
+        val archive = api.downloaded(key).single()
+        val before = requests.size
+        check((api.fetch(sample, key) as SourceResult.Success).value == archive.file && requests.size == before)
+        archive.file.writeBytes(content.copyOf(16))
+        check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(content))
+        check(requests.size == before + 2)
+        java.io.RandomAccessFile(archive.file, "rw").use { it.setLength(MAX_SUBTITLE_DOWNLOAD_BYTES + 1L) }
+        check((api.fetch(sample, key) as SourceResult.Success).value.readBytes().contentEquals(content))
+        check(requests.size == before + 4)
+        archive.file.appendBytes(byteArrayOf(1))
+        check(!api.removeDownload(key, archive))
+        check(api.removeDownload(key, api.downloaded(key).single()))
+        check(api.downloaded(key).isEmpty())
     }
 
     fun subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement() {

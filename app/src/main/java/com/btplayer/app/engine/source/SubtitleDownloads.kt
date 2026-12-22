@@ -1,30 +1,67 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.domain.DownloadedSubtitle
 import com.btplayer.app.domain.SubtitleCandidate
 import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
+import java.io.DataInputStream
 import java.io.File
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.util.zip.ZipEntry
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+
+internal const val MAX_SUBTITLE_DOWNLOAD_BYTES = 8 * 1024 * 1024
 
 /** Keep the original encoding for offline replay and manual re-decoding. The player writes its own UTF-8 track. */
 internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     private val saved = Regex("[0-9a-f]{24}-.+\\.(srt|vtt|ass|ssa|zip)")
     private val invalidName = Regex("""[^\p{L}\p{N} ._()\[\]-]+""")
 
-    fun list(directory: File): List<File> {
+    fun list(directory: File): List<DownloadedSubtitle> {
         val folder = File(directory, "online")
         if (!Files.isDirectory(folder.toPath(), NOFOLLOW_LINKS)) return emptyList()
-        return folder.listFiles().orEmpty().filter {
-            saved.matches(it.name) && Files.isRegularFile(it.toPath(), NOFOLLOW_LINKS) && it.length() > 0
-        }.sortedByDescending { it.lastModified() }
+        return folder.listFiles().orEmpty().mapNotNull { file ->
+            if (!saved.matches(file.name) || !Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS)) return@mapNotNull null
+            val size = file.length()
+            if (size > 0) DownloadedSubtitle(file, size, file.lastModified()) else null
+        }.sortedByDescending { it.modifiedMs }
     }
 
-    fun prefix(candidate: SubtitleCandidate): String =
+    // Resolve the file from this video's current downloads, never delete a caller-supplied path.
+    fun remove(directory: File, item: DownloadedSubtitle): Boolean {
+        val current = list(directory).firstOrNull { it == item } ?: return false
+        return Files.deleteIfExists(current.file.toPath())
+    }
+
+    // Only inspect matching files on an explicit download. Listing and deleting stay metadata-only.
+    fun reusable(directory: File, candidate: SubtitleCandidate): File? {
+        val prefix = prefix(candidate)
+        return list(directory).firstOrNull { it.file.name.startsWith(prefix) && isUsable(it) }?.file
+    }
+
+    private fun isUsable(item: DownloadedSubtitle): Boolean {
+        if (item.sizeBytes > MAX_SUBTITLE_DOWNLOAD_BYTES) return false
+        return try {
+            val bytes = ByteArray(item.sizeBytes.toInt())
+            DataInputStream(Files.newInputStream(item.file.toPath(), NOFOLLOW_LINKS)).use {
+                it.readFully(bytes)
+                if (it.read() != -1) return false
+            }
+            validate(bytes, item.file.name, null) == item.file.extension
+        } catch (_: IOException) {
+            false
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+    }
+
+    private fun prefix(candidate: SubtitleCandidate): String =
         sha256Hex((candidate.sourceId + "\n" + candidate.candidateId).encodeToByteArray()).take(24) + "-"
 
     suspend fun save(directory: File, candidate: SubtitleCandidate, bytes: ByteArray, fileName: String): File {
@@ -46,6 +83,25 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
         }
     }
 
+    // ZipInputStream can finish successfully when the download stops between two entries.
+    // Check the end record and its optional comment before trusting any readable episode.
+    private fun hasZipEnd(bytes: ByteArray): Boolean {
+        val data = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
+        val last = bytes.size - ZipEntry.ENDHDR
+        for (end in last downTo maxOf(0, last - 0xffff)) {
+            if (data.getInt(end).toLong() != ZipEntry.ENDSIG) continue
+            val commentSize = data.getShort(end + ZipEntry.ENDCOM).toInt() and 0xffff
+            if (commentSize != last - end) continue
+            val directory = data.getInt(end + ZipEntry.ENDOFF)
+            val size = data.getInt(end + ZipEntry.ENDSIZ)
+            if (directory in ZipEntry.LOCHDR..(end - ZipEntry.CENHDR) &&
+                size in ZipEntry.CENHDR..(end - directory) &&
+                data.getInt(directory).toLong() == ZipEntry.CENSIG
+            ) return true
+        }
+        return false
+    }
+
     private fun validate(bytes: ByteArray, fileName: String, hint: String?): String {
         fun magic(vararg signature: Int) = bytes.size >= signature.size &&
             signature.indices.all { (bytes[it].toInt() and 255) == signature[it] }
@@ -54,6 +110,7 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
             throw SubtitleProblem(UnsupportedSubtitleArchive.MESSAGE)
         }
         val zipped = magic(80, 75, 3, 4)
+        if (zipped && !hasZipEnd(bytes)) throw SubtitleProblem("字幕 ZIP 不完整，请重新下载")
         val source = helper.readSource(bytes.inputStream(), if (zipped) "source.zip" else "source.srt", false)
         val actual = helper.detectFormat(helper.decode(source.bytes))
             ?: throw SubtitleProblem("文件中没有可识别的字幕时间轴，请尝试其他结果")

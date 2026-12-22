@@ -72,6 +72,9 @@ object EngineJvmChecks {
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
             SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
+            SubtitleServiceTest()::explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation,
+            SubtitleServiceTest()::incompleteOnlineZipIsNotSavedEvenWhenTheFirstEpisodePlays,
+            SubtitleServiceTest()::interruptedEpisodePackIsRepairedOnlyFromACompleteDownload,
             SubtitleServiceTest()::openSubtitlesUsesFileIdAndIsolatesCredentials,
             SubtitleServiceTest()::rejectsKeyRedirectAndUntrustedDownloadLinks,
             SubtitleServiceTest()::onlineZipWithAppleDoubleMetadataPreservesOriginalDownload,
