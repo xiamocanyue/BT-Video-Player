@@ -348,6 +348,7 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onToggleSubtitles = { container.playerController.toggleSubtitles(playbackHost) },
                     onSelectSubtitleTrack = { trackId ->
                         scope.launch { container.playerController.selectSubtitleTrack(trackId) }
                     },

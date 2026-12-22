@@ -26,13 +26,3 @@ private fun String.compactTrackTitle(): String {
     return title.substring(0, title.offsetByCodePoints(0, 8)) + "…" +
         title.substring(title.offsetByCodePoints(title.length, -11))
 }
-
-// Track IDs can change or be reused after a player restart. Ask the user if a match is ambiguous.
-internal fun List<SubtitleTrackInfo>.trackToEnable(previous: SubtitleTrackInfo?): Long? {
-    if (previous == null) return firstOrNull()?.trackId
-    val matches = filter {
-        it.title == previous.title && it.language == previous.language &&
-            it.isExternal == previous.isExternal && it.isBtCompanion == previous.isBtCompanion
-    }
-    return (matches.firstOrNull { it.trackId == previous.trackId } ?: matches.singleOrNull())?.trackId
-}

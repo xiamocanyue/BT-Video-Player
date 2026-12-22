@@ -613,6 +613,7 @@ class MpvPlayerController(
     internal suspend fun resetSubtitleSettings() = operation {
         val item = media ?: return@operation
         updateSubtitleSettings(SubtitleSettings())
+        item.hiddenSubtitles = null
         applyOptions()
         selectedSubtitle = null
         val current = backend?.takeIf { item.loaded } ?: return@operation
@@ -695,11 +696,15 @@ class MpvPlayerController(
         }
     }
 
-    suspend fun selectSubtitleTrack(trackId: Long?) = operation {
-        val item = media ?: return@operation
+    suspend fun selectSubtitleTrack(trackId: Long?) {
+        operation { applyPrimarySubtitle(trackId) }
+    }
+
+    private suspend fun applyPrimarySubtitle(trackId: Long?): Boolean {
+        val item = media ?: return false
         val current = backend
-        if (trackId != null && current == null) return@operation
-        try {
+        if (trackId != null && current == null) return false
+        return try {
             val file = trackId?.let { current?.externalSubtitles()?.get(it) }
             current?.selectSubtitle(trackId)
             val tracks = current?.displayTracks().orEmpty()
@@ -711,8 +716,40 @@ class MpvPlayerController(
             selectedSubtitle = SubtitleChoice(trackId, file)
             updateSubtitleSettings(subtitleSettings.value.copy(choice = choice))
             mutableTracks.value = tracks
+            item.hiddenSubtitles = null
+            true
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
+            false
+        }
+    }
+
+    // Choose and apply both tracks under the same playback lock. A second tap or
+    // a backend reopen must not interleave with restoring the pair.
+    internal suspend fun toggleSubtitles(host: Any): Boolean = operation {
+        val item = media ?: return@operation false
+        val current = backend ?: return@operation false
+        if (activeHost !== host || !item.loaded || item.reopenStartedMs != null) return@operation false
+        try {
+            val tracks = current.displayTracks()
+            val primary = tracks.firstOrNull { it.isSelected }
+            if (primary != null) {
+                val hidden = HiddenSubtitles(primary, tracks.firstOrNull { it.isSecondary }, current.externalSubtitles())
+                if (!applyPrimarySubtitle(null)) return@operation false
+                item.hiddenSubtitles = hidden
+            } else {
+                val selection = tracks.tracksToEnable(item.hiddenSubtitles, current.externalSubtitles())
+                    ?: return@operation false
+                if (!applyPrimarySubtitle(selection.primary)) return@operation false
+                if (current is MpvBackend && selection.secondary != null) {
+                    current.selectSecondary(selection.secondary, item.secondaryPosition)
+                    mutableTracks.value = current.displayTracks()
+                }
+            }
+            true
+        } catch (error: IOException) {
+            DiagnosticLog.w("BtPlayer", "Toggle subtitles failed · ${DiagnosticLog.errorSummary(error)}")
+            false
         }
     }
 
@@ -1500,6 +1537,7 @@ class MpvPlayerController(
         var settingsDirty = false
         var btCandidates = emptyList<BtSubtitle>()
         var defaultEmbedded: Long? = null
+        var hiddenSubtitles: HiddenSubtitles? = null
         val subtitleReady = MutableStateFlow(false)
         var btSubtitleJob: Job? = null
         var btSubtitleTarget: BtSubtitleTarget? = null

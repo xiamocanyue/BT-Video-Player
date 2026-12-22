@@ -66,6 +66,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,6 +106,7 @@ import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatDuration
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToLong
@@ -147,6 +149,7 @@ internal fun PlayerScreen(
     onSecondaryPosition: suspend (Int) -> Unit,
     onSelectSecondarySubtitle: ((Long?) -> Unit)?,
     onSelectSubtitleTrack: (Long?) -> Unit,
+    onToggleSubtitles: suspend () -> Boolean,
     onResetSubtitleSettings: () -> Unit,
     onPickLocalSubtitle: () -> Unit,
     onChangeSubtitleEncoding: (Long) -> Unit,
@@ -171,7 +174,7 @@ internal fun PlayerScreen(
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
-    var lastPrimary by remember(title) { mutableStateOf<SubtitleTrackInfo?>(null) }
+    val subtitleScope = rememberCoroutineScope()
     var showSpeedPicker by remember { mutableStateOf(false) }
     var isLongPressBoost by remember { mutableStateOf(false) }
     var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -768,12 +771,8 @@ internal fun PlayerScreen(
                                 val primary = subtitleTracks.firstOrNull { it.isSelected }
                                 IconButton(onClick = {
                                     showSpeedPicker = false
-                                    if (primary != null) {
-                                        lastPrimary = primary
-                                        onSelectSubtitleTrack(null)
-                                    } else {
-                                        val id = subtitleTracks.trackToEnable(lastPrimary)
-                                        if (id == null) showSubtitleSheet = true else onSelectSubtitleTrack(id)
+                                    subtitleScope.launch {
+                                        if (!onToggleSubtitles()) showSubtitleSheet = true
                                     }
                                 }) {
                                     Icon(
@@ -854,10 +853,7 @@ internal fun PlayerScreen(
                         Text("字幕调节", style = MaterialTheme.typography.titleMedium,
                             color = palette.inkPrimary)
                     }) {
-                        CompactPillButton("重置本片字幕", onClick = {
-                            lastPrimary = null
-                            onResetSubtitleSettings()
-                        })
+                        CompactPillButton("重置本片字幕", onClick = onResetSubtitleSettings)
                     }
                     SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
                     SubtitleScaleControls(subtitleScale, onSubtitleScaleChange)

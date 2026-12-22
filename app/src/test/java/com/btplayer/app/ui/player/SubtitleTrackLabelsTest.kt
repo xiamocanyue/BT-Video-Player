@@ -41,16 +41,3 @@ internal fun compactTrackLabelsKeepSuffixAndDistinguishCollisions() {
     assertEquals("2 · 1234567🎞…ode.chs.srt", labels[2L])
     assertEquals("简体 中文", labels[3L])
 }
-
-internal fun quickSubtitleToggleRestoresThePrimaryOrOpensThePicker() {
-    val first = SubtitleTrackInfo(1L, "英文")
-    val last = SubtitleTrackInfo(2L, "简中", isExternal = true, isSelected = true)
-    val other = last.copy(trackId = 3L, isSelected = false)
-    assertEquals(null, emptyList<SubtitleTrackInfo>().trackToEnable(null))
-    assertEquals(1L, listOf(first, other).trackToEnable(null))
-    assertEquals(2L, listOf(first, other, last.copy(isSelected = false)).trackToEnable(last))
-    assertEquals(3L, listOf(first, other).trackToEnable(last))
-    assertEquals(null, listOf(first.copy(trackId = 2L)).trackToEnable(last))
-    assertEquals(null, listOf(other, other.copy(trackId = 4L)).trackToEnable(last))
-    assertEquals(null, listOf(other.copy(isBtCompanion = true)).trackToEnable(last))
-}
