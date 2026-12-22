@@ -13,6 +13,8 @@ import android.provider.OpenableColumns
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.PieceTrackRole
+import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.engine.bt.CompletedPayload
 import com.btplayer.app.engine.bt.FilePieceSnapshot
 import com.btplayer.app.engine.bt.PieceUnavailable
@@ -85,6 +87,7 @@ class MpvPlayerController(
     private var surface: Surface? = null
     private var surfaceGeneration = -1L
     private var surfaceSize: Pair<Int, Int>? = null
+    private var subtitleAppearance = SubtitleAppearance().renderStyle()
     private val mutableSurfaceEpoch = MutableStateFlow(0L)
     internal val surfaceEpoch = mutableSurfaceEpoch.asStateFlow()
     private var monitor: Job? = null
@@ -508,6 +511,12 @@ class MpvPlayerController(
         applyOptions()
     }
 
+    internal suspend fun setSubtitleAppearance(host: Any, appearance: SubtitleRenderStyle) = operation {
+        if (host !== activeHost) return@operation
+        subtitleAppearance = appearance
+        (backend as? MpvBackend)?.setSubtitleAppearance(appearance)
+    }
+
     suspend fun setAspectMode(mode: AspectMode) = operation {
         mutableAspect.value = mode
         applyOptions()
@@ -913,6 +922,7 @@ class MpvPlayerController(
         lastTrackPoll = 0
         mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, error = null)
         surfaceSize?.let { (width, height) -> (backend as? MpvBackend)?.resizeSurface(width, height) }
+        (backend as? MpvBackend)?.setSubtitleAppearance(subtitleAppearance)
         applyOptions()
         backend?.pause(userPaused || focusPaused)
         postDualTrackPlan(item, force = true)

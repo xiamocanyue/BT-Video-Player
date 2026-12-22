@@ -59,10 +59,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,15 +79,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleLockBounds
+import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
@@ -110,8 +116,11 @@ private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-fun PlayerScreen(
+internal fun PlayerScreen(
     title: String,
+    subtitleAppearance: SubtitleAppearance,
+    applySubtitleStyle: suspend (SubtitleRenderStyle) -> Unit,
+    saveSubtitleAppearance: suspend (SubtitleAppearance) -> Unit,
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
     platformSubtitle: String?,
@@ -158,8 +167,15 @@ fun PlayerScreen(
     val surfaceGenCounter = remember { AtomicLong(0L) }
 
     var hudVisible by remember { mutableStateOf(true) }
+    var playerHeight by remember { mutableIntStateOf(0) }
+    var controlsHeight by remember { mutableIntStateOf(0) }
+    var platformTopHeight by remember { mutableIntStateOf(0) }
+    var lockSize by remember { mutableStateOf(IntSize.Zero) }
+    val subtitleStyle = subtitleAppearance.renderStyle(playerHeight, controlsHeight)
+    LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
+    var showSubtitleAppearance by remember { mutableStateOf(false) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var isLongPressBoost by remember { mutableStateOf(false) }
     var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -251,21 +267,29 @@ fun PlayerScreen(
                         })
                     }
                 },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().onSizeChanged { playerHeight = it.height },
             )
         }
 
         // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
         if (!platformSubtitle.isNullOrBlank()) {
-            Text(
-                platformSubtitle,
-                modifier = Modifier.align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 36.dp)
-                    .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-                color = Color.White, fontSize = (18 * subtitleScale).sp,
-                lineHeight = (23 * subtitleScale).sp, textAlign = TextAlign.Center,
-            )
+            val available = subtitleStyle.platformHeightPx(playerHeight, platformTopHeight, controlsHeight)
+            val bottomGap = if (controlsHeight > 0) 8.dp else 36.dp
+            val lock = if (lockSize.width > 0) {
+                val captionBottom = platformTopHeight + available - with(density) { bottomGap.roundToPx() }
+                val top = (playerHeight - lockSize.height) / 2 - captionBottom
+                SubtitleLockBounds(lockSize.width, top, top + lockSize.height)
+            } else null
+            // BasicText can reuse the smaller font for an unchanged cue when the bars close.
+            key(available, lock) {
+                StyledSubtitle(
+                    platformSubtitle, subtitleStyle, subtitleScale,
+                    Modifier.padding(top = with(density) { platformTopHeight.toDp() })
+                        .height(with(density) { available.toDp() })
+                        .padding(bottom = bottomGap),
+                    lock = lock,
+                )
+            }
         }
 
         // Gesture overlay with 24dp edge safe zone so system back swipe is never hijacked
@@ -523,6 +547,7 @@ fun PlayerScreen(
                     // Top Bar
                     Row(
                         modifier = Modifier
+                            .onSizeChanged { platformTopHeight = it.height }
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
                             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
@@ -563,10 +588,18 @@ fun PlayerScreen(
                     }
 
                     // Bottom Control Bar
+                    // Wait for the fade-out to finish before returning captions to the saved position.
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            controlsHeight = 0
+                            platformTopHeight = 0
+                        }
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
+                            .onSizeChanged { controlsHeight = it.height }
                             .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.86f))))
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                     ) {
@@ -774,10 +807,12 @@ fun PlayerScreen(
                 }
 
                 // Screen Lock Toggle on left center
+                DisposableEffect(Unit) { onDispose { lockSize = IntSize.Zero } }
                 IconButton(
                     onClick = { isLocked = !isLocked },
                     modifier = Modifier
                         .align(Alignment.CenterStart)
+                        .onSizeChanged { lockSize = it }
                         .padding(start = 14.dp)
                         .clip(CircleShape)
                         .background(Color.Black.copy(alpha = 0.55f)),
@@ -792,6 +827,9 @@ fun PlayerScreen(
         }
     }
 
+    if (showSubtitleAppearance) {
+        SubtitleAppearanceDialog(subtitleAppearance, saveSubtitleAppearance) { showSubtitleAppearance = false }
+    }
     if (showSubtitleSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSubtitleSheet = false },
@@ -871,18 +909,30 @@ fun PlayerScreen(
                 }
 
                 val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
-                if (external != null) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        if (external != null) {
+                            CompactPillButton(
+                                label = "更改外挂字幕编码",
+                                primary = true,
+                                onClick = {
+                                    showSubtitleSheet = false
+                                    onChangeSubtitleEncoding(external.trackId)
+                                },
+                            )
+                        } else {
+                            Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
+                                color = palette.inkMuted)
+                        }
+                    }
                     CompactPillButton(
-                        label = "更改外挂字幕编码",
-                        primary = true,
+                        label = "字幕样式",
                         onClick = {
                             showSubtitleSheet = false
-                            onChangeSubtitleEncoding(external.trackId)
+                            showSubtitleAppearance = true
                         },
                     )
-                } else {
-                    Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted)
                 }
                 HorizontalDivider(color = palette.hairline)
 

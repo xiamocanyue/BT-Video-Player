@@ -240,6 +240,9 @@ class PlayerActivity : ComponentActivity() {
                 }
                 PlayerScreen(
                     title = title,
+                    subtitleAppearance = settings.subtitleAppearance,
+                    applySubtitleStyle = { style -> container.playerController.setSubtitleAppearance(playbackHost, style) },
+                    saveSubtitleAppearance = { style -> container.settings.update { it.copy(subtitleAppearance = style) } },
                     state = playbackState,
                     torrentPlayback = torrentTarget != null,
                     downloadDiagnostics = downloadDiagnostics,

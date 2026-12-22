@@ -1,0 +1,73 @@
+package com.btplayer.app.engine.player
+
+import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleColor
+import com.btplayer.app.data.settings.SubtitleLockBounds
+import com.btplayer.app.data.settings.SubtitlePosition
+import com.btplayer.app.engine.assertEquals
+
+class SubtitleAppearanceTest {
+    fun onlyCaptionsCrossingTheLockNeedAnInset() {
+        // Portrait 720 x 1184, 180% text. The button covers y=544..640, caption ends at 943.
+        val lock = SubtitleLockBounds(124, 544 - 943, 640 - 943)
+        assertEquals(92, lock.sideInset(353, 32, 576, 624))
+        assertEquals(0, lock.sideInset(303, 32, 576, 624))
+        assertEquals(0, lock.sideInset(353, 32, 440, 624))
+        assertEquals(0, lock.copy(top = 0, bottom = 96).sideInset(353, 32, 576, 624))
+        assertEquals(0, lock.sideInset(353, 130, 576, 624))
+        assertEquals(20, lock.sideInset(353, 32, 40, 40))
+    }
+
+    fun platformTextFitsBetweenTheTitleAndPlaybackControls() {
+        val saved = SubtitleAppearance()
+        fun available(top: Int, bottom: Int) = saved.renderStyle(720, bottom).platformHeightPx(720, top, bottom)
+        assertEquals(720, available(0, 0))
+        assertEquals(316, available(188, 210))
+        assertEquals(215, available(188, 310))
+        assertEquals(132, available(188, 400))
+        assertEquals(0, available(188, 600))
+        val high = saved.copy(position = SubtitlePosition.HIGH).renderStyle(1184, 210)
+        assertEquals(640, high.platformHeightPx(1184, 188, 210))
+        assertEquals(0, high.platformHeightPx(0, 188, 210))
+    }
+
+    fun storedStyleDefaultsAndValuesRoundTrip() {
+        assertEquals(SubtitleAppearance(), SubtitleAppearance.decode(null, null, null))
+        assertEquals(SubtitleAppearance(darkBackground = true), SubtitleAppearance.decode("invalid", "999", true))
+        for (color in SubtitleColor.entries) for (position in SubtitlePosition.entries) {
+            for (background in listOf(true, false)) {
+                val appearance = SubtitleAppearance(color, position, background)
+                assertEquals(appearance, SubtitleAppearance.decode(color.name, position.name, background))
+                val options = appearance.renderStyle().mpvStyleOptions()
+                check(options.getValue("sub-color").matches(Regex("#[0-9a-f]{6}")))
+                check(options.getValue("sub-pos").toInt() in 70..100)
+            }
+        }
+    }
+
+    fun mpvStylesAreReversibleWithoutOverridingAss() {
+        val preset = SubtitleAppearance(SubtitleColor.YELLOW, SubtitlePosition.RAISED, true).renderStyle().mpvStyleOptions()
+        assertEquals("#ffdf70", preset["sub-color"])
+        assertEquals("85", preset["sub-pos"])
+        assertEquals("background-box", preset["sub-border-style"])
+        val defaults = SubtitleAppearance().renderStyle().mpvStyleOptions()
+        assertEquals(preset.keys, defaults.keys)
+        assertEquals("#ffffff", defaults["sub-color"])
+        assertEquals("100", defaults["sub-pos"])
+        assertEquals("outline-and-shadow", defaults["sub-border-style"])
+        assertEquals("0", defaults["sub-shadow-offset"])
+        check(preset.keys.none { "ass" in it || "font" in it || it == "sub-delay" || it == "sub-scale" })
+    }
+
+    fun controlsOnlyLiftSubtitlesWhenTheyOverlap() {
+        val saved = SubtitleAppearance(SubtitleColor.CYAN, SubtitlePosition.RAISED, true)
+        val original = saved.renderStyle()
+        assertEquals(original, saved.renderStyle(0, 200))
+        assertEquals(original, saved.renderStyle(1200, 120))
+        assertEquals(original.copy(positionPercent = 82), saved.renderStyle(1184, 210))
+        assertEquals("70", saved.renderStyle(720, 216).mpvStyleOptions()["sub-pos"])
+        assertEquals(original.copy(positionPercent = 50), saved.renderStyle(360, 450))
+        assertEquals(original, saved.renderStyle(720, 0))
+        assertEquals(SubtitlePosition.RAISED, saved.position)
+    }
+}

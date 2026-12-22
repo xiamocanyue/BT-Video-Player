@@ -9,6 +9,7 @@ import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.BtSubtitlesTest
 import com.btplayer.app.engine.player.SubtitleMemoryTest
 import com.btplayer.app.engine.player.SubtitleCharsetTest
+import com.btplayer.app.engine.player.SubtitleAppearanceTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.BuiltinRulesTest
@@ -123,6 +124,11 @@ object EngineJvmChecks {
             BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,
             BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
+            SubtitleAppearanceTest()::storedStyleDefaultsAndValuesRoundTrip,
+            SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
+            SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
+            SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,
+            SubtitleAppearanceTest()::onlyCaptionsCrossingTheLockNeedAnInset,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
             SubtitleCharsetTest()::unsupportedArchivesAreIdentifiedBeforeSubtitlePreview,

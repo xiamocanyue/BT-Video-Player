@@ -28,6 +28,7 @@ private val accentKeys = setOf("blue", "purple", "cyan", "green", "amber", "pink
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val accentKey: String = "blue",
+    val subtitleAppearance: SubtitleAppearance = SubtitleAppearance(),
     val wifiOnlyDownload: Boolean = true,
     /** Upload limit in kbps. Engine rate() converts kbps * 1000 / 8, so 16_000 kbps = 2 MB/s. 0 = unlimited. */
     val uploadLimitKbps: Int = AppSettingsStore.DEFAULT_UPLOAD_LIMIT_KBPS,
@@ -120,6 +121,9 @@ class AppSettingsStore(context: Context) {
 
             prefs[Keys.themeMode] = new.themeMode.name
             prefs[Keys.accentKey] = new.accentKey
+            prefs[Keys.subtitleColor] = new.subtitleAppearance.color.name
+            prefs[Keys.subtitlePosition] = new.subtitleAppearance.position.name
+            prefs[Keys.subtitleBackground] = new.subtitleAppearance.darkBackground
             prefs[Keys.wifiOnlyDownload] = new.wifiOnlyDownload
             prefs[Keys.uploadLimitKbps] = new.uploadLimitKbps
             prefs[Keys.uploadLimitV7Migrated] = true
@@ -151,6 +155,9 @@ class AppSettingsStore(context: Context) {
         return AppSettings(
             themeMode = ThemeMode.entries.firstOrNull { it.name == prefs[Keys.themeMode] } ?: defaults.themeMode,
             accentKey = prefs[Keys.accentKey]?.takeIf { it in accentKeys } ?: defaults.accentKey,
+            subtitleAppearance = SubtitleAppearance.decode(
+                prefs[Keys.subtitleColor], prefs[Keys.subtitlePosition], prefs[Keys.subtitleBackground],
+            ),
             wifiOnlyDownload = prefs[Keys.wifiOnlyDownload] ?: defaults.wifiOnlyDownload,
             uploadLimitKbps = effectiveUpload,
             downloadLimitKbps = prefs[Keys.downloadLimitKbps]?.takeIf { it >= 0 } ?: defaults.downloadLimitKbps,
@@ -175,6 +182,9 @@ class AppSettingsStore(context: Context) {
     private object Keys {
         val themeMode = stringPreferencesKey("theme_mode")
         val accentKey = stringPreferencesKey("accent_key")
+        val subtitleColor = stringPreferencesKey("subtitle_color")
+        val subtitlePosition = stringPreferencesKey("subtitle_position")
+        val subtitleBackground = booleanPreferencesKey("subtitle_dark_background")
         val wifiOnlyDownload = booleanPreferencesKey("wifi_only_download")
         val uploadLimitKbps = intPreferencesKey("upload_limit_kbps")
         val uploadLimitV7Migrated = booleanPreferencesKey("upload_limit_v7_migrated")
