@@ -7,6 +7,9 @@ internal class PlaybackBlockRetry {
     private var previousBlocks = 0
     private var slowSinceNs = 0L
     private var attempts = 0
+    private var blocksAtRetry = 0
+    var retryTailOnly = false
+        private set
     private var lastRetryNs: Long? = null
 
     fun shouldRetry(
@@ -37,6 +40,10 @@ internal class PlaybackBlockRetry {
             nowNs - slowSinceNs < 3 * SECOND_NS || attempts >= 2 ||
             lastRetryNs?.let { nowNs - it < 8 * SECOND_NS } == true
         ) return false
+        // Only interrupt prefetch if the first retry beat the slow rate but left a stalled tail.
+        retryTailOnly = attempts == 1 && total - received <= total / 4 &&
+            (received - blocksAtRetry).toLong() * SECOND_NS > SLOW_BLOCKS_PER_SECOND * (nowNs - checkNotNull(lastRetryNs))
+        blocksAtRetry = received
         attempts++
         lastRetryNs = nowNs
         return true

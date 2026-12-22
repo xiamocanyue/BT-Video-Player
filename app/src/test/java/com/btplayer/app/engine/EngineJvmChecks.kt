@@ -301,6 +301,8 @@ object EngineJvmChecks {
             PlaybackBlockRetryTest()::onlySlowFullyRequestedLargePiecesRetryWithAnotherSource,
             PlaybackBlockRetryTest()::progressAndNewReadsRestartObservationWithoutBypassingCooldown,
             PlaybackBlockRetryTest()::refreshPreservesWindowAndSkipsSupersededOrCompetingReads,
+            PlaybackBlockRetryTest()::onlyASecondStallAfterRealProgressCanSuspendPrefetch,
+            PlaybackBlockRetryTest()::tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeAllowsLocatedIndexButBoundsOtherReads,

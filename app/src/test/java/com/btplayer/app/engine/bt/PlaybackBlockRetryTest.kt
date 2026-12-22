@@ -3,6 +3,7 @@ package com.btplayer.app.engine.bt
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.engine.assertEquals
 import kotlinx.coroutines.Job
+import org.libtorrent4j.Priority
 
 class PlaybackBlockRetryTest {
     fun onlySlowFullyRequestedLargePiecesRetryWithAnotherSource() {
@@ -40,6 +41,96 @@ class PlaybackBlockRetryTest {
         check(!sample(27, 112, 10))
         check(!sample(28, 114, 10))
         check(sample(29, 116, 10))
+    }
+
+    fun onlyASecondStallAfterRealProgressCanSuspendPrefetch() {
+        fun secondAttempt(initial: Int, after: Int): Boolean {
+            val retry = PlaybackBlockRetry()
+            for (s in 0L..14L) {
+                val blocks = if (s < 7) initial else after
+                val attempt = retry.shouldRetry(0L, s * SECOND_NS, blocks, 512, 512 - blocks, 2)
+                check(attempt == (s == 6L || s == 14L))
+                if (s == 6L) check(!retry.retryTailOnly)
+            }
+            return retry.retryTailOnly
+        }
+        check(secondAttempt(295, 474))
+        check(!secondAttempt(200, 370)) // most of the tail remains
+        check(!secondAttempt(442, 474)) // still at most four blocks per second
+        check(!secondAttempt(474, 474)) // no response to the first attempt
+    }
+
+    fun tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities() {
+        val size = 8 * 1024 * 1024
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 9, listOf(0..0, 9..9))
+            fun demand(piece: Int) = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, piece.toLong() * size, 1).also {
+                it.key = PieceKey("fixture", 1, piece)
+                scheduler.demand(it, size, false)
+            }
+            val read = demand(2)
+            val verified = mutableSetOf<Int>()
+            val deadlines = mutableMapOf<Int, Int>()
+            val priorities = Array(12) { if (it < 11) Priority.DEFAULT else Priority.IGNORE }
+            var plan = PiecePriorityPlan(priorities.copyOf(), emptySet(), (0..9).toSet())
+            fun apply(second: Long, force: Boolean = false) {
+                scheduler.apply(true, force, verified::contains, { focused, urgent, replay ->
+                    val changes = plan.changes(focused, urgent, replay)
+                    val replacement = plan.tailTransition(scheduler.tailPiece, verified.size, verified::contains)
+                    if (replacement != null) replacement.copyInto(priorities)
+                    else changes.forEach { (piece, priority) -> priorities[piece] = priority }
+                }, { piece, delay ->
+                    if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay
+                }, nowNs = second * SECOND_NS)
+            }
+            fun begin(second: Long) {
+                check(!scheduler.beginTailRecovery(read, second * SECOND_NS, 1))
+                check(!scheduler.beginTailRecovery(read, second * SECOND_NS, null))
+                check(scheduler.beginTailRecovery(read, second * SECOND_NS, 0))
+                apply(second)
+                assertEquals(mapOf(2 to 0), deadlines)
+                assertEquals(listOf(2), priorities.indices.filter { priorities[it] != Priority.IGNORE })
+            }
+            apply(0)
+            val original = priorities.toList()
+            val originalDeadlines = deadlines.toMap()
+            begin(1)
+            // A previously requested background piece can finish during recovery.
+            verified.add(8)
+            apply(7)
+            assertEquals(Priority.LOW, priorities[8])
+            assertEquals(listOf(2, 8), priorities.indices.filter { priorities[it] != Priority.IGNORE })
+            assertEquals(2, scheduler.tailPiece)
+            apply(8)
+            assertEquals(original, priorities.toList())
+            assertEquals(originalDeadlines, deadlines)
+            verified.clear()
+            begin(9)
+            plan = PiecePriorityPlan(Array(12) { if (it < 10) Priority.DEFAULT else Priority.IGNORE },
+                emptySet(), (0..9).toSet(), previous = plan)
+            apply(10, force = true)
+            assertEquals(Priority.IGNORE, priorities[10])
+            assertEquals(originalDeadlines, deadlines)
+            begin(11)
+            val competing = demand(6)
+            apply(12)
+            check(scheduler.tailPiece == null && deadlines[6] == 0 && deadlines[2] == 0)
+            scheduler.remove(competing)
+            scheduler.observePlaybackRead(ref.id, 2, 0, PieceUse.PLAYBACK, null)
+            apply(13)
+            begin(14)
+            verified.add(2)
+            apply(15)
+            check(scheduler.tailPiece == null && 2 !in deadlines && 3 in deadlines)
+            verified.clear()
+            scheduler.invalidatePlaybackGaps()
+            apply(16)
+            begin(17)
+            scheduler.hintPlayback(ref.id, 6, 1, indexedKeyframe = true)
+            apply(18)
+            check(scheduler.tailPiece == null && deadlines[6] == 0 && 2 !in deadlines)
+        }
     }
 
     fun refreshPreservesWindowAndSkipsSupersededOrCompetingReads() {

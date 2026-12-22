@@ -269,10 +269,30 @@ internal class PieceScheduler(private val pieceLength: Int) {
             Triple(piece, pieceRoles[piece] ?: PieceTrackRole.UNKNOWN, active[piece])
         }
 
-    fun canRetryPlayback(waiter: PieceWaiter): Boolean {
-        if (waiter.use != PieceUse.PLAYBACK || waiter !in demands || !waiter.ref.lifetime.isActive ||
-            waiter.result.isCompleted || playbackWindows[waiter.ref.probeBudgetId]?.generation != waiter.seekGeneration
+    private var tailRead: PieceWaiter? = null
+    private var tailUntilNs = 0L
+    val tailPiece: Int? get() = tailRead?.key?.index
+
+    fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long, connectedSeeds: Int?): Boolean {
+        // Finishing the only wanted piece can make libtorrent disconnect a full seed.
+        if (connectedSeeds != 0 || !canRetryPlayback(waiter) || playbackWindows.size != 1 ||
+            active.any { (index, delay) -> delay == 0 && index != waiter.key.index }
         ) return false
+        tailRead = waiter
+        // Idle end-game peers wait at least five seconds before trying a busy block
+        // again. Allow another tick and a short transfer before restoring prefetch.
+        tailUntilNs = nowNs + 7_000_000_000L
+        return true
+    }
+
+    fun stopTailRecovery() { tailRead = null }
+
+    private fun livePlaybackRead(waiter: PieceWaiter): Boolean = waiter.use == PieceUse.PLAYBACK &&
+        waiter in demands && waiter.ref.lifetime.isActive && !waiter.result.isCompleted &&
+        playbackWindows[waiter.ref.probeBudgetId]?.generation == waiter.seekGeneration
+
+    fun canRetryPlayback(waiter: PieceWaiter): Boolean {
+        if (!livePlaybackRead(waiter)) return false
         val piece = waiter.key.index
         return active[piece] == 0 && active.size > 1 &&
             demands.none { !it.result.isCompleted && it.key.index != piece && it.key.index in active }
@@ -428,6 +448,20 @@ internal class PieceScheduler(private val pieceLength: Int) {
             }
         } else {
             previewJobs.values.forEach { it.waitingForPlan = false }
+        }
+        // Temporarily make this the only wanted piece so even an idle peer can duplicate
+        // outstanding blocks. Recompute the normal plan every time, including during recovery.
+        tailRead?.let { read ->
+            val piece = read.key.index
+            if (force || nowNs - tailUntilNs >= 0 || !livePlaybackRead(read) || playbackWindows.size != 1 ||
+                playbackWindows[read.ref.probeBudgetId]?.dualPlan?.paused == true || next[piece] != 0 ||
+                next.any { (index, delay) -> delay == 0 && index != piece }
+            ) {
+                stopTailRecovery()
+            } else {
+                next.keys.retainAll(setOf(piece))
+                preferred.retainAll(setOf(piece))
+            }
         }
         focusUntilNs = when {
             !allowNetwork || next.isNotEmpty() -> null

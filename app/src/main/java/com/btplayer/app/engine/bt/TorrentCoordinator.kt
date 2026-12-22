@@ -729,6 +729,13 @@ class TorrentCoordinator internal constructor(
                     owner.blockedOnMissingPiece != blockedOnMissingPiece
                 ) {
                     owner.playbackPaused = paused
+                    if (paused) activeTask(file.torrentId)?.let { current ->
+                        val scheduler = current.scheduler
+                        if (scheduler?.tailPiece != null) {
+                            scheduler.stopTailRecovery()
+                            applyWindow(current, false)
+                        }
+                    }
                     owner.continuousPlayableMs = continuousPlayableMs
                     owner.blockedOnMissingPiece = blockedOnMissingPiece
                     changed = true
@@ -2358,6 +2365,7 @@ class TorrentCoordinator internal constructor(
     private fun applyWindow(task: Task, force: Boolean) {
         val scheduler = task.scheduler ?: return
         val plan = task.priorityPlan ?: return
+        if (scheduler.tailPiece != null && task.status?.numSeeds() != 0) scheduler.stopTailRecovery()
         val allowed = blockReason(task.record.torrentId) == null && !task.deleteRequested
         fun schedule(verified: (Int) -> Boolean, lastMissing: Int = Int.MAX_VALUE) = scheduler.apply(
             allowed, force, verified,
@@ -2385,6 +2393,16 @@ class TorrentCoordinator internal constructor(
     }
 
     private fun applyPiecePriorityChanges(task: Task, changes: Map<Int, Priority>) {
+        val plan = task.priorityPlan ?: return
+        val only = task.scheduler?.tailPiece
+        val transition = if (only == null) plan.tailTransition(null) else withPieceSnapshot(task) { bits ->
+            val size = bits.size()
+            plan.tailTransition(only, bits.count()) { it < size && bits.getBit(it) }
+        }
+        transition?.let { priorities ->
+            task.handle.prioritizePieces(priorities)
+            return
+        }
         if (changes.isEmpty()) return
         val patch = int_byte_pair_vector()
         val entry = int_byte_pair()
@@ -3070,6 +3088,14 @@ class TorrentCoordinator internal constructor(
             )
         ) return
         val handle = task.handle
+        if (task.playbackBlockRetry.retryTailOnly && !handle.havePiece(blocked) &&
+            scheduler.beginTailRecovery(reader, nowNs, task.status?.numSeeds())
+        ) {
+            applyWindow(task, false)
+            DiagnosticLog.i("BtTorrent", "Prioritized playback tail piece=$blocked received=$received/$total " +
+                "requested=$requestedBlocks available=$sources waitedMs=${waitByPiece[blocked]}")
+            return
+        }
         val retried = scheduler.retryPlaybackBlocks(
             reader, handle::havePiece, handle::clearPieceDeadlines, handle::setPieceDeadline,
         )

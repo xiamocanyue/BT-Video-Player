@@ -99,4 +99,24 @@ internal class PiecePriorityPlan(
         piece in bookends && !focus -> if (playback.isEmpty()) Priority.TOP_PRIORITY else Priority.FIVE
         else -> if (playback.isEmpty()) base else minOf(base, Priority.FIVE)
     }
+
+    private var tailPiece: Int? = previous?.tailPiece
+    private var verifiedAtTail = 0
+
+    /** Applied after changes(). Restore the latest file selection and prefetch window on exit. */
+    fun tailTransition(only: Int?, verifiedCount: Int = 0, verified: (Int) -> Boolean = { false }): Array<Priority>? {
+        if (tailPiece == only && (only == null || verifiedAtTail == verifiedCount)) return null
+        tailPiece = only
+        verifiedAtTail = verifiedCount
+        return Array(baseline.size) { piece ->
+            when {
+                only == null -> current(piece)
+                piece == only -> Priority.TOP_PRIORITY
+                // Ignored, already verified pieces can still count against the native end-game
+                // threshold. Keep their priority nonzero without requesting any missing data.
+                verified(piece) -> Priority.LOW
+                else -> Priority.IGNORE
+            }
+        }
+    }
 }
