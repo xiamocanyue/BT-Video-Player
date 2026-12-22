@@ -28,6 +28,9 @@ internal class RuleV1(
             else null,
     )
 
+    // A form on the detail endpoint accepts an exact code, never a free-text search.
+    val isProfileFallback: Boolean get() = endpoints["detail"]?.method == RuleMethod.POST_FORM
+
     fun capabilities() = SourceCapabilities(
         search = "search" in endpoints && RuleKind.MEDIA in kinds,
         detail = "detail" in endpoints,

@@ -115,7 +115,10 @@ internal class DiscoverService(
     override suspend fun detail(sourceId: String, stableMediaId: String): DetailResult {
         val rule = catalog.availableRules().firstOrNull { it.sourceId == sourceId && it.capabilities().detail }
             ?: return DetailResult.NoResources("资料源已停用或没有详情规则")
-        return when (val result = fetchMediaDetail(rule, stableMediaId)) {
+        val code = if (rule.isProfileFallback) {
+            normalizeWorkCode(stableMediaId) ?: return DetailResult.NoResources("需要完整番号")
+        } else null
+        return when (val result = fetchMediaDetail(rule, stableMediaId, code)) {
             is SourceResult.Success -> DetailResult.Success(result.value)
             is SourceResult.Failure -> DetailResult.Failed(result.error)
         }
@@ -124,7 +127,7 @@ internal class DiscoverService(
     override fun profileFor(code: String): Flow<ProfileResult> = flow {
         val query = normalizeWorkCode(code)
         val rules = if (query == null) emptyList() else catalog.availableRules().filter {
-            it.capabilities().let { capabilities -> capabilities.search && capabilities.detail }
+            it.isProfileFallback || it.capabilities().let { capabilities -> capabilities.search && capabilities.detail }
         }
         if (query == null || rules.isEmpty()) {
             emit(ProfileResult.Missing)
@@ -138,9 +141,9 @@ internal class DiscoverService(
         var found: MediaDetail? = null
         val sources = linkedSetOf<String>()
         var failed = false
-        forEachSource(rules, { rule ->
-            withTimeoutOrNull(15_000) { exactWork(rule, query) } ?: SourceResult.Failure(SourceError.Network)
-        }) { rule, result, last ->
+        val (fallbacks, primary) = rules.partition { it.isProfileFallback }
+
+        suspend fun accept(rule: RuleV1, result: SourceResult<MediaDetail?>, endOfGroup: Boolean, moreFallbacks: Boolean) {
             val match = when (result) {
                 is SourceResult.Success -> result.value
                 is SourceResult.Failure -> { failed = true; null }
@@ -149,6 +152,7 @@ internal class DiscoverService(
                 sources += rule.sourceId
                 found = found?.let { mergeWorkProfile(it, match) } ?: match
             }
+            val last = endOfGroup && (!moreFallbacks || found?.hasFullProfile() == true)
             val snapshot = found?.let { ProfileResult.Found(it, sources.toSet(), last) }
                 ?: if (last) ProfileResult.Missing else null
             if (snapshot != null && (match != null || last)) emit(snapshot)
@@ -156,6 +160,16 @@ internal class DiscoverService(
                 profileCache[key] = CachedProfile(now(), snapshot)
                 while (profileCache.size > 64) profileCache.remove(profileCache.keys.first())
             }
+        }
+
+        forEachSource(primary, { rule ->
+            withTimeoutOrNull(15_000) { exactWork(rule, query) } ?: SourceResult.Failure(SourceError.Network)
+        }) { rule, result, last ->
+            accept(rule, result, last, fallbacks.isNotEmpty())
+        }
+        for ((index, rule) in fallbacks.withIndex()) {
+            if (found?.hasFullProfile() == true) break
+            accept(rule, fetchMediaDetail(rule, query, query), endOfGroup = true, moreFallbacks = index < fallbacks.lastIndex)
         }
     }
 

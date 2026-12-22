@@ -3,6 +3,10 @@ package com.btplayer.app.engine.source
 import com.btplayer.app.domain.MagnetCandidate
 import com.btplayer.app.domain.MediaDetail
 
+internal fun MediaDetail.hasFullProfile(): Boolean =
+    title.isNotBlank() && coverRef != null && !releaseDate.isNullOrBlank() &&
+        (actorNames.isNotEmpty() || actors.isNotEmpty())
+
 internal fun mergeWorkProfile(first: MediaDetail, later: MediaDetail): MediaDetail = first.copy(
     title = first.title.ifBlank { later.title },
     code = first.code ?: later.code,

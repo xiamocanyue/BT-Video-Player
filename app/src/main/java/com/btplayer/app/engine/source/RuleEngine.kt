@@ -81,11 +81,21 @@ internal class RuleEngine(
 
     suspend fun requestList(
         network: NetworkStack, rule: RuleV1, endpoint: String, url: HttpUrl, values: Map<String, String>,
+    ): SourceResult<SourceHttpResponse> = requestEndpoint(network, rule, endpoint, url, values)
+
+    private suspend fun requestEndpoint(
+        network: NetworkStack, rule: RuleV1, endpoint: String, url: HttpUrl, values: Map<String, String>,
     ): SourceResult<SourceHttpResponse> {
         val spec = rule.endpoints[endpoint] ?: throw RuleInvalid("源不支持此端点")
         val policy = rule.policy(sameSource = true)
         val headers = headers(rule, url)
         if (spec.method == RuleMethod.GET) return network.get(rule.sourceId, url.toString(), policy, headers)
+        if (endpoint == "detail") {
+            val code = values["query"]
+            if (code == null || normalizeWorkCode(code) != code) {
+                return SourceResult.Failure(SourceError.Blocked("资料补全需要完整番号"))
+            }
+        }
         val variables = spec.pagingValues(values)
         val fields = spec.body.mapValues { (_, item) ->
             if (!item.content.startsWith('{')) return@mapValues item
@@ -188,7 +198,8 @@ internal class RuleEngine(
             return SourceResult.Failure(SourceError.Blocked("该规则未启用 HTTP 详情访问"))
         }
         val policy = rule.policy(sameSource = true)
-        val original = when (val result = stack.get(rule.sourceId, plannedUrl.toString(), policy, headers(rule, plannedUrl))) {
+        val params = if (code == null) emptyMap() else mapOf("query" to code)
+        val original = when (val result = requestEndpoint(stack, rule, "detail", plannedUrl, params)) {
             is SourceResult.Success -> result.value
             is SourceResult.Failure -> return result
         }

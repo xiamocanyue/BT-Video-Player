@@ -93,22 +93,7 @@ class JavBusMediaTest {
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
                 .message("fixture").body(data.toResponseBody()).build()
         }.build()
-        val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
-        val mirrors = SourceMirrors(network, object : MirrorStore {
-            override val states = MutableStateFlow<Map<String, MirrorState>>(emptyMap())
-            override suspend fun save(key: String, value: MirrorState) { states.value += key to value }
-        })
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val pins = object : SubscriptionPins {
-            override val values = flowOf(emptyMap<String, String>())
-            override suspend fun set(key: String, expected: String?, value: String) = error("Unexpected pin update")
-        }
-        try {
-            val repository = SourceRuleRepository(TestSourceRuleDao()) { it() }
-            val catalog = SourceCatalog(repository, network, pins, scope, mirrors) {
-                BuiltinRulesLoader.load(listOf(file.name)) { file.inputStream() }
-            }
-            val api = DiscoverService(catalog, network, mirrors)
+        withMediaCatalog(client, listOf(file)) { api, catalog ->
             assertEquals(ProfileResult.Missing, api.profileFor("abc123").last())
             response = detail.replace("ABC-123", "")
             assertEquals(ProfileResult.Missing, api.profileFor("ABC-123").last())
@@ -122,10 +107,6 @@ class JavBusMediaTest {
             check(catalog.setEnabled(found.media.sourceId, false) is SourceResult.Success)
             assertEquals(ProfileResult.Missing, api.profileFor("abc123").last())
             assertEquals(7, calls.size)
-        } finally {
-            scope.cancel()
-            client.dispatcher.executorService.shutdownNow()
-            client.connectionPool.evictAll()
         }
     }
 
@@ -139,5 +120,34 @@ class JavBusMediaTest {
         } finally {
             Files.deleteIfExists(index.toPath())
         }
+    }
+}
+
+internal suspend fun withMediaCatalog(
+    client: OkHttpClient,
+    files: List<File>,
+    test: suspend (DiscoverService, SourceCatalog) -> Unit,
+) {
+    val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
+    val mirrors = SourceMirrors(network, object : MirrorStore {
+        override val states = MutableStateFlow<Map<String, MirrorState>>(emptyMap())
+        override suspend fun save(key: String, value: MirrorState) { states.value += key to value }
+    })
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val pins = object : SubscriptionPins {
+        override val values = flowOf(emptyMap<String, String>())
+        override suspend fun set(key: String, expected: String?, value: String) = error("Unexpected pin update")
+    }
+    try {
+        val repository = SourceRuleRepository(TestSourceRuleDao()) { it() }
+        val catalog = SourceCatalog(repository, network, pins, scope, mirrors) {
+            val rules = files.associateBy { it.name }
+            BuiltinRulesLoader.load(rules.keys) { rules.getValue(it).inputStream() }
+        }
+        test(DiscoverService(catalog, network, mirrors), catalog)
+    } finally {
+        scope.cancel()
+        client.dispatcher.executorService.shutdownNow()
+        client.connectionPool.evictAll()
     }
 }

@@ -93,6 +93,14 @@ internal fun validateRule(rule: RuleV1) {
             endpoint.supportsPaging()), "分页大小或模板无效")
         if (endpoint.method == RuleMethod.GET) {
             checkRule(endpoint.body.isEmpty(), "GET 不支持请求体")
+        } else if (name == "detail") {
+            checkRule(rule.isProfileFallback && rule.endpoints.size == 1 &&
+                rule.kinds == setOf(RuleKind.MEDIA) && !rule.domains.allowHttp &&
+                rule.access.html == setOf(RuleAccessMode.OKHTTP) && rule.detail?.code != null &&
+                rule.detail.requests.isEmpty() && rule.detail.magnets == null &&
+                !endpoint.fromMediaLink && '{' !in endpoint.path && endpoint.body.size == 1 &&
+                endpoint.body.keys.all(ruleName::matches) && endpoint.body.values.single().content == "{query}",
+                "番号补全仅支持独立的 HTTPS 资料表单、单一番号字段和详情番号校验")
         } else {
             checkRule(name == "search" && RuleAccessMode.OKHTTP in rule.access.html &&
                 endpoint.body.size in 1..32 && endpoint.body.keys.all(ruleName::matches), "POST 仅支持声明搜索字段")
