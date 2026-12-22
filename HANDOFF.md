@@ -32,15 +32,34 @@
 
 ---
 
-## 待开发重点：`R-SUB-04` · 面向中文/番号的免 Key 字幕源
+## 待开发重点：`R-SUB-04` · 删除旧源并接入面向中文/番号的免 Key 字幕源
 
-- **迅雷接口实测（2026-12-22）**：
-  - 请求 `https://api-shoulei-ssl.xunlei.com/oracle/subtitle?name=dass797` → `HTTP 200`（`code: 0, result: ok`），命中 `DASS-797-zh.srt`（时长 `8334000 ms`）；
-  - CDN 直链 `https://subtitle.v.geilijiasu.com/B5/0E/B50ED7CB39D8795ADD2F36740DCE07551972B542.srt` → `HEAD HTTP 200 OK`。
-- **接入方案与注意**：
-  - 主力内置**迅雷公开接口**（支持标准/无横杠番号回退、本地已完成文件可选 `cid` 查询、按 `duration` 时长对齐排序；注意跨域 CDN 白名单放行与 `languages` 为空时按文件名识别简繁）；
-  - 补充 **SubtitleCat**（OkHttp 尝试且遇 CF 盾静默降级不阻断 + 复用内置浏览器兜底搜索下载）；
-  - 保留 `RuleKind.SUBTITLE` 规则扩展；待确认后一并清理与定位不符的 `Subtitles.website` 与 `OpenSubtitles` 配置。
+### 已明确决策（2026-12-22 用户确认）
+- **明确删除 `Subtitles.website` 与 `OpenSubtitles`**：两者面向欧美影视，番号覆盖率极低且带来限额与 API Key 配置负担，与本应用定位不符。实现时一并清理：
+  - `SubtitleService.kt` 中的 `WEBSITE` / `OPEN_SUBTITLES` 检索与下载分支；
+  - `AppSettingsStore.kt`、`BTPlayerApp.kt`、`PlayerActivity.kt`、`BtPlayerViewModel.kt`、`SubtitleSourcesDialog.kt` 中的 OpenSubtitles API Key 存储与录入界面；
+  - 保留已下载字幕、BT 同名字幕、双语、样式、编码预览、同步与 `RuleKind.SUBTITLE` 规则源扩展基础设施，并同步更新 `README.md` 与对应单测。
+
+### 迅雷接口实测（2026-12-22）
+- 请求：`https://api-shoulei-ssl.xunlei.com/oracle/subtitle?name=dass797` → `HTTP 200`（`code: 0, result: ok`），命中 `DASS-797-zh.srt`（时长 `8334000 ms`）。
+- CDN 直链：`https://subtitle.v.geilijiasu.com/B5/0E/B50ED7CB39D8795ADD2F36740DCE07551972B542.srt` → `HEAD HTTP 200 OK`。
+
+### 参考实现建议（供后续开发者 / Codex 参考）
+- **开源参考取舍**：
+  - 协议参考 `Vector341/xunlei-subtitle` / `weaming/thunder-subtitle`（迅雷公开 JSON 接口）；
+  - 番号清洗与双源合并思路参考 `736368217/PotplayerJavChineseSubs_subtitlecat` 与 `drunkleee/Emby.Subtitle.ThunderCat`；
+  - 不建议照搬 `ChineseSubFinder` / `MeiamSubtitles`（偏服务端/电影库且依赖重），仅借鉴多源并发容错与打分排序思想；也不建议现阶段在手机端引入本地 Whisper 语音识别+翻译。
+- **建议采用三层落地方案**：
+  1. **第一层（主力内置，免 Key）：迅雷公开字幕接口**
+     - 针对番号自动尝试**标准格式**（如 `SNOS-525`）与**无横杠格式**（如 `SNOS525`）合并去重；
+     - 若视频已下载完成且本地可读，可选计算迅雷 `cid`（头/中/尾各 20 KiB SHA1）一并查询以命中同片源精准字幕；
+     - 利用返回的 `duration`（毫秒）与当前视频总时长做差值打分，优先展示时间轴吻合的中文字幕；
+     - **接入注意**：① 下载直链域名（如 `subtitle.v.geilijiasu.com`）与搜索接口跨域，须显式放行安全 CDN 下载且不带多余请求头；② JSON 的 `languages` 常为空 `[""]`，须结合文件名（如 `-zh` / `简` / `繁` / `chs` / `cht`）识别语言。
+  2. **第二层（补充内置，免 Key）：SubtitleCat（轻抓 + 内置浏览器兜底）**
+     - 并发查询时用 OkHttp 尝试抓取，检测到 Cloudflare 403/`cf-mitigated` 验证页时**静默降级**，绝不报错阻断迅雷结果；
+     - 建议在在线字幕面板提供「去内置浏览器搜 SubtitleCat」兜底入口，直接复用内置 WebView 过盾与文件嗅探/下载链路导入 `.srt`/`.zip`。
+  3. **第三层（扩展保留）：`RuleKind.SUBTITLE` 规则型字幕源**
+     - 保留现有 `searchRule` / `downloadRule` 能力，后续需要补充其他字幕站时通过规则下发即可，无需改动核心逻辑。
 
 ---
 

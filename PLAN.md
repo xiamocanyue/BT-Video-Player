@@ -24,7 +24,7 @@
 | R-SUB-01 | P1 | 字幕/设置 | 设置页改为「字幕管理」，集中收口字幕样式（从播放器移入）、BT 同名字幕优先语言、字幕源配置与按视频查看/清理已下载字幕 | Codex / Antigravity | **已合入 main（PR #38/#39）· 待真机验收** |
 | R-SUB-02 | P1 | 字幕 | 播放页点击「搜在线字幕」直接并发搜索全部可用源、标明来源，独立「已下载」离线入口 | Codex / Antigravity | **已合入 main（PR #37）· 待真机验收** |
 | R-SUB-03 | P1 | 字幕 | 未搜到字幕时明确显示实际搜索关键词，提供清洗后的备选词与手动改词重搜 | Codex / Antigravity | **已合入 main（PR #37）· 待真机验收** |
-| R-SUB-04 | P1 | 字幕 | 接入面向中文/番号的免 Key 字幕源（迅雷公开接口主力 + SubtitleCat 轻抓/浏览器兜底）；评估移除与定位不符的 `Subtitles.website` 与 `OpenSubtitles` | Codex / Antigravity | **迅雷接口已测通 · 待接入** |
+| R-SUB-04 | P1 | 字幕 | **明确删除 `Subtitles.website` 与 `OpenSubtitles`（含 API Key 配置）**；接入面向中文/番号的免 Key 字幕源（参考建议：迅雷公开接口主力 + SubtitleCat 轻抓/内置浏览器兜底 + 保留 `RuleKind.SUBTITLE` 规则扩展，详见 [HANDOFF.md](HANDOFF.md)） | Codex / Antigravity | **迅雷接口已测通 · 待接入** |
 | R-SRC-02 | P1 | 搜索/浏览器 | 分离跳浏览器时的目标网址与原始关键词，避免切站/再搜把 URL 当 `{keyword}` 拼接；支持输入域名/网址直开 | Codex / Antigravity | **已合入 main（PR #42）· 待真机验收** |
 | R-SRC-03 | P1 | 搜索/规则 | 实测全部 10 条内置规则 + 直达站点可达性与反爬状态，高频综合/番号源前置，动漫花园/蜜柑计划等动画站归类或后置 | Codex / Antigravity | 待实测 |
 | R-SRC-05 | P1 | 搜索 UI | 精简番号磁力结果页排序选项；合并「排序下方内置源全部失败推荐」与「更多网站搜索」重复入口 | Antigravity | 待开发 |
