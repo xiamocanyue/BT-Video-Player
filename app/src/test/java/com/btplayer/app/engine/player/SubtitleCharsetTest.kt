@@ -387,6 +387,44 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun localZipRequiresTheEndRecordBeforeShowingOrExtractingEpisodes() = runBlocking {
+        val output = ByteArrayOutputStream()
+        val partial = ZipOutputStream(output).use { zip ->
+            zip.setComment("PK\u0005\u0006".padEnd(65_535, 'x'))
+            fun add(name: String) {
+                zip.putNextEntry(ZipEntry(name))
+                zip.write(cue(name).encodeToByteArray())
+                zip.closeEntry()
+            }
+            add("EP01.srt")
+            val firstOnly = output.toByteArray()
+            add("EP02.srt")
+            firstOnly
+        }
+        val full = output.toByteArray()
+        val wrongCount = full.copyOf().apply { this[size - 65_535 - ZipEntry.ENDHDR + ZipEntry.ENDTOT] = 1 }
+        for (bytes in listOf(partial, full.copyOf(full.size - 1), wrongCount)) {
+            assertThrows<IncompleteSubtitleZip> { helper.readSource(bytes.inputStream(), "show.zip", false) }
+            assertThrows<IncompleteSubtitleZip> { helper.readSource(bytes.inputStream(), "show.srt", true, "EP01.srt") }
+        }
+        // The comment fills the entire permitted window and starts with another end signature.
+        val stream = object : java.io.FilterInputStream(full.inputStream()) {
+            override fun markSupported() = false
+            override fun read(bytes: ByteArray, off: Int, len: Int) = super.read(bytes, off, minOf(len, 17))
+        }
+        val second = helper.readSource(stream, "show.zip", true, "EP02.srt")
+        assertEquals(listOf("EP01.srt", "EP02.srt"), second.archiveEntries)
+        assertEquals("EP02.srt", second.name)
+        val dir = Files.createTempDirectory("partial-zip").toFile()
+        try {
+            val failed = runCatching { helper.extractZip(partial.inputStream(), dir) }
+            check(failed.exceptionOrNull() is IncompleteSubtitleZip)
+            check(dir.listFiles()!!.isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun appleDoubleEntriesDoNotHideSubtitlesOrGetExtracted() = runBlocking {
         val metadata = byteArrayOf(0, 5, 22, 7, 0, 2, 0, 0)
         val sidecar = "__MACOSX/字幕/._电影.srt"
