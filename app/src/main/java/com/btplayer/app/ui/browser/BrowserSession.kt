@@ -18,6 +18,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.domain.SubtitleCandidate
+import com.btplayer.app.engine.source.isSubtitleCatPage
+import com.btplayer.app.engine.source.subtitleCatSelection
 import java.net.InetAddress
 import okhttp3.Dns
 import okhttp3.HttpUrl
@@ -61,7 +64,9 @@ private fun isForbiddenBrowserIpv4(bytes: ByteArray, offset: Int): Boolean {
 internal class BrowserSession(
     private val onVisit: (HttpUrl) -> Unit,
     private val onFailure: (String) -> Unit,
+    private val subtitleMode: Boolean = false,
 ) {
+    var subtitlePick by mutableStateOf<SubtitleCandidate?>(null)
     var current by mutableStateOf<HttpUrl?>(null)
         private set
     var canBack by mutableStateOf(false)
@@ -88,6 +93,7 @@ internal class BrowserSession(
 
     private fun clearPage() {
         generation++
+        subtitlePick = null
         picked = null
         links = emptyList()
         pageError = null
@@ -147,6 +153,12 @@ internal class BrowserSession(
         webViewClient = client
         setDownloadListener { url, _, _, mime, _ ->
             if (view !== this) return@setDownloadListener
+            if (subtitleMode) {
+                val file = subtitleCatSelection(url.orEmpty())
+                if (file == null) onFailure("只支持本站的 SRT 或 ZIP 字幕")
+                else if (subtitlePick == null) subtitlePick = file
+                return@setDownloadListener
+            }
             val link = browserLink(url.orEmpty())
             val checked = browserUrl(url.orEmpty())
             picked = link ?: if (checked != null && mime in setOf("application/x-bittorrent", "application/x-torrent")) {
@@ -161,6 +173,19 @@ internal class BrowserSession(
         override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
             if (web !== view || current == null) return true
             val raw = request.url.toString()
+            if (subtitleMode && request.isForMainFrame) {
+                val target = browserUrl(raw)
+                if (target == null || !isSubtitleCatPage(target)) {
+                    if (request.hasGesture()) onFailure("仅允许在 SubtitleCat 站内浏览")
+                    return true
+                }
+                val file = subtitleCatSelection(raw)
+                if (file != null) {
+                    if (request.hasGesture() && subtitlePick == null) subtitlePick = file
+                    return true
+                }
+                return false
+            }
             val item = browserLink(raw)
             if (item != null) {
                 if (request.isForMainFrame && request.hasGesture()) picked = item
@@ -181,6 +206,7 @@ internal class BrowserSession(
                 return null
             }
             val target = browserUrl(raw)
+                ?.takeIf { !subtitleMode || !request.isForMainFrame || isSubtitleCatPage(it) }
                 ?: return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), byteArrayOf().inputStream())
             val resolved = runCatching { Dns.SYSTEM.lookup(target.host) }.getOrNull()
             if (resolved != null && resolved.any(::isForbiddenBrowserAddress)) {
@@ -193,7 +219,8 @@ internal class BrowserSession(
         override fun onPageStarted(web: WebView, url: String, favicon: Bitmap?) {
             if (web !== view || current == null) return
             val safe = browserUrl(url)
-            if (safe == null) {
+            if (safe == null || (subtitleMode && !isSubtitleCatPage(safe))) {
+                web.stopLoading()
                 home()
                 onFailure("地址不受支持，已停止加载")
                 return
@@ -221,7 +248,7 @@ internal class BrowserSession(
             progress = 100
             canBack = web.canGoBack()
             canForward = web.canGoForward()
-            if (pageError == null) {
+            if (pageError == null && !subtitleMode) {
                 current?.let(onVisit)
                 scan()
                 val epoch = generation
@@ -259,6 +286,7 @@ internal class BrowserSession(
     }
 
     fun scan() {
+        if (subtitleMode) return
         val web = view ?: return
         val epoch = generation
         web.evaluateJavascript(SCAN_PUBLIC_LINKS) { response ->

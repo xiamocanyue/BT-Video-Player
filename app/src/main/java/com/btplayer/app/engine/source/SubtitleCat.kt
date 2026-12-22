@@ -33,7 +33,19 @@ private fun HttpUrl.subtitlePath(extension: String): Boolean {
 }
 
 internal fun subtitleCatFile(raw: String): HttpUrl =
-    subtitleCatPolicy.url(raw).takeIf { it.subtitlePath(".srt") } ?: throw UnsafeSourceAddress()
+    subtitleCatPolicy.url(raw).takeIf { it.subtitlePath(".srt") || it.subtitlePath(".zip") }
+        ?: throw UnsafeSourceAddress()
+
+internal fun isSubtitleCatPage(url: HttpUrl): Boolean = sameOrigin(url, origin) &&
+    url.username.isEmpty() && url.password.isEmpty()
+
+internal fun subtitleCatSelection(raw: String): SubtitleCandidate? {
+    if (raw.length !in 1..4096) return null
+    val url = try { subtitleCatFile(raw) } catch (_: UnsafeSourceAddress) { return null }
+    val file = url.pathSegments.last()
+    val title = file.substringBeforeLast('.').trim().takeIf { it.isNotEmpty() } ?: return null
+    return SubtitleCandidate(SUBTITLE_CAT, url.toString(), title.take(200), format = file.substringAfterLast('.').lowercase())
+}
 
 private fun details(page: SourceHttpResponse): List<Pair<HttpUrl, String>> =
     Jsoup.parse(page.decodeText()).select("table.sub-table td a[href]").asSequence()
