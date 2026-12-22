@@ -201,6 +201,41 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun srtTimingWhitespaceLoadsAndSeeksWithoutLeakingMetadata() {
+        for (gap in listOf("", "\t", "  ", "\u3000", "\u00A0", "\u202F", "\u200B")) {
+            val separator = if (gap.length == 1) gap else " "
+            val first = "00:00:01,000$gap-->$gap" + "00:00:03,000${separator}X1:20 X2:100"
+            val raw = "　17　\r\n\t$first\r\n第一句\r\n\r\n\uFEFF18\r\n\uFEFF00:00:03,000-->00:00:05,000\r\n第二句"
+            val expected = "17\r\n00:00:01,000 --> 00:00:03,000 X1:20 X2:100\r\n第一句\r\n\r\n" +
+                "18\r\n00:00:03,000 --> 00:00:05,000\r\n第二句"
+            assertEquals("srt", helper.detectFormat("17\n$first\n第一句"))
+            assertEquals("srt", helper.detectFormat("18\n\uFEFF00:00:03,000-->00:00:05,000\n第二句"))
+            assertEquals("第一句\n第二句", subtitlePreview(raw))
+            val copy = helper.playbackSrt(raw)
+            assertEquals(expected, copy)
+            assertEquals(expected, helper.playbackSrt(copy))
+            val timeline = PlatformSrt(copy.lineSequence())
+            assertEquals("第一句", timeline.frameAt(2999).text)
+            assertEquals("第二句", timeline.frameAt(3000).text)
+            assertEquals(null, timeline.frameAt(5000).text)
+        }
+    }
+
+    fun srtWhitespaceRepairPreservesDialogueAndRejectsSplitRanges() {
+        val body = "你　-->　我\n　42　\n"
+        val raw = "1\n00:00:01,000 --> 00:00:02,000\n$body" + "00:00:02,000-->00:00:03,000\n终点"
+        assertEquals(raw.replace("000-->00", "000 --> 00"), helper.playbackSrt(raw))
+        assertEquals("你　-->　我\n42\n终点", subtitlePreview(raw))
+        assertEquals("17\n00:00:01,000 --> 00:00:02,000\n台词",
+            helper.playbackSrt("片名\n\n　17　\n\uFEFF00:00:01,000-->00:00:02,000\n台词"))
+        for (range in listOf("00:00:01,000\n-->00:00:02,000", "00:00:01,000　-->　00:00:72,000",
+            "00:00:01,000　-->　00:00:01,000", "09:00　-->　18:00")) {
+            val sample = "1\n$range\n正文"
+            assertEquals(null, helper.detectFormat(sample))
+            assertEquals(sample, helper.playbackSrt(sample))
+        }
+    }
+
     fun numberedSrtPadsShortFractionsWithoutRewritingDialogue() {
         val line = "00:00:02,05 --> 00:00:20.9 X1:20 X2:100"
         val file = "27\r\n$line\r\n<i>时间 00:00:02,05 --> 00:00:20.9</i>\r\n\r\n" +

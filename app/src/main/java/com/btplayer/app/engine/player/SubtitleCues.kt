@@ -4,6 +4,8 @@ private val cueTime = Regex("""(?:([0-9]{1,3}):)?([0-5][0-9]):([0-5][0-9])(?:[.,
 private val cueRange = Regex("""([0-9:.,]+)[ \t]*-->[ \t]*([0-9:.,]+)(?:[ \t]+.*)?""")
 private val vttMetadata = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 
+private val srtRange = Regex("""$SRT_SPACE*([0-9:.,]+)$SRT_SPACE*-->$SRT_SPACE*([0-9:.,]+)(?:$SRT_SPACE+.*)?""")
+
 private fun timestampMs(value: String): Long? {
     val (hours, minutes, seconds, fraction) = cueTime.matchEntire(value.trim())?.destructured ?: return null
     if (hours.isEmpty() && fraction.isEmpty()) return null
@@ -11,7 +13,7 @@ private fun timestampMs(value: String): Long? {
     return totalSeconds * 1000L + fraction.padEnd(3, '0').toInt()
 }
 
-private fun increasing(start: String, end: String): Boolean {
+internal fun increasing(start: String, end: String): Boolean {
     val from = timestampMs(start) ?: return false
     val to = timestampMs(end) ?: return false
     return to > from
@@ -19,6 +21,7 @@ private fun increasing(start: String, end: String): Boolean {
 
 /** A time range alone may be an empty lead-in. Keep looking until a cue has a body. */
 internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
+    val timing = if (webVtt) cueRange else srtRange
     var skipBlock = false
     var timed = false
     for (raw in text.lineSequence()) {
@@ -33,7 +36,7 @@ internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
             skipBlock = true
             continue
         }
-        val range = if ("-->" in line) cueRange.matchEntire(line) else null
+        val range = if ("-->" in line) timing.matchEntire(line) else null
         if (range != null) {
             timed = increasing(range.groupValues[1], range.groupValues[2])
         } else if (timed) return true
