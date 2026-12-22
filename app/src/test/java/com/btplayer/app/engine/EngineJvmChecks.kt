@@ -48,6 +48,7 @@ import com.btplayer.app.engine.bt.ProbeBudgetTest
 import com.btplayer.app.engine.bt.previewProgressCountsOnlyTargetBlocksAndVerification
 import com.btplayer.app.engine.preview.previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified
 import com.btplayer.app.engine.preview.previewSlotYieldRetryCapIndependentAndFixedSlotMapping
+import com.btplayer.app.engine.preview.previewDecoderFailuresRetryOnlyMissingSlots
 import com.btplayer.app.engine.preview.restoredSamplesSkipDownloadsAndDuplicateFrames
 import com.btplayer.app.engine.bt.TrackerTiersTest
 import com.btplayer.app.engine.preview.PreviewBlockCacheTest
@@ -231,6 +232,7 @@ object EngineJvmChecks {
             ::continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek,
             ::previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified,
             ::previewSlotYieldRetryCapIndependentAndFixedSlotMapping,
+            ::previewDecoderFailuresRetryOnlyMissingSlots,
             PlaybackPieceWindowTest()::dualTrackSampleBKeepsVideo336AndAudio477WithoutPromotingGap,
             PlaybackPieceWindowTest()::rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll,
             BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,

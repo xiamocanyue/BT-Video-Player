@@ -130,6 +130,7 @@ internal suspend fun runPreviewSlotScheduler(
         var status: PreviewSlotStatus,
     ) {
         var attempts: Int = 0
+        var decodeFailures: Int = 0
         var yieldCount: Int = 0
         var nextRetryAtMs: Long = 0L
 
@@ -225,8 +226,9 @@ internal suspend fun runPreviewSlotScheduler(
         }
         publishStates()
 
-        // Pick next ready slot (always jumps ahead of blocked slots; slot 0 first, then ascending index).
-        val nextReady = active.firstOrNull { it.status == PreviewSlotStatus.READY }
+        // Give untouched ready slots a chance before spending more time on a failed decode.
+        val nextReady = active.firstOrNull { it.status == PreviewSlotStatus.READY && it.decodeFailures == 0 }
+            ?: active.firstOrNull { it.status == PreviewSlotStatus.READY }
         if (nextReady != null) {
             onReady()
             nextReady.status = PreviewSlotStatus.DECODING
@@ -255,7 +257,9 @@ internal suspend fun runPreviewSlotScheduler(
                     updatePlan(activeSlots().map { it.toPlan() })
                 }
                 is PreviewSlotOutcome.RetryableError -> {
-                    if (nextReady.attempts >= maxSlotRetries) {
+                    // Give a failed frame one more try. Missing-piece yields have their own longer backoff.
+                    nextReady.decodeFailures++
+                    if (nextReady.decodeFailures >= 2 || nextReady.attempts >= maxSlotRetries) {
                         nextReady.status = PreviewSlotStatus.TERMINAL
                     } else {
                         val delay = backoffMs[minOf(nextReady.attempts - 1, backoffMs.lastIndex)]
