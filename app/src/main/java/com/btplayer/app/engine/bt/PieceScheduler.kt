@@ -18,6 +18,8 @@ internal class PieceScheduler(private val pieceLength: Int) {
         var bitrate: Long? = null
         var firstGap: Int? = null
         var dualPlan: DualTrackPlan? = null
+        var paused = false
+        var underPressure = false
         /** Recent actual GET read pieces kept alongside a dual-track plan without wiping either track. */
         val supplementalReads = LinkedHashSet<Int>()
     }
@@ -59,6 +61,8 @@ internal class PieceScheduler(private val pieceLength: Int) {
     private var pieceRoles = emptyMap<Int, PieceTrackRole>()
     private var focusUntilNs: Long? = null
     var focused = false
+        private set
+    var restrictToPlayback = false
         private set
     var focusUses: Set<PieceUse> = emptySet()
         private set
@@ -123,6 +127,18 @@ internal class PieceScheduler(private val pieceLength: Int) {
         playbackWindows[ref] = PlaybackWindow(first, last, bookends)
     }
 
+    // Between the two thresholds keep the current mode, avoiding a full picker rewrite on every tick.
+    fun updatePlaybackPressure(ref: Long, paused: Boolean, playableMs: Long?, blocked: Boolean): Boolean {
+        val window = playbackWindows[ref] ?: return false
+        val threshold = if (window.underPressure) BandwidthCoordinator.DEFAULT_MODERATE_BUFFER_MS
+            else BandwidthCoordinator.DEFAULT_URGENT_BUFFER_MS
+        val pressure = !paused && (blocked || (playableMs != null && playableMs < threshold))
+        val changed = window.paused != paused || window.underPressure != pressure
+        window.paused = paused
+        window.underPressure = pressure
+        return changed
+    }
+
     fun updatePlaybackStartup(ref: Long, ranges: List<IntRange>) {
         playbackWindows[ref]?.startup = ranges
     }
@@ -157,6 +173,8 @@ internal class PieceScheduler(private val pieceLength: Int) {
         window.generation = plan.generation
         window.epoch = plan.epoch
         window.dualPlan = plan
+        window.paused = plan.paused
+        if (plan.paused) window.underPressure = false
         // First video piece serves as startup keyframe anchor until verified.
         window.keyframe = plan.videoPieces.firstOrNull()?.piece?.coerceIn(window.first, window.last)
     }
@@ -310,6 +328,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
         val roles = mutableMapOf<Int, PieceTrackRole>()
         val verified = mutableMapOf<Int, Boolean>()
         val uses = mutableSetOf<PieceUse>()
+        var blockedPlayback = false
         fun missing(piece: Int) = piece <= lastMissingPiece && !verified.getOrPut(piece) { isVerified(piece) }
         fun recordRole(piece: Int, role: PieceTrackRole) {
             val existing = roles[piece]
@@ -345,6 +364,8 @@ internal class PieceScheduler(private val pieceLength: Int) {
                 // Another Range read can move the fallback window while this request still waits.
                 // Keep its deadline independent of prefetch and merge overlapping reads by minimum.
                 add(piece, 0, waiter.use, role)
+                // Startup probes can block before the player reports its first buffer measurement.
+                if (window != null && !window.paused && missing(piece)) blockedPlayback = true
             }
 
             for (window in playbackWindows.values) {
@@ -404,6 +425,8 @@ internal class PieceScheduler(private val pieceLength: Int) {
         }
         focused = allowNetwork && (next.isNotEmpty() || focusUntilNs != null)
         focusUses = uses
+        // Never restrict a preview, the grace period, or a session with no timed work left.
+        restrictToPlayback = next.isNotEmpty() && (blockedPlayback || playbackWindows.values.any { it.underPressure })
         for (piece in active.keys - next.keys) update(piece, null)
         applyPriorities(focused, preferred, force)
         // Quantize / diff deadlines so minor polling drift does not reset libtorrent piece deadlines every tick.
