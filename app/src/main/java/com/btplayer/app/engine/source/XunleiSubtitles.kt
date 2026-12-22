@@ -30,23 +30,39 @@ internal class XunleiMatch(val candidate: SubtitleCandidate, val durationMs: Lon
 private fun JsonElement?.text(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }
     ?.content?.trim()?.takeIf { it.isNotEmpty() }
 
-private val simplified = Regex("""(?<![a-z])(?:chs|zhs|zh[-_.]?(?:cn|hans))(?![a-z])|简|簡""")
-private val traditional = Regex("""(?<![a-z])(?:cht|zht|zh[-_.]?(?:tw|hk|hant))(?![a-z])|繁""")
-private val chinese = Regex("""(?<![a-z])(?:zh|chi|zho|chn)(?![a-z])|中文|中英|双语|雙語""")
+private const val chineseCode = "(?:zh|zho|chi)"
+
+// A bare 简 or 繁 is only a language label at a word boundary, never inside 简介 or 繁星.
+private fun variant(codes: String, names: String, short: String) = Regex(
+    """(?<![a-z])(?:$codes)(?![a-z])|$names|(?<!\p{L})(?:$short|[英日]$short|$short[英日])(?:[双雙][语語字])?(?!\p{L})"""
+)
+
+private val simplified = variant("chs|zhs|$chineseCode[-_.]?(?:cn|sg|hans)", "简体|簡體|简中|簡中", "[简簡]")
+private val traditional = variant("cht|zht|$chineseCode[-_.]?(?:tw|hk|mo|hant)", "繁体|繁體|繁中", "繁")
+private val chinese = variant("zh|chi|zho|chn|chinese", "中文|(?:中[英日]|[英日]中)[双雙][语語字]", "中")
+
+private fun chineseLanguage(text: String): String? = when {
+    simplified.containsMatchIn(text) -> "zh-CN"
+    traditional.containsMatchIn(text) -> "zh-TW"
+    chinese.containsMatchIn(text) -> "zh"
+    else -> null
+}
 
 private fun language(tags: List<String>, name: String): String? {
-    val text = (tags + name).joinToString(" ").lowercase()
-    return when {
-        simplified.containsMatchIn(text) -> "zh-CN"
-        traditional.containsMatchIn(text) -> "zh-TW"
-        chinese.containsMatchIn(text) -> "zh"
-        else -> when (val tag = tags.firstOrNull()?.lowercase()) {
-            "英语", "英文", "英語" -> "en"
-            "日语", "日文", "日語" -> "ja"
-            "韩语", "韩文" -> "ko"
-            else -> tag?.take(16)
+    // Prefer the provider's labels. A generic Chinese label can still be refined by the filename.
+    val declared = chineseLanguage(tags.joinToString(" ").lowercase())
+    if (declared != null && declared != "zh") return declared
+    val tag = tags.firstOrNull()?.lowercase()
+    if (declared == null) {
+        when (tag) {
+            "英语", "英文", "英語" -> return "en"
+            "日语", "日文", "日語" -> return "ja"
+            "韩语", "韩文", "韓語", "韓文" -> return "ko"
+            null, "und", "unknown", "未知", "未知语言" -> Unit
+            else -> return tag.take(16)
         }
     }
+    return chineseLanguage(name.lowercase()) ?: declared ?: tag?.take(16)
 }
 
 internal fun xunleiMatches(json: JsonObject): List<XunleiMatch> {
