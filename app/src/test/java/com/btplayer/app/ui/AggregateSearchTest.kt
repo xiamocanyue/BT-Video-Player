@@ -14,7 +14,8 @@ class AggregateSearchTest {
         val rows = mergeMagnetCandidates(listOf(a, b, a, c))
         assertEquals(listOf(a, b, c), rows)
         assertEquals(listOf(c, b, a), orderedMagnets(rows, "ABC-123", MagnetOrder.SEEDERS, null, false))
-        assertEquals(listOf(b, c, a), orderedMagnets(rows, "ABC-123", MagnetOrder.DATE, null, false))
+        val older = b.copy(epochDay = 10)
+        assertEquals(listOf(b, older), orderedMagnets(listOf(older, b), "ABC-123", MagnetOrder.RELEVANCE, null, false, today = 22))
         assertEquals(listOf(b, c), orderedMagnets(rows, "ABC-123", MagnetOrder.SIZE, "two", false))
         assertEquals(listOf(c), orderedMagnets(rows, "ABC-123", MagnetOrder.RELEVANCE, "two", true))
         assertEquals(4, workCodeQueries("ABC-123").size)
@@ -26,6 +27,26 @@ class AggregateSearchTest {
         val otherTitle = MagnetCandidate("", sourceIds = setOf("one"), title = "Other Movie", detailUrl = "https://example.org/o")
         assertEquals(listOf(numericTitle, otherTitle),
             orderedMagnets(listOf(otherTitle, numericTitle), "Dune 2024", MagnetOrder.RELEVANCE, null, false, literal = true))
+    }
+
+    fun magnetEmptyStatesSeparateFilteredRowsFromFailedSearches() {
+        assertEquals(listOf(MagnetOrder.RELEVANCE, MagnetOrder.SEEDERS, MagnetOrder.SIZE), MagnetOrder.entries)
+        val failure = MagnetPage(emptyList(), errors = mapOf("A" to SourceError.Network), totalSources = 1)
+        val state = MagnetState(page = failure)
+        check(state.copy(page = failure.copy(complete = false)).emptyState(false) == null)
+        assertEquals(MagnetEmptyState.FAILED, state.emptyState(false))
+        assertEquals(MagnetEmptyState.DISABLED, MagnetState().emptyState(false))
+        assertEquals(MagnetEmptyState.INTERRUPTED, MagnetState(interrupted = true).emptyState(false))
+        assertEquals(MagnetEmptyState.NO_MATCH, state.copy(page = failure.copy(totalSources = 2)).emptyState(false))
+
+        val row = MagnetCandidate("", sourceIds = setOf("B"), seeders = 0)
+        val partial = state.copy(page = failure.copy(magnets = listOf(row), totalSources = 2))
+        fun filtered(seeded: Boolean, source: String?) = partial.emptyState(
+            orderedMagnets(partial.page.magnets, "test", MagnetOrder.SIZE, source, seeded).isNotEmpty(),
+        )
+        assertEquals(MagnetEmptyState.FILTERED, filtered(true, null))
+        assertEquals(MagnetEmptyState.FILTERED, filtered(false, "A"))
+        check(filtered(false, null) == null)
     }
 
     fun retriesPreserveUnrelatedPageCursors() {

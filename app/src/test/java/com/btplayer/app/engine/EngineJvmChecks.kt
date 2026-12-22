@@ -244,6 +244,7 @@ object EngineJvmChecks {
             SearchRuleExtensionTest()::lazyDetailsStayOnOrigin,
             SearchRuleExtensionTest()::newSearchSourcesExtractExpectedFields,
             AggregateSearchTest()::pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts,
+            AggregateSearchTest()::magnetEmptyStatesSeparateFilteredRowsFromFailedSearches,
             AggregateSearchTest()::retriesPreserveUnrelatedPageCursors,
             ::subtitleLabelsRespectScriptBeforeRegion,
             ::chineseSubtitleFiltersPreserveUnspecifiedResults,
