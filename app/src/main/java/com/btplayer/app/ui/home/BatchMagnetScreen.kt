@@ -17,8 +17,6 @@ import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.*
@@ -54,8 +52,6 @@ internal fun BatchMagnetScreen(
     onChangeLink: () -> Unit,
     onRetryItem: (MagnetInput) -> Unit = {},
     onStopItem: (MagnetInput, String?) -> Unit = { _, _ -> },
-    onPreviewFile: (torrentId: String, fileIndex: Int) -> Unit = { _, _ -> },
-    onStreamFile: (torrentId: String, fileIndex: Int) -> Unit = { _, _ -> },
     confirm: suspend (List<Pair<String, Set<Int>>>) -> Unit,
 ) {
     val palette = LocalBtPalette.current
@@ -283,10 +279,6 @@ internal fun BatchMagnetScreen(
                                 val imageIndices = remember(selectableFiles) {
                                     selectableFiles.filter { isImage(it.relativePath) }.map { it.fileIndex }.toSet()
                                 }
-                                val primaryVideoIndex = remember(selectableFiles, selectedForTask) {
-                                    selectableFiles.firstOrNull { it.fileIndex in selectedForTask && isVideo(it.relativePath) }?.fileIndex
-                                        ?: selectableFiles.firstOrNull { isVideo(it.relativePath) }?.fileIndex
-                                }
                                 val expanded = ready.torrentId in expandedTaskIds
 
                                 ParseDiagnosticsCard(
@@ -296,24 +288,11 @@ internal fun BatchMagnetScreen(
                                     isPrivate = ready.isPrivate,
                                 )
 
-                                // Quick actions for this torrent: Preview, Stream, Expand/Collapse file list
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (primaryVideoIndex != null) {
-                                        CompactPillButton(
-                                            label = "预览",
-                                            icon = Icons.Outlined.PhotoLibrary,
-                                            onClick = { onPreviewFile(ready.torrentId, primaryVideoIndex) },
-                                        )
-                                        CompactPillButton(
-                                            label = "边下边播",
-                                            icon = Icons.Outlined.PlayArrow,
-                                            onClick = { onStreamFile(ready.torrentId, primaryVideoIndex) },
-                                        )
-                                    }
                                     Spacer(Modifier.weight(1f))
                                     TextButton(
                                         onClick = {

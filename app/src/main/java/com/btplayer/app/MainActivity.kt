@@ -20,23 +20,20 @@ import com.btplayer.app.domain.TorrentInput
 import com.btplayer.app.ui.BtPlayerViewModel
 import com.btplayer.app.ui.browser.BrowserActivity
 import com.btplayer.app.ui.browser.MAX_BROWSER_TEXT
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.navigation.BtPlayerRoot
 import com.btplayer.app.ui.theme.BtPlayerTheme
 
 class MainActivity : ComponentActivity() {
     private val viewModel: BtPlayerViewModel by viewModels()
 
-    // Accept actions only from the non-exported browser we launched, never from an external share intent.
+    // The private browser returns a cached torrent file or magnet text for file selection.
     private val browser = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == RESULT_OK) {
             val data = result.data ?: return@registerForActivityResult
-            val action = ParseAction.entries.firstOrNull { it.name == data.getStringExtra(BrowserActivity.ACTION) }
             val file = data.getStringExtra(BrowserActivity.FILE)
             val text = data.getStringExtra(Intent.EXTRA_TEXT)
             when {
                 file != null -> viewModel.receiveTorrent(TorrentInput.TorrentDocument(Uri.fromFile(java.io.File(file))))
-                text != null && action != null -> viewModel.receiveTorrent(TorrentInput.Magnet(Uri.parse(text)), action)
                 text != null -> viewModel.receiveMagnetText(text)
             }
         }

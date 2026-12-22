@@ -25,7 +25,6 @@ import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.bt.MAX_TORRENT_BYTES
 import com.btplayer.app.engine.source.subtitleCatSearchUrl
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.BtPlayerTheme
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -38,7 +37,6 @@ import org.json.JSONArray
 
 class BrowserActivity : ComponentActivity() {
     companion object {
-        internal const val ACTION = "parseAction"
         internal const val FILE = "torrentDocument"
         private const val SHARED = "sharedInput"
         private const val INITIAL_URL = "initialUrl"
@@ -148,9 +146,9 @@ class BrowserActivity : ComponentActivity() {
         }.onSuccess { notice("已复制短磁力") }.onFailure { notice("剪贴板不可用") }
     }
 
-    private fun submit(text: String, action: ParseAction?) {
+    private fun submit(text: String) {
         if (busy) return
-        setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_TEXT, text).putExtra(ACTION, action?.name))
+        setResult(RESULT_OK, Intent().putExtra(Intent.EXTRA_TEXT, text))
         finish()
     }
 

@@ -32,7 +32,6 @@ import com.btplayer.app.ui.detail.MediaLookup
 import com.btplayer.app.ui.detail.MediaRouteViewModel
 import com.btplayer.app.ui.detail.ActorRouteViewModel
 import com.btplayer.app.ui.detail.RouteHandoffs
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.home.BatchMagnetRow
 import com.btplayer.app.ui.home.MagnetInput
 import com.btplayer.app.ui.home.defaultSelectFiles
@@ -45,7 +44,6 @@ import com.btplayer.app.domain.TorrentFileProgressItem
 import com.btplayer.app.domain.TorrentInput
 import com.btplayer.app.domain.TorrentParseState
 import com.btplayer.app.ui.detail.MediaExportHelper
-import com.btplayer.app.ui.detail.isDetailVideo
 import com.btplayer.app.ui.search.DiscoverPager
 import com.btplayer.app.ui.search.MagnetPager
 import kotlinx.coroutines.CancellationException
@@ -70,7 +68,7 @@ import java.io.File
 import java.util.UUID
 
 internal sealed interface PendingParse {
-    class Torrent(val input: TorrentInput, val action: ParseAction?) : PendingParse
+    class Torrent(val input: TorrentInput) : PendingParse
     class Text(val rawText: String) : PendingParse
 }
 
@@ -117,8 +115,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
 
     private val _pendingParse = MutableStateFlow<PendingParse?>(null)
     internal val pendingParse = _pendingParse.asStateFlow()
-    private val _requestedParseAction = MutableStateFlow<ParseAction?>(null)
-    internal val requestedParseAction = _requestedParseAction.asStateFlow()
 
     private val _initialMagnetText = MutableStateFlow("")
     val initialMagnetText: StateFlow<String> = _initialMagnetText.asStateFlow()
@@ -154,11 +150,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun receiveTorrent(input: TorrentInput) {
-        receiveTorrent(input, null)
-    }
-
-    internal fun receiveTorrent(input: TorrentInput, action: ParseAction?) {
-        _pendingParse.value = PendingParse.Torrent(input, action)
+        _pendingParse.value = PendingParse.Torrent(input)
     }
 
     internal fun receiveMagnetText(text: String) {
@@ -174,14 +166,8 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         }
         check(pending is PendingParse.Torrent)
         val input = pending.input
-        _requestedParseAction.value = pending.action
         _initialMagnetText.value = (input as? TorrentInput.Magnet)?.uri?.toString().orEmpty()
         startParse(input)
-    }
-
-    internal fun consumeParseAction(): Boolean {
-        val action = _requestedParseAction.value ?: return false
-        return _requestedParseAction.compareAndSet(action, null)
     }
 
     fun leaveParse() {
@@ -192,7 +178,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val batchItemJobs = java.util.IdentityHashMap<MagnetInput, Job>()
 
     fun resetParse() {
-        _requestedParseAction.value = null
         parseJob?.cancel()
         parseJob = null
         batchItemJobs.values.forEach { it.cancel() }
@@ -212,7 +197,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             emitMessage("未识别到有效磁力")
             return
         }
-        _requestedParseAction.value = null
         if (inputs.size > 1) {
             _initialMagnetText.value = rawText
             startBatchParse(inputs)
@@ -317,7 +301,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }.await()
 
     fun startParseTorrentDocument(uri: Uri) {
-        _requestedParseAction.value = null
         startParse(TorrentInput.TorrentDocument(uri))
     }
 
@@ -565,11 +548,6 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
-
-    suspend fun resolvePrimaryFileIndex(torrentId: String): Int? =
-        listFiles(torrentId).filter { isDetailVideo(it.relativePath) }
-            .maxWithOrNull(compareBy<TorrentFileProgressItem> { it.selectedForDownload }.thenBy { it.sizeBytes })
-            ?.fileIndex
 
     suspend fun resolveResumePositionMs(mediaKey: PlaybackMediaKey): Long {
         return container.torrents.findHistory(mediaKey.encoded)?.positionMs ?: 0L

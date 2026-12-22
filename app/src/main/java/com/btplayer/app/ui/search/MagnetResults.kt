@@ -30,10 +30,19 @@ import com.btplayer.app.domain.*
 import com.btplayer.app.ui.browser.DEFAULT_BROWSER_TEMPLATES
 import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+internal enum class MagnetResultAction(val label: String) {
+    DOWNLOAD("下载"), SHARE("分享"), COPY("复制磁力");
+
+    // Only the local parser needs tracker URLs and other private magnet parameters.
+    fun payload(uri: String): String? {
+        val short = shortMagnet(uri) ?: return null
+        return if (this == DOWNLOAD) uri else short
+    }
+}
 
 internal enum class MagnetEmptyState(val message: String) {
     FILTERED("当前筛选条件下没有匹配的磁力资源"),
@@ -56,7 +65,7 @@ internal fun MagnetState.emptyState(hasVisibleRows: Boolean): MagnetEmptyState? 
 @Composable
 internal fun MagnetResults(
     pager: MagnetPager, query: String, sourceName: (String) -> String,
-    onCopy: (String) -> Unit, onParse: (String, ParseAction) -> Unit,
+    onCopy: (String) -> Unit, onShare: (String) -> Unit, onParse: (String) -> Unit,
     onSourceError: (SourceError) -> Unit, onBrowse: (String, SearchSiteTemplate?) -> Unit,
     padding: PaddingValues, header: LazyListScope.() -> Unit = {},
 ) {
@@ -278,7 +287,7 @@ internal fun MagnetResults(
                         }
                     }
                 }
-                fun perform(action: ParseAction?) {
+                fun perform(action: MagnetResultAction) {
                     if (pending != null) return
                     pending = row
                     failure = null
@@ -287,11 +296,13 @@ internal fun MagnetResults(
                             when (val result = pager.resolve(row)) {
                                 is SourceResult.Failure -> failure = row to result.error
                                 is SourceResult.Success -> {
-                                    val uri = result.value.uri
-                                    val short = shortMagnet(uri)
-                                    if (short == null) failure = row to SourceError.RuleBroken("磁力链接无效")
-                                    else if (action == null) onCopy(short)
-                                    else onParse(uri, action)
+                                    val payload = action.payload(result.value.uri)
+                                    if (payload == null) failure = row to SourceError.RuleBroken("磁力链接无效")
+                                    else when (action) {
+                                        MagnetResultAction.DOWNLOAD -> onParse(payload)
+                                        MagnetResultAction.SHARE -> onShare(payload)
+                                        MagnetResultAction.COPY -> onCopy(payload)
+                                    }
                                 }
                             }
                         } finally {
@@ -304,27 +315,18 @@ internal fun MagnetResults(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    CompactPillButton(
-                        label = "边下边播",
-                        icon = Icons.Outlined.PlayArrow,
-                        primary = true,
-                        onClick = { perform(ParseAction.STREAM) },
-                    )
-                    CompactPillButton(
-                        label = "预览",
-                        icon = Icons.Outlined.PhotoLibrary,
-                        onClick = { perform(ParseAction.PREVIEW) },
-                    )
-                    CompactPillButton(
-                        label = "下载",
-                        icon = Icons.Outlined.Download,
-                        onClick = { perform(ParseAction.DOWNLOAD) },
-                    )
-                    CompactPillButton(
-                        label = "复制",
-                        icon = Icons.Outlined.ContentCopy,
-                        onClick = { perform(null) },
-                    )
+                    for (action in MagnetResultAction.entries) {
+                        CompactPillButton(
+                            label = action.label,
+                            icon = when (action) {
+                                MagnetResultAction.DOWNLOAD -> Icons.Outlined.Download
+                                MagnetResultAction.SHARE -> Icons.Outlined.Share
+                                MagnetResultAction.COPY -> Icons.Outlined.ContentCopy
+                            },
+                            primary = action == MagnetResultAction.DOWNLOAD,
+                            onClick = { perform(action) },
+                        )
+                    }
                 }
             }
         }

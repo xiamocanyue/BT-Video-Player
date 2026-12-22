@@ -33,8 +33,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PhotoLibrary
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Subtitles
@@ -80,8 +78,6 @@ private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 private val subtitleExts = setOf("srt", "ass", "ssa", "vtt", "sub")
 private const val AD_MIN_VIDEO_BYTES = 20L * 1024 * 1024
 
-enum class ParseAction { DOWNLOAD, STREAM, PREVIEW }
-
 @Composable
 fun ParseTorrentScreen(
     initialMagnetText: String,
@@ -92,12 +88,8 @@ fun ParseTorrentScreen(
     onStopParse: () -> Unit = {},
     onStartParseMagnet: (String) -> Unit,
     onPickTorrentFile: () -> Unit,
-    onPreviewFile: (torrentId: String, fileIndex: Int) -> Unit,
-    onStreamFile: (torrentId: String, fileIndex: Int) -> Unit,
     onPinDownload: (torrentId: String, selectedIndices: Set<Int>) -> Unit,
     modifier: Modifier = Modifier,
-    requestedAction: ParseAction? = null,
-    onConsumeRequestedAction: () -> Boolean = { false },
     temporaryTitle: String? = null,
 ) {
     val palette = LocalBtPalette.current
@@ -351,23 +343,6 @@ fun ParseTorrentScreen(
                 val selectedBytes = remember(selectableFiles, selectedIndices) {
                     selectableFiles.filter { it.fileIndex in selectedIndices }.sumOf { it.sizeBytes }
                 }
-                val primaryVideoIndex = remember(selectableFiles, selectedIndices) {
-                    selectableFiles.firstOrNull { it.fileIndex in selectedIndices && isVideo(it.relativePath) }?.fileIndex
-                        ?: selectableFiles.firstOrNull { isVideo(it.relativePath) }?.fileIndex
-                }
-                LaunchedEffect(parseState.torrentId, requestedAction) {
-                    if (requestedAction == null) return@LaunchedEffect
-                    if (!onConsumeRequestedAction()) return@LaunchedEffect
-                    val preferred = defaultSelectFiles(parseState.files)
-                    val video = selectableFiles.firstOrNull { it.fileIndex in preferred && isVideo(it.relativePath) }
-                        ?: selectableFiles.firstOrNull { isVideo(it.relativePath) }
-                    if (video != null) when (requestedAction) {
-                        ParseAction.STREAM -> onStreamFile(parseState.torrentId, video.fileIndex)
-                        ParseAction.PREVIEW -> onPreviewFile(parseState.torrentId, video.fileIndex)
-                        ParseAction.DOWNLOAD -> Unit
-                    }
-                }
-
                 // Compact Diagnostics + Quick Selection Chips
                 Column(
                     modifier = Modifier
@@ -528,18 +503,6 @@ fun ParseTorrentScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (primaryVideoIndex != null) {
-                            CompactPillButton(
-                                label = "预览",
-                                icon = Icons.Outlined.PhotoLibrary,
-                                onClick = { onPreviewFile(parseState.torrentId, primaryVideoIndex) },
-                            )
-                            CompactPillButton(
-                                label = "边下边播",
-                                icon = Icons.Outlined.PlayArrow,
-                                onClick = { onStreamFile(parseState.torrentId, primaryVideoIndex) },
-                            )
-                        }
                         CompactPillButton(
                             label = if (selectedIndices.isNotEmpty()) "下载 (${selectedIndices.size})" else "请选择文件",
                             icon = Icons.Outlined.Download,

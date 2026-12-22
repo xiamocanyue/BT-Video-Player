@@ -39,7 +39,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.ui.components.BtSectionCard
 import com.btplayer.app.ui.components.CompactPillButton
 import com.btplayer.app.ui.components.FilterChipPill
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.LocalBtPalette
 import okhttp3.HttpUrl
 
@@ -48,7 +47,7 @@ import okhttp3.HttpUrl
 internal fun BrowserScreen(
     session: BrowserSession, library: BrowserLibrary, initial: String, shared: Boolean, busy: Boolean,
     close: () -> Unit, notice: (String) -> Unit, browse: (HttpUrl, Boolean) -> Unit, copy: (String) -> Unit,
-    submit: (String, ParseAction?) -> Unit, torrent: (BrowserLink) -> Unit,
+    submit: (String) -> Unit, torrent: (BrowserLink) -> Unit,
 ) {
     val palette = LocalBtPalette.current
     val current = session.current
@@ -503,23 +502,9 @@ internal fun BrowserScreen(
                         color = palette.inkMuted,
                     )
                     if (!item.isTorrent) {
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            CompactPillButton(label = "边下边播", icon = Icons.Outlined.PlayArrow, primary = true, onClick = {
-                                session.picked = null
-                                submit(item.link, ParseAction.STREAM)
-                            })
-                            CompactPillButton(label = "预览", icon = Icons.Outlined.PhotoLibrary, onClick = {
-                                session.picked = null
-                                submit(item.link, ParseAction.PREVIEW)
-                            })
-                            CompactPillButton(label = "下载", icon = Icons.Outlined.Download, onClick = {
-                                session.picked = null
-                                submit(item.link, ParseAction.DOWNLOAD)
-                            })
-                            CompactPillButton(label = "复制短磁力", icon = Icons.Outlined.ContentCopy, onClick = {
-                                copy(item.link)
-                            })
-                        }
+                        CompactPillButton(label = "复制短磁力", icon = Icons.Outlined.ContentCopy, onClick = {
+                            copy(item.link)
+                        })
                     }
                 }
             },
@@ -528,9 +513,9 @@ internal fun BrowserScreen(
                     enabled = !busy,
                     onClick = {
                         session.picked = null
-                        if (item.isTorrent) torrent(item) else submit(item.link, null)
+                        if (item.isTorrent) torrent(item) else submit(item.link)
                     },
-                ) { Text(if (item.isTorrent) "下载并解析" else "查看文件树") }
+                ) { Text(if (item.isTorrent) "下载并解析" else "下载") }
             },
             dismissButton = { TextButton(onClick = { session.picked = null }) { Text("取消") } },
         )
@@ -609,7 +594,7 @@ internal fun SiteCard(
 @Composable
 private fun LinkChooserSheet(
     links: List<BrowserLink>, rescan: Boolean, scan: () -> Unit, dismiss: () -> Unit,
-    pick: (BrowserLink) -> Unit, copy: (String) -> Unit, submit: (String, ParseAction?) -> Unit,
+    pick: (BrowserLink) -> Unit, copy: (String) -> Unit, submit: (String) -> Unit,
 ) {
     val palette = LocalBtPalette.current
     var selected by remember { mutableStateOf(emptySet<String>()) }
@@ -718,7 +703,7 @@ private fun LinkChooserSheet(
                         modifier = Modifier.weight(1f),
                         onClick = {
                             dismiss()
-                            submit(chosen.joinToString("\n"), null)
+                            submit(chosen.joinToString("\n"))
                         },
                     )
                 }
