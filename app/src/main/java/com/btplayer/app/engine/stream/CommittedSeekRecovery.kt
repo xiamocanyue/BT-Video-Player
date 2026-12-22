@@ -11,9 +11,10 @@ internal fun shouldRecoverCommittedRead(
 ): Boolean = responseGeneration != null && responseGeneration < generation &&
     latestGetGeneration < generation && !playbackReady && elapsedNs >= STALE_BLOCKED_READ_GRACE_NS
 
-internal data class StaleReconnect(val offset: Long, val cutAtNs: Long) {
-    fun matches(start: Long?, nowNs: Long): Boolean =
-        start == offset && nowNs - cutAtNs in 0 until 2_000_000_000L
+/** A later seek can legitimately request the same offset before the reconnect window expires. */
+internal data class StaleReconnect(val offset: Long, val generation: Long, val cutAtNs: Long) {
+    fun matches(start: Long?, currentGeneration: Long, nowNs: Long): Boolean =
+        currentGeneration == generation && start == offset && nowNs - cutAtNs in 0 until 2_000_000_000L
 }
 
 /** Calls are serialized by the session owner (ticketsLock). */

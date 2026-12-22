@@ -12,11 +12,14 @@ internal fun committedReadRecoveryRequiresAllConditions() {
 
 internal fun staleReconnectRequiresSameOffsetWithinWindow() {
     val cutAt = 100L
-    val rejected = StaleReconnect(4100, cutAt)
-    check(rejected.matches(4100, cutAt + 1_999_999_999))
-    check(!rejected.matches(4101, cutAt))
-    check(!rejected.matches(null, cutAt))
-    check(!rejected.matches(4100, cutAt + 2_000_000_000))
+    val rejected = StaleReconnect(4100, generation = 8, cutAtNs = cutAt)
+    check(rejected.matches(4100, 8, cutAt))
+    check(rejected.matches(4100, 8, cutAt + 1_999_999_999))
+    check(!rejected.matches(4101, 8, cutAt))
+    check(!rejected.matches(null, 8, cutAt))
+    check(!rejected.matches(4100, 8, cutAt + 2_000_000_000))
+    // Dragging right back to the interrupted offset is a new request, even within two seconds.
+    check(!rejected.matches(4100, 9, cutAt + 126_000_000))
 }
 
 internal fun reopensAtMostOncePerSeek() {
