@@ -38,6 +38,7 @@ import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.engine.player.AspectMode
 import com.btplayer.app.engine.player.PlaybackEngine
 import com.btplayer.app.engine.player.SubtitleDraft
+import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.ui.player.OnlineSubtitleSheet
 import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
@@ -146,6 +147,8 @@ class PlayerActivity : ComponentActivity() {
                         subtitleDraft = container.playerController.prepareSubtitle(playbackHost, uri, trackId)
                     } catch (cancelled: CancellationException) {
                         throw cancelled
+                    } catch (_: UnsupportedSubtitleArchive) {
+                        Toast.makeText(this@PlayerActivity, UnsupportedSubtitleArchive.MESSAGE, Toast.LENGTH_LONG).show()
                     } catch (_: Exception) {
                         val message = when {
                             trackId != null -> "无法重读原文件，请重新选择或下载字幕"

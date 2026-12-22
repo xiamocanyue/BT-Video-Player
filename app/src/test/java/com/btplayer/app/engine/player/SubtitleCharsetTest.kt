@@ -52,6 +52,50 @@ class SubtitleCharsetTest {
 
     private fun cue(text: String) = "1\r\n00:00:01,000 --> 00:00:03,000\r\n$text\r\n\r\n"
 
+    fun unsupportedArchivesAreIdentifiedBeforeSubtitlePreview() {
+        val rar = byteArrayOf(82, 97, 114, 33, 26, 7, 1, 0)
+        val sevenZip = byteArrayOf(55, 122, -68, -81, 39, 28)
+        for (platform in listOf(false, true)) {
+            for ((name, bytes) in listOf("pack.RaR" to byteArrayOf(), "pack.7Z" to byteArrayOf(),
+                "pack.zip" to rar, "file.srt" to sevenZip)) {
+                assertThrows<UnsupportedSubtitleArchive> { helper.readSource(bytes.inputStream(), name, platform) }
+            }
+        }
+    }
+
+    fun renamedZipUsesArchiveSelectionAndValidation() {
+        val first = cue("第一条").encodeToByteArray()
+        val second = cue("第二条").toByteArray(charset("GBK"))
+        val zip = archive("first.ass" to first, "sub/second.srt" to second)
+        for (name in listOf("renamed.srt", "download")) {
+            check(helper.readSource(zip.inputStream(), name, false).name == "first.ass")
+            check(helper.readSource(zip.inputStream(), name, true).bytes.contentEquals(second))
+            val chosen = helper.readSource(zip.inputStream(), name, false, "sub/second.srt")
+            check(chosen.name == "sub/second.srt" && chosen.bytes.contentEquals(second))
+            assertThrows<IOException> { helper.readSource(zip.inputStream(), name, false, "missing.srt") }
+        }
+        val bad = archive("ok.srt" to first, "../bad.srt" to second)
+        assertThrows<IOException> { helper.readSource(bad.inputStream(), "bad.srt", false) }
+        assertThrows<IOException> { helper.readSource(zip.copyOf(4).inputStream(), "short.srt", false) }
+    }
+
+    fun archiveProbePreservesShortReadsAndOtherFailures() {
+        val bytes = cue("片尾").toByteArray(charset("GBK"))
+        for (name in listOf("movie.rar.srt", "movie.7z.zip")) {
+            val data = if (name.endsWith(".zip")) archive("test.srt" to bytes) else bytes
+            val input = object : java.io.InputStream() {
+                var index = 0
+                override fun read() = if (index < data.size) data[index++].toInt() and 255 else -1
+                override fun read(b: ByteArray, off: Int, len: Int) = super.read(b, off, minOf(1, len))
+            }
+            check(helper.readSource(input, name, true).bytes.contentEquals(bytes))
+        }
+        val short = byteArrayOf(82, 97, 114)
+        check(helper.readSource(short.inputStream(), "short.srt", false).bytes.contentEquals(short))
+        val error = runCatching { helper.readSource(short.inputStream(), "broken.zip", false) }.exceptionOrNull()
+        check(error is IOException && error !is UnsupportedSubtitleArchive)
+    }
+
     fun ambiguousGbkIsNotMistakenForMixedScriptUtf8() {
         val srt = cue("片尾")
         val bytes = srt.toByteArray(charset("GBK"))

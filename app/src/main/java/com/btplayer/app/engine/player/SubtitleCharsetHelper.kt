@@ -16,6 +16,12 @@ import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+internal class UnsupportedSubtitleArchive : IOException(MESSAGE) {
+    companion object {
+        const val MESSAGE = "不支持 RAR 或 7z，请先解压或改用 ZIP"
+    }
+}
+
 internal enum class SubtitleEncoding(val label: String) {
     AUTO("自动识别"), UTF8("UTF-8"), GB18030("GB18030"), GBK("GBK"), BIG5("Big5"),
     UTF16LE("UTF-16LE"), UTF16BE("UTF-16BE"), WINDOWS_1252("Windows-1252");
@@ -57,8 +63,22 @@ class SubtitleCharsetHelper {
 
     /** Keep only the selected entry for preview. Still validate the entire archive before returning it. */
     internal fun readSource(input: InputStream, name: String, srtOnly: Boolean, entryName: String? = null): SubtitleSource {
+        if (unsupportedArchiveName(name)) throw UnsupportedSubtitleArchive()
+        // Document providers can return a renamed archive and a non-seekable stream.
+        val stream = input.buffered()
+        stream.mark(4)
+        val header = ByteArray(4) { stream.read().toByte() }
+        stream.reset()
+        if (unsupportedArchiveHeader(header)) throw UnsupportedSubtitleArchive()
+        val zipped = name.endsWith(".zip", true) || header.startsWith(0x50, 0x4b, 0x03, 0x04)
+        return readSupportedSource(stream, name, srtOnly, entryName, zipped)
+    }
+
+    private fun readSupportedSource(
+        input: InputStream, name: String, srtOnly: Boolean, entryName: String?, zipped: Boolean,
+    ): SubtitleSource {
         fun supported(path: String) = if (srtOnly) extension(path) == "srt" else extension(path) in extensions
-        if (!name.endsWith(".zip", true)) {
+        if (!zipped) {
             require(supported(name)) { "Unsupported subtitle type" }
             return SubtitleSource(name, readBounded(input, MAX_FILE))
         }
@@ -253,6 +273,11 @@ class SubtitleCharsetHelper {
         }
         return result
     }
+
+    internal fun unsupportedArchiveName(name: String) = name.endsWith(".rar", true) || name.endsWith(".7z", true)
+
+    internal fun unsupportedArchiveHeader(bytes: ByteArray) =
+        bytes.startsWith(0x52, 0x61, 0x72, 0x21) || bytes.startsWith(0x37, 0x7a, 0xbc, 0xaf)
 
     private fun ByteArray.startsWith(vararg expected: Int): Boolean =
         size >= expected.size && expected.indices.all { (this[it].toInt() and 255) == expected[it] }
