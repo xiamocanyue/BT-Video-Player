@@ -1381,7 +1381,8 @@ class TorrentCoordinator internal constructor(
                 record.torrentId in downloadListIds
             ) {
                 try {
-                    readyTask(record.torrentId)
+                    val task = readyTask(record.torrentId)
+                    task.restoreAnnounce.onRestore(record.isPrivate, record.userRunIntent)
                 } catch (_: CachedMetadataUnavailable) {
                     errors[record.torrentId] = EngineError("BAD_METADATA", "恢复下载时将重新获取种子元数据")
                 } catch (_: IOException) {
@@ -2302,6 +2303,9 @@ class TorrentCoordinator internal constructor(
                 (wantsDownload && (automaticCoverFile(task) != null ||
                     !(settings?.stopSeedingOnComplete == true && task.downloadFinished())))
         }
+        if (task.record.userRunIntent != UserRunIntent.RUN || task.selected.isEmpty()) {
+            task.restoreAnnounce.cancel()
+        }
         val running = allowed && needed
         if (running != task.running) {
             task.running = running
@@ -2488,8 +2492,29 @@ class TorrentCoordinator internal constructor(
     private fun reannounceActiveTasks() {
         for (task in tasks.values) {
             if (!task.running || task.deleteRequested || task.removalPosted || !task.handle.isValid) continue
-            task.handle.forceReannounce()
-            if (task.record.isPrivate != true) task.handle.forceDHTAnnounce()
+            reannounce(task)
+        }
+    }
+
+    private fun reannounce(task: Task) {
+        // A socket or listener change already prompts discovery, including during startup.
+        task.restoreAnnounce.cancel()
+        task.handle.forceReannounce()
+        if (task.record.isPrivate != true) task.handle.forceDHTAnnounce()
+    }
+
+    private fun announceRestoredDownload(task: Task) {
+        if (!task.restoreAnnounce.pending) return
+        val status = task.status ?: return
+        if (task.restoreAnnounce.takeIfReady(
+                running = task.running,
+                downloading = status.state() == TorrentStatus.State.DOWNLOADING,
+                finished = task.downloadFinished(),
+                peers = status.numPeers(),
+            )
+        ) {
+            reannounce(task)
+            DiagnosticLog.i("BtTorrent", "Restored public download requested tracker and DHT announce")
         }
     }
 
@@ -2953,6 +2978,7 @@ class TorrentCoordinator internal constructor(
                 task.fileProgress.sum() > task.snapshotSavedBytes
             ) requestSnapshot(task)
             applyTask(task)
+            announceRestoredDownload(task)
             sampleTargetDiagnostics(task, nowNs)
         }
         applyBandwidthCoordination()
@@ -3356,6 +3382,7 @@ class TorrentCoordinator internal constructor(
         val pieceWaits = linkedMapOf<PieceWaiter, TimedPieceWait>()
         var lastPieceWait: PieceWaitReport? = null
         var running = false
+        val restoreAnnounce = RestoreAnnounce()
         var parse = ParseWatch()
         val watchers = mutableSetOf<Long>()
         var resumeAfterMetadata = false

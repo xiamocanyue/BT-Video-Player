@@ -295,6 +295,8 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::companionPiecesKeepPlaybackRankInsteadOfFive,
             TrackerTiersTest()::flattensPublicAndUnknownButPreservesPrivateTiers,
             TrackerTiersTest()::onlyMultiTrackerPrivateTorrentsRequireSequentialAnnounce,
+            TrackerTiersTest()::restoreWaitsForPolicyAndFileChecksThenAnnouncesOnce,
+            TrackerTiersTest()::restoreSkipsPrivatePausedCompleteAndConnectedTasks,
             PiecePoolTest()::reusesMostRecentlyReleasedPiece,
             PiecePoolTest()::evictsOnlyWhenNewBufferFitsWithinByteLimit,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
