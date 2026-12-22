@@ -51,7 +51,12 @@ internal sealed interface NativeEvent {
     data class ListenPortBusy(val port: Int) : NativeEvent {
         override val handleId = 0L
     }
-    data class Signal(override val handleId: Long, val type: AlertType, val detail: String? = null) : NativeEvent
+    data class Signal(
+        override val handleId: Long,
+        val type: AlertType,
+        val detail: String? = null,
+        val errorValue: Int? = null,
+    ) : NativeEvent
 }
 
 /**
@@ -217,10 +222,10 @@ internal class NativeTorrentSession(
                         NativeEvent.Signal(id, AlertType.PIECE_FINISHED)
                     }
                     AlertType.FILE_ERROR -> (alert as FileErrorAlert).error().let {
-                        NativeEvent.Signal(id, AlertType.FILE_ERROR, "${it.value}: ${it.message}")
+                        NativeEvent.Signal(id, AlertType.FILE_ERROR, "${it.value}: ${it.message}", it.value)
                     }
                     AlertType.TORRENT_ERROR -> (alert as TorrentErrorAlert).error().let {
-                        NativeEvent.Signal(id, AlertType.TORRENT_ERROR, "${it.value}: ${it.message}")
+                        NativeEvent.Signal(id, AlertType.TORRENT_ERROR, "${it.value}: ${it.message}", it.value)
                     }
                     else -> NativeEvent.Signal(id, alert.type())
                 }

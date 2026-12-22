@@ -44,6 +44,7 @@ import com.btplayer.app.engine.bt.aboutDiagnosticsIncludeEachDownloadWithoutRawI
 import com.btplayer.app.engine.bt.periodicDownloadSamplesAreRateLimitedAndReportIsNumeric
 import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
+import com.btplayer.app.engine.bt.PlaybackFileRecoveryTest
 import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
 import com.btplayer.app.engine.bt.ProbeBudgetTest
 import com.btplayer.app.engine.bt.previewProgressCountsOnlyTargetBlocksAndVerification
@@ -293,6 +294,9 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::legacyMigrationSelectsOnlyFilesOverlappingVerifiedPieces,
             PiecePriorityPlanTest()::focusLingersForTwoAndAHalfSecondsAfterPiecesAreVerified,
             PiecePriorityPlanTest()::companionPiecesKeepPlaybackRankInsteadOfFive,
+            PlaybackFileRecoveryTest()::manualRetryRecognizesPausedNativeHandleWithoutErrorCode,
+            PlaybackFileRecoveryTest()::fileAndTorrentSignalsShareOneBoundedRetry,
+            PlaybackFileRecoveryTest()::playbackRecoverySkipsPermanentErrorsAndStaleAlerts,
             TrackerTiersTest()::flattensPublicAndUnknownButPreservesPrivateTiers,
             TrackerTiersTest()::onlyMultiTrackerPrivateTorrentsRequireSequentialAnnounce,
             PiecePoolTest()::reusesMostRecentlyReleasedPiece,
