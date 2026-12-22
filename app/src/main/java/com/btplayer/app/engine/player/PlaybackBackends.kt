@@ -532,12 +532,14 @@ internal class PlatformPlaybackBackend private constructor(
         }
     }
 
-    override suspend fun poll(): BackendSnapshot = withContext(worker) {
+    override suspend fun poll(): BackendSnapshot = withContext(worker) { snapshot() }
+
+    private fun snapshot(): BackendSnapshot {
         if (prepared && !error) position = player.currentPosition.toLong().coerceAtLeast(0)
         val duration = if (prepared && !error) player.duration.toLong().takeIf { it >= 0 } else null
         val completed = seekCompleted
         seekCompleted = false
-        BackendSnapshot(position, duration, prepared, buffering, ended, error, seekCompleted = completed)
+        return BackendSnapshot(position, duration, prepared, buffering, ended, error, seekCompleted = completed)
     }
 
     override suspend fun pause(paused: Boolean) = withContext(worker) {
@@ -644,10 +646,27 @@ internal class PlatformPlaybackBackend private constructor(
         }
     }
 
-    override suspend fun close() = withContext(worker) {
+    // Keep the final clock read and release in the same handler turn, even if the main thread is busy.
+    suspend fun closeWithProgress(): BackendSnapshot? = withContext(worker) {
+        finalPlatformSnapshot(::snapshot, ::release)
+    }
+
+    override suspend fun close() = withContext(worker) { release() }
+
+    private fun release() {
         released = true
         handler.removeCallbacks(subtitleTick)
         DiagnosticLog.i("BtPlatformPlayer", "Releasing MediaPlayer")
         player.release()
     }
 }
+
+internal inline fun finalPlatformSnapshot(read: () -> BackendSnapshot, release: () -> Unit): BackendSnapshot? =
+    try {
+        read().takeIf { it.loaded && !it.failed }
+    } catch (_: IllegalStateException) {
+        // The decoder may already have lost its output. Retain the last known good position.
+        null
+    } finally {
+        release()
+    }
