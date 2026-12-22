@@ -20,6 +20,25 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.android.asCoroutineDispatcher
 import kotlinx.coroutines.withContext
 
+/** The video and the SRT timer must use the same rate, including a return to normal speed. */
+internal class PlatformPlaybackSpeed {
+    var target = 1f
+
+    fun sync(actual: Float, apply: (Float) -> Unit) {
+        if (actual != target) apply(target)
+    }
+
+    fun subtitleWaitMs(remainingMediaMs: Long): Long =
+        (remainingMediaMs / target).roundToLong().coerceAtLeast(10)
+
+    fun nextSubtitleCheckMs(remainingMediaMs: Long): Long {
+        val waitMs = subtitleWaitMs(remainingMediaMs)
+        // The audio clock can jump by several hundred ms just after a rate change.
+        // Recheck long waits once near the boundary, without continuously polling in gaps.
+        return if (waitMs > 1_000L) waitMs - 500L else waitMs
+    }
+}
+
 internal sealed interface MediaInput {
     class Local(val uri: Uri) : MediaInput
     class LocalFile(val file: File) : MediaInput
@@ -464,7 +483,7 @@ internal class PlatformPlaybackBackend private constructor(
     private var seekPending = resumeAtMs
     private var seekCompleted = false
     private var position = resumeAtMs
-    private var targetSpeed = 1f
+    private val playbackSpeed = PlatformPlaybackSpeed()
     private var srtDelayMs = 0L
     private val external = PlatformSrtTracks()
     private val subtitleTick = Runnable { refreshSrt() }
@@ -550,8 +569,14 @@ internal class PlatformPlaybackBackend private constructor(
 
     private fun playIfWanted() {
         if (paused || error || ended) return
+        // A pause can retain a non-default rate. Resume directly at the requested speed.
+        syncPlaybackSpeed()
         player.start()
-        if (targetSpeed != 1f) player.playbackParams = player.playbackParams.setSpeed(targetSpeed)
+    }
+
+    private fun syncPlaybackSpeed() {
+        val params = player.playbackParams
+        playbackSpeed.sync(params.speed) { player.playbackParams = params.setSpeed(it) }
     }
 
     override suspend fun seek(positionMs: Long) = withContext(worker) {
@@ -563,7 +588,8 @@ internal class PlatformPlaybackBackend private constructor(
     }
 
     override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) = withContext(worker) {
-        targetSpeed = speed
+        val speedChanged = playbackSpeed.target != speed
+        playbackSpeed.target = speed
         srtDelayMs = subtitleDelayMs
         val mode = when (aspect) {
             AspectMode.FILL -> MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
@@ -571,7 +597,8 @@ internal class PlatformPlaybackBackend private constructor(
                 MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT
         }
         player.setVideoScalingMode(mode)
-        if (prepared && !paused && !error) player.playbackParams = player.playbackParams.setSpeed(speed)
+        // Setting non-zero playback parameters can start a paused player.
+        if (speedChanged && prepared && !paused && !error && !ended) syncPlaybackSpeed()
         refreshSrt()
     }
 
@@ -640,7 +667,7 @@ internal class PlatformPlaybackBackend private constructor(
         // Re-read the media clock at each boundary. Never seek the video to force a cue.
         val next = frame.nextChangeMs ?: return
         if (!paused && !buffering) {
-            handler.postDelayed(subtitleTick, ((next - now) / targetSpeed).roundToLong().coerceAtLeast(10))
+            handler.postDelayed(subtitleTick, playbackSpeed.nextSubtitleCheckMs(next - now))
         }
     }
 
