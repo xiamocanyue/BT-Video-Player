@@ -3,6 +3,23 @@ package com.btplayer.app.engine.player
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import java.io.File
 
+// Keep the original choice through repeated load failures. A partially rebuilt
+// track list cannot identify an external subtitle by its old numeric ID.
+internal class SecondarySubtitleRestore {
+    private var pending: SecondarySubtitle? = null
+
+    fun capture(active: SecondarySubtitle?) {
+        if (pending == null) pending = active
+    }
+
+    fun clear() { pending = null }
+
+    fun takeIfReady(ready: Boolean): SecondarySubtitle? {
+        if (!ready) return null
+        return pending.also { clear() }
+    }
+}
+
 // External track IDs can change when mpv reopens a stream or recreates its surface.
 internal data class SecondarySubtitle(val id: Long, val file: File?) {
     fun resolve(tracks: List<SubtitleTrackInfo>, external: Map<Long, File>): Long? {

@@ -212,6 +212,8 @@ object EngineJvmChecks {
             SecondarySubtitleTest()::secondaryPositionClearsTheToolbarAndResetsWhenHidden,
             SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
             SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
+            SecondarySubtitleTest()::streamRetriesKeepTheOriginalSecondaryUntilTracksAreReady,
+            SecondarySubtitleTest()::disablingSubtitlesCancelsPendingSecondaryRestore,
             SecondarySubtitleTest()::indexedCueRecoveryBoundsLocalReadsAndSkipsStreams,
             SecondarySubtitleTest()::sharedDelayFollowsBothTracksAndResetsToZero,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,

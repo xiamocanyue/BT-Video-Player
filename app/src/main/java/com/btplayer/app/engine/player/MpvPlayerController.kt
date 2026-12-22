@@ -377,7 +377,7 @@ class MpvPlayerController(
         val url = streams.nextPlaybackUrl(requireNotNull(item.ticket))
         item.backendEpoch++
         item.input = MediaInput.Http(url)
-        if (!retry) item.pendingSecondary = current.secondary
+        item.secondaryRestore.capture(current.secondary)
         current.reopenForSeek(url, target, if (item.loaded) item.subtitles.tracks.map { it.file } else emptyList(), retry)
         item.position = target
         item.retries.started()
@@ -702,6 +702,7 @@ class MpvPlayerController(
         try {
             val file = trackId?.let { current?.externalSubtitles()?.get(it) }
             current?.selectSubtitle(trackId)
+            if (trackId == null) item.secondaryRestore.clear()
             val tracks = current?.displayTracks().orEmpty()
             val choice = when {
                 trackId == null -> SavedSubtitle.Off
@@ -733,7 +734,7 @@ class MpvPlayerController(
         if (activeHost !== host || !item.loaded || item.reopenStartedMs != null) return@operation false
         try {
             current.selectSecondary(id, item.secondaryPosition)
-            item.pendingSecondary = null
+            item.secondaryRestore.clear()
             mutableTracks.value = current.displayTracks()
             true
         } catch (_: IOException) {
@@ -1165,8 +1166,7 @@ class MpvPlayerController(
         }
         if (progress.loaded && !progress.reopening && !progress.failed) item.subtitleReady.value = true
         if (progress.loaded && now - lastTrackPoll >= 1_000) {
-            if (!progress.reopening) item.pendingSecondary?.let { saved ->
-                item.pendingSecondary = null
+            item.secondaryRestore.takeIfReady(!progress.reopening && !progress.failed)?.let { saved ->
                 if (current is MpvBackend) {
                     try {
                         val id = saved.resolve(current.subtitleTracks(), current.externalSubtitles())
@@ -1443,9 +1443,7 @@ class MpvPlayerController(
         withContext(NonCancellable) {
             try {
                 val item = media
-                if (previous is MpvBackend && item != null && item.pendingSecondary == null) {
-                    item.pendingSecondary = previous.secondary
-                }
+                if (previous is MpvBackend) item?.secondaryRestore?.capture(previous.secondary)
                 if (previous != null && item?.ticket != null) {
                     item.input = MediaInput.Http(streams.nextPlaybackUrl(item.ticket))
                 }
@@ -1504,7 +1502,7 @@ class MpvPlayerController(
         var btSubtitleJob: Job? = null
         var btSubtitleTarget: BtSubtitleTarget? = null
         val byteTime = PlaybackByteTime()
-        var pendingSecondary: SecondarySubtitle? = null
+        val secondaryRestore = SecondarySubtitleRestore()
         var secondaryPosition = SECONDARY_POSITION
         var cachedBytes = emptyList<CachedRangeSegment>()
         var cachedRangeJob: Job? = null
