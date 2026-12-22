@@ -60,6 +60,33 @@ class PlaybackBlockRetryTest {
         check(!secondAttempt(474, 474)) // no response to the first attempt
     }
 
+    fun seedRetentionKeepsOverlappingWindowsAndRetriesIndependent() {
+        var closes = true
+        val changes = mutableListOf<Boolean>()
+        val retention = PlaybackSeedRetention({ closes }) { value ->
+            closes = value
+            changes.add(value)
+        }
+        val window = PlaybackSeedRetention.Reason.PLAYBACK_WINDOW
+        retention.applyPriorities(1, true, window) {
+            retention.applyPriorities(1, true) { check(!closes) }
+        }
+        retention.applyPriorities(1, false) { check(!closes) }
+        check(!closes)
+        retention.applyPriorities(1, true) { check(!closes) }
+        retention.applyPriorities(1, false, window) { check(!closes) }
+        check(!closes)
+        retention.applyPriorities(1, true, window) { check(!closes) }
+        retention.release(1)
+        assertEquals(listOf(false, true), changes)
+
+        retention.applyPriorities(2, true) { check(!closes) }
+        check(runCatching { retention.applyPriorities(2, true, window) { error("picker failed") } }.isFailure)
+        check(!closes)
+        retention.applyPriorities(2, false) { check(!closes) }
+        check(closes)
+    }
+
     fun seedRetentionRestoresTheSessionAfterTheLastRecovery() {
         var closes = true
         val updates = mutableListOf<Boolean>()
