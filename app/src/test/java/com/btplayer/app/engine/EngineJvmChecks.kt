@@ -195,6 +195,7 @@ object EngineJvmChecks {
             SecondarySubtitleTest()::indexedCueRecoveryBoundsLocalReadsAndSkipsStreams,
             SecondarySubtitleTest()::sharedDelayFollowsBothTracksAndResetsToZero,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
+            PlaybackRecoveryTest()::seekBufferingKeepsPauseActionUntilActuallyPaused,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
             PlaybackRecoveryTest()::missingDataDoesNotChoosePlatform,
             PlaybackRecoveryTest()::retriesTruncatedEofOnlyWithTransportEvidence,

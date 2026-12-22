@@ -98,9 +98,7 @@ class PlayerActivity : ComponentActivity() {
             val isPinned = torrentTarget == null || torrentCard?.retention == RetentionIntent.PINNED
             val isDownloadPausedWhileStreaming =
                 torrentCard?.downloadingForPlaybackWhilePaused == true ||
-                    (torrentCard != null &&
-                        torrentCard.userRunIntent == UserRunIntent.PAUSE &&
-                        (playbackState.phase == PlaybackPhase.PLAYING || playbackState.phase == PlaybackPhase.BUFFERING))
+                    (torrentCard?.userRunIntent == UserRunIntent.PAUSE && playbackState.phase.offersPauseAction)
 
             var brightnessFraction by remember {
                 val current = window.attributes.screenBrightness
@@ -281,8 +279,7 @@ class PlayerActivity : ComponentActivity() {
                         }
                     },
                     onTogglePause = {
-                        val shouldPause = playbackState.phase == PlaybackPhase.PLAYING ||
-                            playbackState.phase == PlaybackPhase.BUFFERING
+                        val shouldPause = playbackState.phase.offersPauseAction
                         scope.launch { container.playerController.setPaused(shouldPause) }
                     },
                     onSeekCommit = { targetMs ->

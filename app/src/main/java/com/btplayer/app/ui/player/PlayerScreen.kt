@@ -530,9 +530,9 @@ internal fun PlayerScreen(
         }
 
         // Download paused while streaming banner
-        if (isDownloadPausedWhileStreaming) {
+        if (isDownloadPausedWhileStreaming && state.phase == PlaybackPhase.PLAYING && centerHint == null) {
             Text(
-                text = "已暂停 · 只下载播放需要的部分",
+                text = "仅下载播放所需分片",
                 color = Color(0xFFFBBF24),
                 fontSize = 11.sp,
                 modifier = Modifier
@@ -771,9 +771,10 @@ internal fun PlayerScreen(
                                     )
                                 }
                                 IconButton(onClick = onTogglePause) {
+                                    val pause = state.phase.offersPauseAction
                                     Icon(
-                                        imageVector = if (state.phase == PlaybackPhase.PLAYING) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                                        contentDescription = "播放/暂停",
+                                        imageVector = if (pause) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                        contentDescription = if (pause) "暂停" else "播放",
                                         tint = Color.White,
                                         modifier = Modifier.size(30.dp),
                                     )

@@ -915,7 +915,7 @@ class MpvPlayerController(
     private suspend fun startBackend(item: Media) {
         val window = surface?.takeIf { it.isValid } ?: run {
             DiagnosticLog.i("BtPlayer", "Waiting for valid surface generation=$surfaceGeneration")
-            mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, error = null)
+            mutableState.value = mutableState.value.copy(phase = waitingPhase(), error = null)
             return
         }
         if (!userPaused) requestFocus()
@@ -951,7 +951,7 @@ class MpvPlayerController(
         openedAt = SystemClock.elapsedRealtime()
         item.clock = PlaybackClock()
         lastTrackPoll = 0
-        mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, error = null)
+        mutableState.value = mutableState.value.copy(phase = waitingPhase(), error = null)
         surfaceSize?.let { (width, height) -> (backend as? MpvBackend)?.resizeSurface(width, height) }
         (backend as? MpvBackend)?.setSubtitleAppearance(subtitleAppearance)
         applyOptions()
@@ -988,7 +988,7 @@ class MpvPlayerController(
         surface = null
         surfaceSize = null
         mutableEngine.value = null
-        mutableState.value = mutableState.value.copy(phase = PlaybackPhase.BUFFERING, error = null)
+        mutableState.value = mutableState.value.copy(phase = waitingPhase(), error = null)
         // A failed EGL producer may have touched the current BufferQueue. Wait for a new SurfaceView.
         mutableSurfaceEpoch.value++
     }
@@ -1177,14 +1177,7 @@ class MpvPlayerController(
             runCatching { current.pause(false) }
         }
         item.wasWaitingForPiece = waitingForPiece
-        val phase = when {
-            progress.ended -> PlaybackPhase.ENDED
-            userPaused || focusPaused -> PlaybackPhase.PAUSED
-            progress.reopening -> PlaybackPhase.BUFFERING
-            !progress.loaded -> PlaybackPhase.BUFFERING
-            progress.buffering || waitingForPiece -> PlaybackPhase.BUFFERING
-            else -> PlaybackPhase.PLAYING
-        }
+        val phase = playbackPhaseForSnapshot(progress, userPaused, focusPaused, waitingForPiece)
         val prior = mutableState.value.phase
         if (phase != prior) DiagnosticLog.i("BtPlayer", "Phase $prior -> $phase positionMs=${item.position} " +
             "cache=${progress.buffering} pieceWait=$waitingForPiece reopening=${progress.reopening} userPaused=$userPaused focusPaused=$focusPaused")
