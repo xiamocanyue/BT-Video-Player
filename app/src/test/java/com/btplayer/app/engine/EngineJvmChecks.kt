@@ -111,6 +111,7 @@ object EngineJvmChecks {
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::subtitleKeywordKeepsMultipartCodesDistinct,
             SubtitleServiceTest()::torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId,
+            SubtitleServiceTest()::torrentSearchCombinesBareEpisodesWithTheCollectionTitle,
             SubtitleServiceTest()::subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
             BtSubtitlesTest()::matchesOnlyBoundedSupportedSiblings,

@@ -41,9 +41,10 @@ import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.ui.player.OnlineSubtitleSheet
 import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
-import com.btplayer.app.ui.player.torrentSubtitleTitle
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
+import com.btplayer.app.ui.player.subtitleKeyword
 import com.btplayer.app.ui.player.supportsSubtitleSync
+import com.btplayer.app.ui.player.torrentSubtitleKeyword
 import com.btplayer.app.ui.theme.BtPlayerTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -137,7 +138,7 @@ class PlayerActivity : ComponentActivity() {
             }
 
             var subtitleDraft by remember { mutableStateOf<SubtitleDraft?>(null) }
-            var onlineTitle by remember { mutableStateOf<String?>(null) }
+            var onlineKeyword by remember { mutableStateOf<String?>(null) }
             var subtitleBusy by remember { mutableStateOf(false) }
             fun prepareSubtitle(uri: Uri? = null, trackId: Long? = null, entry: String? = null) {
                 if (subtitleBusy) return
@@ -188,9 +189,9 @@ class PlayerActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 accentKey = settings.accentKey,
             ) {
-                onlineTitle?.let { query ->
+                onlineKeyword?.let { query ->
                     OnlineSubtitleSheet(
-                        title = query,
+                        initialQuery = query,
                         mediaKey = target.mediaKey.encoded,
                         api = container.subtitleSearch,
                         saveKey = container.settings::setOpenSubtitlesKey,
@@ -208,7 +209,7 @@ class PlayerActivity : ComponentActivity() {
                                     Toast.LENGTH_SHORT).show()
                             }
                         },
-                        dismiss = { onlineTitle = null },
+                        dismiss = { onlineKeyword = null },
                     )
                 }
                 subtitleDraft?.let { draft ->
@@ -377,9 +378,9 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onSearchOnlineSubtitles = { query ->
                         if (!subtitleBusy) scope.launch {
-                            onlineTitle = if (torrentTarget == null) query else {
+                            onlineKeyword = if (torrentTarget == null) subtitleKeyword(query) else {
                                 val name = container.playerController.torrentFileName(playbackHost, torrentTarget)
-                                torrentSubtitleTitle(name, query, torrentTarget.file.torrentId)
+                                torrentSubtitleKeyword(name, query, torrentTarget.file.torrentId, torrentCard?.title)
                             }
                         }
                     },

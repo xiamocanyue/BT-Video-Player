@@ -5,7 +5,7 @@ import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
-import com.btplayer.app.ui.player.torrentSubtitleTitle
+import com.btplayer.app.ui.player.torrentSubtitleKeyword
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -640,7 +640,7 @@ class SubtitleServiceTest {
 
     fun torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId() {
         val id = "ad5d3327-2144-480b-8136-b6dddc0fd3bd"
-        fun keyword(file: String?, title: String) = subtitleKeyword(torrentSubtitleTitle(file, title, id))
+        fun keyword(file: String?, title: String) = torrentSubtitleKeyword(file, title, id, null)
         check(keyword("Sample.Show.S01E02.1080p.mp4", id) == "Sample Show S01E02")
         check(keyword("Sample.Show.S01E01.1080p.mp4", "剧集合集") == "Sample Show S01E01")
         check(keyword("1PONDO-123456_002.mkv", "1PONDO-123456_001") == "1PONDO-123456_002")
@@ -649,6 +649,23 @@ class SubtitleServiceTest {
         check(keyword(id.uppercase() + ".mp4", "剧集合集") == "剧集合集")
         check(keyword(null, "magnet:?xt=example").isEmpty())
         check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
+    }
+
+    fun torrentSearchCombinesBareEpisodesWithTheCollectionTitle() {
+        val id = "ad5d3327-2144-480b-8136-b6dddc0fd3bd"
+        fun keyword(file: String, title: String, card: String? = null) = torrentSubtitleKeyword(file, title, id, card)
+        check(keyword("02.mp4", "Sample.Show.1080p") == "Sample Show 02")
+        check(keyword("S01E02.mkv", id, "Sample_Show") == "Sample Show S01E02")
+        check(keyword("EP02.720p.mkv", "EP02.mkv", "/private/Sample Show") == "Sample Show EP02")
+        check(keyword("第02集.mp4", "剧名 第02集") == "剧名 第02集")
+        check(keyword("第02集.mp4", "剧名第02集") == "剧名 第02集")
+        check(keyword("02.mp4", "Sample Show 02") == "Sample Show 02")
+        check(keyword("02.mp4", "Sample Show 01", "Sample Show") == "Sample Show 02")
+        check(keyword("02.mp4", "BT:$id:1", "magnet:?xt=example") == "02")
+        check(keyword("02.mp4", "https://example.org/title", id.uppercase()) == "02")
+        check(keyword("02.mp4", "BT Player", "01.mp4") == "02")
+        check(keyword("2024.mp4", "Sample Show") == "2024")
+        check(keyword("02.mp4", "剧".repeat(200)) == "剧".repeat(157) + " 02")
     }
 
     fun subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels() {

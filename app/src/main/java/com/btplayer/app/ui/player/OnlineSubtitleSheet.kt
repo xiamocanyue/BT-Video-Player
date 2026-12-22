@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OnlineSubtitleSheet(
-    title: String,
+    initialQuery: String,
     mediaKey: String,
     api: SubtitleSearchApi,
     saveKey: suspend (String) -> Unit,
@@ -47,7 +47,7 @@ internal fun OnlineSubtitleSheet(
     val providers by api.providers.collectAsState(initial = emptyMap())
     var settings by remember { mutableStateOf(false) }
     var offline by remember { mutableStateOf(false) }
-    var query by remember { mutableStateOf(subtitleKeyword(title)) }
+    var query by remember { mutableStateOf(initialQuery) }
     var provider by remember { mutableStateOf(WEBSITE) }
     var results by remember { mutableStateOf<List<SubtitleCandidate>?>(null) }
     var saved by remember(mediaKey, offline) { mutableStateOf<List<DownloadedSubtitle>?>(null) }

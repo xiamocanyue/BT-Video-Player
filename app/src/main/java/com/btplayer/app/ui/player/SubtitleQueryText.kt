@@ -9,23 +9,50 @@ private val technicalSuffix = Regex("""(?i)(?:^|[\s_])(?:480p|720p|1080[pi]|2160
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
 private val installmentLabels = setOf("SEASON", "EPISODE", "EP", "PART", "DISC", "DISK", "CD", "VOL", "VOLUME")
 
-// Home and preview may supply a collection title or the private task ID instead of an episode.
-internal fun torrentSubtitleTitle(fileName: String?, displayTitle: String, torrentId: String): String =
-    listOfNotNull(fileName, displayTitle).firstOrNull {
-        it.isNotBlank() && !it.contains(torrentId, ignoreCase = true)
+private const val MAX_KEYWORD_LENGTH = 160
+private val episodeSuffix = Regex(
+    """(?i)(?:^|\s|(?=第))(S\d{1,2}E\d{1,3}|(?:EP?|Episode)[ -]?\d{1,3}|第\d{1,3}[集话話]|\d{1,3})$""",
+)
+
+// Detail and history may repeat the file name, while preview may supply the private task ID.
+internal fun torrentSubtitleKeyword(
+    fileName: String?, displayTitle: String, torrentId: String, cardTitle: String?,
+): String {
+    fun safeTitle(value: String?): String = value?.trim()?.takeUnless {
+        it.contains(torrentId, ignoreCase = true)
     }.orEmpty()
 
-internal fun subtitleKeyword(title: String): String {
+    val file = safeTitle(fileName)
+    val display = safeTitle(displayTitle)
+    val episode = subtitleBase(file).replace('_', ' ').trim()
+    if (!episodeSuffix.matches(episode)) return subtitleKeyword(file.ifBlank { display })
+
+    for (title in listOf(display, safeTitle(cardTitle))) {
+        val name = subtitleBase(title).replace('_', ' ').trim()
+        val suffix = episodeSuffix.find(name)
+        if (suffix != null && !suffix.groupValues[1].equals(episode, ignoreCase = true)) continue
+        // Compose after cleaning: parsing "Sample Show 02" as a work code would drop "Sample".
+        val show = name.substring(0, suffix?.range?.first ?: name.length).trimEnd()
+        if (show.isNotBlank()) return show.take(MAX_KEYWORD_LENGTH - episode.length - 1).trimEnd() + " " + episode
+    }
+    return subtitleKeyword(file)
+}
+
+private fun subtitleBase(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
-    val base = title.substringAfterLast('/').substringAfterLast('\\').take(512)
+    return title.substringAfterLast('/').substringAfterLast('\\').take(512)
         .replace(mediaExtension, "").replace('.', ' ')
         .replace(technicalSuffix, "").trim()
+}
+
+internal fun subtitleKeyword(title: String): String {
+    val base = subtitleBase(title)
     // An underscore can separate a multipart code's date and episode. Parse before cleaning free text.
     val code = searchWorkCode(base)?.takeUnless {
         // "Episode 12" can look like a code. Keep the title when it also names the show.
         it.matches(yearOrResolution) || (it.substringBefore('-') in installmentLabels && normalizeWorkCode(base) == null)
     }
-    return (code ?: base.replace('_', ' ').trim()).take(160)
+    return (code ?: base.replace('_', ' ').trim()).take(MAX_KEYWORD_LENGTH)
 }
 
 private val chineseLabels = setOf("中文", "简体中文", "繁体中文")
