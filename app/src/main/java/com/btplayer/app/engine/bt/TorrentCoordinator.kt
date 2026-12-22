@@ -1099,7 +1099,7 @@ class TorrentCoordinator internal constructor(
     ) = call {
         val owner = refs[ref.id] ?: return@call
         if (activeTask(ref.file.torrentId) !== task || !ref.lifetime.isActive) return@call
-        val ranges = videoStartupRanges(file.offset, ref.sizeBytes, task.pieceLength, index, probe)
+        val ranges = videoStartupRanges(file.offset, ref.sizeBytes, task.pieceLength, index, probe, container)
         val position = when {
             index == null -> "unknown"
             index.first < ref.sizeBytes / 2 -> "head"

@@ -3,8 +3,80 @@ package com.btplayer.app.engine.player
 import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.engine.bt.videoBookends
+import com.btplayer.app.engine.bt.videoStartupRanges
 import java.nio.ByteBuffer
 import kotlinx.coroutines.runBlocking
+
+/** R-PLAY-01: sparse 64-bit mdat, extended free box and a real stsz crossing a read boundary. */
+internal fun largeTailMoovUsesBoundedReadsAndExactOffsets() = runBlocking {
+    val start = 8_900_898_488L
+    val piece = 8 * 1024 * 1024
+    val samples = 262_145
+    val chunk = 5_000_000_000L
+    val track = ByteBuffer.allocate(samples * 4 + 512)
+    fun box(id: String, body: ByteBuffer.() -> Unit) {
+        val at = track.position()
+        track.putInt(0).put(id.encodeToByteArray())
+        track.body()
+        track.putInt(at, track.position() - at)
+    }
+    box("trak") {
+        box("mdia") {
+            box("hdlr") { putLong(0).put("vide".encodeToByteArray()) }
+            box("mdhd") { putLong(0).putInt(0).putInt(1000).putInt(samples * 40) }
+            box("minf") {
+                box("stbl") {
+                    box("stts") { putInt(0).putInt(1).putInt(samples).putInt(40) }
+                    box("stsc") { putInt(0).putInt(1).putInt(1).putInt(samples).putInt(1) }
+                    box("co64") { putInt(0).putInt(1).putLong(chunk) }
+                    box("stsz") {
+                        putLong(0).putInt(samples)
+                        repeat(samples - 1) { putInt(1024) }
+                        putInt(317)
+                    }
+                    box("stss") { putInt(0).putInt(2).putInt(1).putInt(samples) }
+                }
+            }
+        }
+    }
+    val mdat = ByteBuffer.allocate(16).putInt(1).put("mdat".encodeToByteArray()).putLong(start).array()
+    val mp4 = IndexedContainer.MP4
+    for (length in listOf(8_922_325_700L - start + 1, 40L * 1024 * 1024, ContainerSeekIndex.MAX_MP4_MOOV + 1L)) {
+        val size = start + length
+        val trackStart = size - track.position()
+        val header = ByteBuffer.allocate(24).putInt(length.toInt()).put("moov".encodeToByteArray())
+            .putInt(1).put("free".encodeToByteArray()).putLong(trackStart - start - 8).array()
+        var largestRead = 0
+        val parser = ContainerSeekIndex(size) { offset, count ->
+            check(count in 1..1024 * 1024)
+            largestRead = maxOf(count, largestRead)
+            when {
+                offset < 16 -> mdat.copyOfRange(offset.toInt(), offset.toInt() + count)
+                offset in start until start + 24 -> header.copyOfRange((offset - start).toInt(), (offset - start).toInt() + count)
+                offset >= trackStart -> track.array().copyOfRange((offset - trackStart).toInt(), (offset - trackStart).toInt() + count)
+                else -> error("Read media or padding at $offset")
+            }
+        }
+        val index = requireNotNull(parser.locate(mp4))
+        assertEquals(start until size, index)
+        val fallback = videoBookends(0, size, piece)
+        assertEquals(fallback, videoStartupRanges(0, size, piece, probe = index, container = mp4))
+        assertEquals(fallback, videoStartupRanges(0, size, piece, index, container = IndexedContainer.MATROSKA))
+        val startup = videoStartupRanges(0, size, piece, index, container = mp4)
+        val media = parser.loadMedia("mp4")
+        if (length > ContainerSeekIndex.MAX_MP4_MOOV) {
+            assertEquals(fallback, startup)
+            check(media == null && largestRead == 8)
+            continue
+        }
+        assertEquals(listOf(0..0, (start / piece).toInt()..((size - 1) / piece).toInt()), startup)
+        check(media != null && media.exact && largestRead == 1024 * 1024)
+        val sync = requireNotNull(media.primaryVideo?.seekKeyframeAtOrBefore((samples - 1) * 40L))
+        assertEquals(chunk + (samples - 1) * 1024L, sync.byteOffset)
+        assertEquals(317L, sync.byteLength)
+    }
+}
 
 internal fun playbackInterpolationIsMonotonic() {
     val mapping = PlaybackByteTime()

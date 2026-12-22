@@ -277,53 +277,119 @@ internal class ContainerSeekIndex(
 
     private suspend fun mp4Media(): ContainerMediaIndex? {
         val index = mp4Index() ?: return null
-        if (index.end - index.start > MAX_METADATA) return null
-        return parseMp4Moov(content(index))
+        if (index.end - index.offset > MAX_MP4_MOOV) return null
+        val cached = if (index.end - index.start in 1L..MAX_METADATA.toLong()) {
+            bytes(index.start, (index.end - index.start).toInt())
+        } else null
+        return parseMp4Moov(Mp4Reader(index.start, cached), index)
     }
 
-    private suspend fun mp4Index(): Element? {
+    private suspend fun mp4Index(): Mp4Box? {
+        val reader = Mp4Reader()
         var offset = 0L
         repeat(128) {
-            if (size - offset < 8) return null
-            val header = bytes(offset, 8)
-            val length = header.uint(0)
-            val extended = length == 1L
-            val data = offset + if (extended) 16 else 8
-            val boxLength = when (length) {
-                0L -> size - offset
-                1L -> bytes(offset + 8, 8).getLong(0)
-                else -> length
-            }
-            if (boxLength < data - offset || boxLength > size - offset) return null
-            if (header.id(4) == "moov") {
-                return Element(0, offset, data, offset + boxLength)
-            }
-            offset += boxLength
+            val box = reader.header(offset, size) ?: return null
+            if (box.type == "moov") return box
+            offset = box.end
         }
         return null
     }
 
+    private data class Mp4Box(val type: String, val offset: Long, val start: Long, val end: Long)
+
+    // Keep the single-read path for small movies. For large ones walk headers by file offset,
+    // skipping padding, artwork and unrelated tracks without allocating a whole moov buffer.
+    private inner class Mp4Reader(private val base: Long = 0, private val cached: ByteBuffer? = null) {
+        private suspend fun range(offset: Long, count: Int): ByteBuffer {
+            if (count == 0) return ByteBuffer.allocate(0)
+            if (cached != null) {
+                val start = (offset - base).toInt()
+                return cached.duplicate().apply { position(start); limit(start + count) }.slice()
+            }
+            if (count <= MP4_READ_BLOCK) return bytes(offset, count)
+            val result = ByteBuffer.allocate(count)
+            while (result.hasRemaining()) {
+                result.put(bytes(offset + result.position(), minOf(result.remaining(), MP4_READ_BLOCK)))
+            }
+            result.flip()
+            return result
+        }
+
+        suspend fun header(offset: Long, end: Long): Mp4Box? {
+            if (end - offset < 8) return null
+            val header = range(offset, 8)
+            val length = header.uint(0)
+            val headerSize = if (length == 1L) 16 else 8
+            if (end - offset < headerSize) return null
+            val boxLength = when (length) {
+                0L -> end - offset
+                1L -> range(offset + 8, 8).getLong(0)
+                else -> length
+            }
+            if (boxLength < headerSize || boxLength > end - offset) return null
+            return Mp4Box(header.id(4), offset, offset + headerSize, offset + boxLength)
+        }
+
+        private var remainingHeaders = 4096
+
+        suspend fun children(parent: Mp4Box): List<Mp4Box> {
+            val boxes = mutableListOf<Mp4Box>()
+            var offset = parent.start
+            while (parent.end - offset >= 8) {
+                require(remainingHeaders-- > 0) { "Too many MP4 boxes" }
+                val child = requireNotNull(header(offset, parent.end)) { "Invalid MP4 child size" }
+                boxes.add(child)
+                offset = child.end
+            }
+            return boxes
+        }
+
+        suspend fun prefix(boxes: List<Mp4Box>, id: String, limit: Int): ByteBuffer? {
+            val box = boxes.firstOrNull { it.type == id } ?: return null
+            return range(box.start, minOf(limit, (box.end - box.start).toInt()))
+        }
+
+        suspend fun sampleTables(stbl: Mp4Box): Map<String, ByteBuffer> {
+            val tables = mutableMapOf<String, ByteBuffer>()
+            for (box in children(stbl)) {
+                val width = when (box.type) {
+                    "stco", "stss", "stsz" -> 4
+                    "co64", "stts", "ctts" -> 8
+                    "stsc" -> 12
+                    else -> continue
+                }
+                if (box.type in tables) continue
+                val length = (box.end - box.start).toInt()
+                require(length <= 12 + width * MAX_SAMPLES) { "Oversized MP4 sample table" }
+                tables[box.type] = range(box.start, length)
+            }
+            return tables
+        }
+    }
+
     private data class EditOffset(val emptyOffsetMs: Double, val mediaStartTick: Long)
 
-    private fun parseMp4Moov(moov: ByteBuffer): ContainerMediaIndex? {
-        val mvhd = moov.box("mvhd")
+    private suspend fun parseMp4Moov(reader: Mp4Reader, moov: Mp4Box): ContainerMediaIndex? {
+        val movie = reader.children(moov)
+        val mvhd = reader.prefix(movie, "mvhd", 32)
         val movieTimescale = mvhd?.let { parseMvhdTimescale(it) }
         val movieDurationMs = mvhd?.let { parseMvhdDurationMs(it, movieTimescale) } ?: 0L
         val videoTracks = mutableListOf<ContainerTrackIndex>()
         val audioTracks = mutableListOf<ContainerTrackIndex>()
         var ordinal = 0
-        for ((_, track) in boxes(moov).filter { it.first == "trak" }) {
+        for (trak in movie.filter { it.type == "trak" }) {
             ordinal++
-            val trackId = track.box("tkhd")?.let(::parseTkhdTrackId) ?: ordinal
-            val edits = boxes(track).find { it.first == "edts" }?.second?.box("elst")
-            val media = track.box("mdia") ?: continue
-            val handler = media.box("hdlr")?.takeIf { it.limit() >= 12 }?.id(8) ?: continue
+            val track = reader.children(trak)
+            val media = reader.children(track.find { it.type == "mdia" } ?: continue)
+            val handler = reader.prefix(media, "hdlr", 12)?.takeIf { it.limit() >= 12 }?.id(8) ?: continue
             val trackType = when (handler) {
                 "vide" -> ContainerTrackType.VIDEO
                 "soun" -> ContainerTrackType.AUDIO
                 else -> continue
             }
-            val mdhd = media.box("mdhd") ?: continue
+            val trackId = reader.prefix(track, "tkhd", 24)?.let(::parseTkhdTrackId) ?: ordinal
+            val edits = track.find { it.type == "edts" }?.let { reader.prefix(reader.children(it), "elst", 48) }
+            val mdhd = reader.prefix(media, "mdhd", 32) ?: continue
             val mdhdVersion = mdhd.get(0).toInt()
             val timescale = if (mdhdVersion == 1) {
                 if (mdhd.limit() < 32) continue else mdhd.uint(20)
@@ -333,11 +399,12 @@ internal class ContainerSeekIndex(
             if (timescale == 0L) continue
             val mediaDurationTicks = if (mdhdVersion == 1) mdhd.getLong(24) else mdhd.uint(16)
             val edit = if (edits == null) EditOffset(0.0, 0L) else parseSupportedEdit(edits, movieTimescale) ?: continue
-            val tables = media.box("minf")?.box("stbl") ?: continue
+            val minf = reader.children(media.find { it.type == "minf" } ?: continue)
+            val stbl = minf.find { it.type == "stbl" } ?: continue
             val built = parseMp4TrackTables(
                 trackId = trackId,
                 type = trackType,
-                tables = tables,
+                tables = reader.sampleTables(stbl),
                 mediaTimescale = timescale,
                 mediaDurationTicks = mediaDurationTicks,
                 edit = edit,
@@ -438,19 +505,19 @@ internal class ContainerSeekIndex(
     private fun parseMp4TrackTables(
         trackId: Int,
         type: ContainerTrackType,
-        tables: ByteBuffer,
+        tables: Map<String, ByteBuffer>,
         mediaTimescale: Long,
         mediaDurationTicks: Long,
         edit: EditOffset,
     ): ContainerTrackIndex? {
-        val stco = tables.box("stco")
-        val chunks = stco ?: tables.box("co64") ?: return null
+        val stco = tables["stco"]
+        val chunks = stco ?: tables["co64"] ?: return null
         val extended = stco == null
         val chunkWidth = if (extended) 8 else 4
         val chunkCount = chunks.entries(8, chunkWidth)
-        val grouping = tables.box("stsc") ?: return null
+        val grouping = tables["stsc"] ?: return null
         val groups = grouping.entries(8, 12)
-        val sizes = tables.box("stsz") ?: return null
+        val sizes = tables["stsz"] ?: return null
         val constantSize = sizes.uint(4)
         val count = if (constantSize == 0L) {
             sizes.entries(12, 4, countAt = 8)
@@ -462,9 +529,9 @@ internal class ContainerSeekIndex(
         if (count !in 1..MAX_SAMPLES || chunkCount !in 1..MAX_SAMPLES || groups < 1 || grouping.uint(8) != 1L) {
             return null
         }
-        val durations = tables.box("stts")?.let { Timing(it, signed = false) } ?: return null
-        val composition = tables.box("ctts")?.let { Timing(it, signed = it.get(0).toInt() == 1) }
-        val sync = tables.box("stss")
+        val durations = tables["stts"]?.let { Timing(it, signed = false) } ?: return null
+        val composition = tables["ctts"]?.let { Timing(it, signed = it.get(0).toInt() == 1) }
+        val sync = tables["stss"]
         val syncCount = sync?.entries(8, 4) ?: 0
 
         val msPerTick = 1000.0 / mediaTimescale
@@ -811,6 +878,8 @@ internal class ContainerSeekIndex(
     internal companion object {
         const val INDEX_VERSION = 2
         const val MAX_METADATA = 8 * 1024 * 1024
+        const val MAX_MP4_MOOV = 48 * 1024 * 1024
+        private const val MP4_READ_BLOCK = 1024 * 1024
         const val MAX_POINTS = 24_000
         const val MAX_SAMPLES = 2_000_000
         const val MAX_SEGMENTS = 65_536
@@ -889,25 +958,6 @@ internal class ContainerSeekIndex(
             repeat(width - 1) { result = (result shl 8) or (buffer.get().toLong() and 255) }
             return if (!keepMarker && result == (1L shl (width * 7)) - 1) UNKNOWN else result
         }
-        fun boxes(parent: ByteBuffer) = sequence {
-            val buffer = parent.duplicate()
-            while (buffer.remaining() >= 8) {
-                val start = buffer.position()
-                val length = buffer.int.toLong() and 0xffffffffL
-                val id = buffer.id(buffer.position())
-                buffer.position(start + 8)
-                val total = when (length) {
-                    0L -> (buffer.limit() - start).toLong()
-                    1L -> buffer.long
-                    else -> length
-                }
-                require(total in (buffer.position() - start).toLong()..(buffer.limit() - start).toLong())
-                val end = start + total.toInt()
-                yield(id to buffer.slice().apply { limit(end - buffer.position()) })
-                buffer.position(end)
-            }
-        }
-        fun ByteBuffer.box(id: String): ByteBuffer? = boxes(this).firstOrNull { it.first == id }?.second
     }
 }
 

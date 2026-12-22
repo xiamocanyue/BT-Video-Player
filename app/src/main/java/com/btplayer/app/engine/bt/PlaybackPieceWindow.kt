@@ -2,7 +2,9 @@ package com.btplayer.app.engine.bt
 
 import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.engine.player.ContainerMediaIndex
+import com.btplayer.app.engine.player.ContainerSeekIndex
 import com.btplayer.app.engine.player.ContainerTrackIndex
+import com.btplayer.app.engine.player.IndexedContainer
 
 internal data class TrackPieceNeed(
     val piece: Int,
@@ -32,15 +34,17 @@ internal fun videoBookends(fileOffset: Long, size: Long, pieceLength: Int): List
 
 internal fun videoStartupRanges(
     fileOffset: Long, size: Long, pieceLength: Int, index: LongRange? = null, probe: LongRange? = null,
+    container: IndexedContainer? = null,
 ): List<IntRange> {
     val fallback = videoBookends(fileOffset, size, pieceLength)
     if (fallback.isEmpty()) return fallback
     val bytes = index ?: probe
     if (bytes == null) return fallback
     // Bound speculative scheduling before allocating a list of every missing piece.
-    if (bytes.isEmpty() || bytes.first < 0 || bytes.last >= size ||
-        bytes.last - bytes.first >= 12L * 1024 * 1024
-    ) return fallback
+    val limit = if (index != null && container == IndexedContainer.MP4) {
+        ContainerSeekIndex.MAX_MP4_MOOV
+    } else 12 * 1024 * 1024
+    if (bytes.isEmpty() || bytes.first < 0 || bytes.last >= size || bytes.last - bytes.first >= limit) return fallback
     val required = PieceLocation.map(fileOffset, bytes.first, pieceLength).index..
         PieceLocation.map(fileOffset, bytes.last, pieceLength).index
     val base = if (index == null) fallback else listOf(fallback.first())
