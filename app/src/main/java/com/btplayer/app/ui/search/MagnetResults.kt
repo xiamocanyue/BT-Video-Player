@@ -35,6 +35,23 @@ import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+internal enum class MagnetEmptyState(val message: String) {
+    FILTERED("当前筛选条件下没有匹配的磁力资源"),
+    INTERRUPTED("聚合搜索中断，可改用网站搜索"),
+    FAILED("所有聚合源均搜索失败，可改用网站搜索"),
+    DISABLED("尚未启用聚合磁力源，可直接搜索网站"),
+    NO_MATCH("没有找到匹配的磁力资源，试试其他网站"),
+}
+
+internal fun MagnetState.emptyState(hasVisibleRows: Boolean): MagnetEmptyState? = when {
+    !page.complete || hasVisibleRows -> null
+    page.magnets.isNotEmpty() -> MagnetEmptyState.FILTERED
+    interrupted -> MagnetEmptyState.INTERRUPTED
+    page.totalSources == 0 -> MagnetEmptyState.DISABLED
+    page.errors.size == page.totalSources -> MagnetEmptyState.FAILED
+    else -> MagnetEmptyState.NO_MATCH
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MagnetResults(
@@ -58,6 +75,7 @@ internal fun MagnetResults(
     var failure by remember(query) { mutableStateOf<Pair<MagnetCandidate, SourceError>?>(null) }
     var showErrors by rememberSaveable(query) { mutableStateOf(false) }
 
+    val emptyState = state.emptyState(rows.isNotEmpty())
     val quickSites = remember { DEFAULT_BROWSER_TEMPLATES.take(6) }
 
     LazyColumn(
@@ -115,6 +133,7 @@ internal fun MagnetResults(
                         trackColor = palette.insetSurface,
                     )
                 }
+                if (emptyState != null && emptyState != MagnetEmptyState.FILTERED) return@BtSectionCard
                 Spacer(Modifier.height(8.dp))
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -145,21 +164,17 @@ internal fun MagnetResults(
             }
         }
 
-        // Prominent Direct Magnet Site Fallback whenever results are empty or sources failed
-        if (page.complete && rows.isEmpty()) {
+        if (emptyState != null) {
             item {
                 BtSectionCard(padding = PaddingValues(14.dp)) {
-                    val emptyMsg = when {
-                        page.magnets.isNotEmpty() -> "当前筛选条件下没有匹配项，可放宽「仅有做种」或来源筛选"
-                        state.interrupted -> "聚合搜索中断，建议直接使用下方磁力站网页直搜"
-                        page.errors.isNotEmpty() && page.errors.size == page.totalSources ->
-                            "内置聚合源全部连接失败或超时（常见于网络/代理拦截或站点反爬），推荐直接点下方网站用内置浏览器直搜："
-                        page.totalSources == 0 -> "当前未启用聚合磁力源，可直接点下方网站直搜："
-                        else -> "已响应的聚合源未找到匹配磁力，可直接换下方网站直搜："
-                    }
-                    Text(emptyMsg, style = MaterialTheme.typography.bodySmall, color = palette.inkPrimary)
+                    Text(emptyState.message, style = MaterialTheme.typography.bodySmall, color = palette.inkPrimary)
                     Spacer(Modifier.height(10.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (emptyState == MagnetEmptyState.FILTERED) {
+                        CompactPillButton(
+                            label = "清除筛选",
+                            onClick = { source = null; seeded = false },
+                        )
+                    } else LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(quickSites) { site ->
                             CompactPillButton(
                                 label = site.name,
@@ -170,7 +185,7 @@ internal fun MagnetResults(
                         }
                         item {
                             CompactPillButton(
-                                label = "全部 17 个站",
+                                label = "全部站点",
                                 icon = Icons.Outlined.Apps,
                                 onClick = { onBrowse(query, null) },
                             )

@@ -9,7 +9,7 @@ import java.util.Locale
 import kotlin.math.ln
 
 internal enum class MagnetOrder(val label: String) {
-    RELEVANCE("综合"), SEEDERS("做种人数"), DATE("发布时间"), SIZE("文件大小"), SOURCES("来源数"),
+    RELEVANCE("综合"), SEEDERS("做种人数"), SIZE("文件大小"),
 }
 
 /** A hit from a direct tracker and the same hit through Knaben represent one source. */
@@ -45,8 +45,6 @@ internal fun orderedMagnets(
     return when (order) {
         MagnetOrder.RELEVANCE -> matches.map { it to relevance(it) }.sortedByDescending { it.second }.map { it.first }
         MagnetOrder.SEEDERS -> matches.sortedByDescending { it.seeders }
-        MagnetOrder.DATE -> matches.sortedByDescending { it.day() }
         MagnetOrder.SIZE -> matches.sortedByDescending { it.sizeBytes }
-        MagnetOrder.SOURCES -> matches.sortedByDescending { it.independentSources() }
     }
 }
