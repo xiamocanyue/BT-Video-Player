@@ -96,6 +96,7 @@ import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.domain.PlaybackState
 import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
+import com.btplayer.app.engine.player.secondarySubtitlePosition
 import com.btplayer.app.ui.playbackBufferDetail
 import com.btplayer.app.ui.playbackPlayableLabel
 import com.btplayer.app.ui.playbackWaitingTitle
@@ -150,6 +151,8 @@ internal fun PlayerScreen(
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
     onPinDownload: () -> Unit,
+    onSecondaryPosition: suspend (Int) -> Unit,
+    onSelectSecondarySubtitle: ((Long?) -> Unit)?,
     onSelectSubtitleTrack: (Long?) -> Unit,
     onResetSubtitleSettings: () -> Unit,
     onPickLocalSubtitle: () -> Unit,
@@ -186,6 +189,13 @@ internal fun PlayerScreen(
     var seekDeltaMs by remember { mutableLongStateOf(0L) }
     var previewSnappedToCached by remember { mutableStateOf(false) }
     var hudOverlayHint by remember { mutableStateOf<String?>(null) }
+
+    var overlayHeight by remember { mutableIntStateOf(0) }
+    var topBarHeight by remember { mutableIntStateOf(0) }
+    if (subtitleTracks.any { it.isSecondary }) {
+        val position = secondarySubtitlePosition(overlayHeight, topBarHeight)
+        LaunchedEffect(position) { onSecondaryPosition(position) }
+    }
 
     val durationMs = state.durationMs?.takeIf { it > 0L } ?: 0L
     val shownPositionMs = if (draggingSlider) previewSeekMs else state.positionMs
@@ -542,14 +552,16 @@ internal fun PlayerScreen(
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlayHeight = it.height }) {
                 if (!isLocked) {
                     // Top Bar
+                    DisposableEffect(Unit) { onDispose { topBarHeight = 0 } }
                     Row(
                         modifier = Modifier
                             .onSizeChanged { platformTopHeight = it.height }
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
+                            .onSizeChanged { topBarHeight = it.height }
                             .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.78f), Color.Transparent)))
                             .statusBarsPadding()
                             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -869,6 +881,10 @@ internal fun PlayerScreen(
                             },
                         )
                     }
+                }
+
+                if (onSelectSecondarySubtitle != null && subtitleTracks.size >= 2) {
+                    SecondarySubtitlePicker(subtitleTracks, onSelectSecondarySubtitle)
                 }
 
                 // Track List

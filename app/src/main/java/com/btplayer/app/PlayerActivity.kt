@@ -344,6 +344,16 @@ class PlayerActivity : ComponentActivity() {
                             }
                         }
                     },
+                    onSecondaryPosition = { percent ->
+                        container.playerController.setSecondaryPosition(playbackHost, percent)
+                    },
+                    onSelectSecondarySubtitle = if (platformPlayer) null else { id ->
+                        scope.launch {
+                            if (!container.playerController.selectSecondarySubtitle(playbackHost, id)) {
+                                Toast.makeText(this@PlayerActivity, "无法切换副字幕，请重新选择", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     onSelectSubtitleTrack = { trackId ->
                         scope.launch { container.playerController.selectSubtitleTrack(trackId) }
                     },

@@ -1,0 +1,65 @@
+package com.btplayer.app.engine.player
+
+import com.btplayer.app.core.model.SubtitleTrackInfo
+import com.btplayer.app.engine.assertEquals
+import java.io.File
+
+class SecondarySubtitleTest {
+    private val primary = SubtitleTrackInfo(1, isSelected = true)
+    private val second = SubtitleTrackInfo(2, isSecondary = true)
+    private val imported = SubtitleTrackInfo(3, isExternal = true)
+
+    fun sharedDelayFollowsBothTracksAndResetsToZero() {
+        val settings = mutableMapOf<String, String>()
+        fun apply(ms: Long, dual: Boolean) = applySubtitleDelay(ms, dual) { key, value -> settings[key] = value }
+        apply(-125, false)
+        assertEquals(mapOf("sub-delay" to "-0.125"), settings)
+        apply(-125, true)
+        assertEquals("-0.125", settings["secondary-sub-delay"])
+        apply(1500, true)
+        assertEquals(mapOf("sub-delay" to "1.5", "secondary-sub-delay" to "1.5"), settings)
+        apply(0, true)
+        assertEquals(mapOf("sub-delay" to "0.0", "secondary-sub-delay" to "0.0"), settings)
+    }
+
+    fun indexedCueRecoveryBoundsLocalReadsAndSkipsStreams() {
+        check(indexedSubtitleWindowSeconds(null) == null)
+        check(indexedSubtitleWindowSeconds(-1) == null)
+        check(indexedSubtitleWindowSeconds(0) == null)
+        val budget = 32L * 1024 * 1024
+        assertEquals(300, indexedSubtitleWindowSeconds(budget))
+        assertEquals(60, indexedSubtitleWindowSeconds(budget + 1))
+        assertEquals(60, indexedSubtitleWindowSeconds(Long.MAX_VALUE))
+    }
+
+    fun secondaryPositionClearsTheToolbarAndResetsWhenHidden() {
+        assertEquals(15, secondarySubtitlePosition(1184, 0))
+        assertEquals(15, secondarySubtitlePosition(0, 188))
+        assertEquals(31, secondarySubtitlePosition(1184, 188))
+        assertEquals(42, secondarySubtitlePosition(720, 188))
+        assertEquals(45, secondarySubtitlePosition(480, 240))
+        assertEquals(15, secondarySubtitlePosition(720, 0))
+    }
+
+    fun onlyDistinctTracksCanBeSecondary() {
+        check(listOf(primary).secondaryChoices().isEmpty())
+        check(listOf(second, imported).secondaryChoices().isEmpty())
+        assertEquals(listOf(second, imported), listOf(primary, second, imported).secondaryChoices())
+        val embedded = SecondarySubtitle(2, null)
+        assertEquals(2L, embedded.resolve(listOf(primary, second), emptyMap()))
+        check(embedded.resolve(listOf(primary, imported), emptyMap()) == null)
+        check(embedded.resolve(listOf(primary, imported.copy(trackId = 2)), emptyMap()) == null)
+        check(embedded.resolve(listOf(primary.copy(trackId = 2), imported), emptyMap()) == null)
+    }
+
+    fun externalSecondaryFollowsFileAcrossTrackRenumbering() {
+        val file = File("first/sub.srt")
+        val other = File("second/sub.srt")
+        val saved = SecondarySubtitle(2, file)
+        val tracks = listOf(primary, imported.copy(trackId = 2), imported)
+        assertEquals(3L, saved.resolve(tracks, mapOf(2L to other, 3L to file)))
+        check(saved.resolve(tracks, mapOf(2L to other)) == null)
+        check(saved.resolve(tracks, mapOf(2L to file, 3L to file)) == null)
+        check(saved.resolve(listOf(primary.copy(isExternal = true), imported), mapOf(1L to file)) == null)
+    }
+}

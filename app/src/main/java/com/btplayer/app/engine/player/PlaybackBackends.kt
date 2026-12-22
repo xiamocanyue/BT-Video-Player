@@ -71,10 +71,12 @@ internal class MpvBackend private constructor(
     private val descriptor: ParcelFileDescriptor?,
     private val isHttp: Boolean,
     private var position: Long,
+    private val subtitleWindow: Int?,
 ) : PlaybackBackend {
     private var loaded = false
     private var seekingBeforeLoad = position
     private var paused = true
+    private var redrawAfterResize = false
     private var failed = false
     private var nativeError: Int? = null
     private var ended = false
@@ -89,6 +91,12 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun poll(): BackendSnapshot = withContext(Dispatchers.IO) {
+        // A paused surface can retain the old subtitle layer after rotation. Request one
+        // redraw on the next poll, once the new size has settled, without seeking the stream.
+        if (redrawAfterResize) {
+            redrawAfterResize = false
+            if (paused && loaded) bridge.command(handle, arrayOf("show-text", " ", "1"))
+        }
         var seekCompleted = false
         for (index in 0 until 32) {
             val event = bridge.event(handle)
@@ -114,6 +122,13 @@ internal class MpvBackend private constructor(
                     if (replacing?.started == false) continue
                     loaded = true
                     DiagnosticLog.i("BtMpv", "File loaded")
+                    // A long cue can fill the time buffer before other simultaneous cues arrive.
+                    // Keep the existing byte cap and only extend read-ahead for embedded subtitles.
+                    if (subtitleWindow != null && bridge.get(handle, "current-demuxer") == "mkv" &&
+                        subtitleTrackPrefix { bridge.get(handle, it + "external") != "yes" } != null
+                    ) {
+                        bridge.set(handle, "demuxer-readahead-secs", subtitleWindow.toString())
+                    }
                     applyOptions()
                     applySubtitleAppearance()
                     if (replacing != null) restoreTracks(replacing)
@@ -261,7 +276,7 @@ internal class MpvBackend private constructor(
             AspectMode.RATIO_4_3 -> "4:3"
             else -> "-1"
         })
-        setting("sub-delay", (delayMs / 1000.0).toString())
+        applySubtitleDelay(delayMs, secondary != null, ::setting)
         setting("sub-scale", scale.toString())
         DiagnosticLog.i("BtMpv", "Playback options speed=$speed actualSpeed=${bridge.get(handle, "speed")} aspect=$aspect")
     }
@@ -296,21 +311,61 @@ internal class MpvBackend private constructor(
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(Dispatchers.IO) {
         val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
+        val second = bridge.get(handle, "secondary-sid")?.toLongOrNull()
         (0 until count).mapNotNull { index ->
             val prefix = "track-list/$index/"
             if (bridge.get(handle, prefix + "type") != "sub") return@mapNotNull null
             val id = bridge.get(handle, prefix + "id")?.toLongOrNull() ?: return@mapNotNull null
             SubtitleTrackInfo(
                 id, bridge.get(handle, prefix + "title"), bridge.get(handle, prefix + "lang"),
-                bridge.get(handle, prefix + "external") == "yes", bridge.get(handle, prefix + "selected") == "yes",
+                isExternal = bridge.get(handle, prefix + "external") == "yes",
+                isSecondary = id == second,
+                // mpv reports both tracks as selected. Editing and the main picker only target sid.
+                isSelected = id != second && bridge.get(handle, prefix + "selected") == "yes",
             )
         }
     }
 
-    override suspend fun selectSubtitle(id: Long?) = withContext(Dispatchers.IO) { setting("sid", id?.toString() ?: "no") }
+    var secondary: SecondarySubtitle? = null
+        private set
+
+    suspend fun positionSecondary(percent: Int) = withContext(Dispatchers.IO) {
+        if (secondary != null) setting("secondary-sub-pos", percent.toString())
+    }
+
+    suspend fun selectSecondary(id: Long?, position: Int) = withContext(Dispatchers.IO) {
+        val choice = id?.let {
+            val track = subtitleTracks().secondaryChoices().firstOrNull { it.trackId == id }
+                ?: throw IOException("Subtitle track changed")
+            val file = if (track.isExternal) {
+                externalSubtitles()[id] ?: throw IOException("Missing external subtitle")
+            } else null
+            SecondarySubtitle(id, file)
+        }
+        if (id != null) {
+            setting("secondary-sub-pos", position.toString())
+            // A delay can already be active before the user picks a second track.
+            applySubtitleDelay(requestedOptions.delayMs, includeSecondary = true, ::setting)
+        }
+        setting("secondary-sid", id?.toString() ?: "no")
+        secondary = choice
+    }
+
+    override suspend fun selectSubtitle(id: Long?) = withContext(Dispatchers.IO) {
+        val second = secondary?.takeIf { id == null || id == it.id }
+        if (second != null) setting("secondary-sid", "no")
+        try {
+            setting("sid", id?.toString() ?: "no")
+            if (second != null) secondary = null
+        } catch (failure: IOException) {
+            if (second != null) runCatching { setting("secondary-sid", second.id.toString()) }
+            throw failure
+        }
+    }
 
     suspend fun resizeSurface(width: Int, height: Int) = withContext(Dispatchers.IO) {
         bridge.set(handle, "android-surface-size", "${width}x$height")
+        redrawAfterResize = paused && loaded
     }
 
     override suspend fun close() = withContext(Dispatchers.IO) {
@@ -355,7 +410,16 @@ internal class MpvBackend private constructor(
                     is MediaInput.LocalFile -> input.file.absolutePath
                     is MediaInput.Http -> input.url
                 }
-                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position)
+                val localBytes = when (input) {
+                    is MediaInput.Local -> descriptor?.statSize
+                    is MediaInput.LocalFile -> input.file.length()
+                    is MediaInput.Http -> null
+                }
+                val window = indexedSubtitleWindowSeconds(localBytes)
+                // The Matroska demuxer reads this at open. Only indexed, overlapping cues
+                // qualify for the longer preroll. Unsupported options must not block playback.
+                if (window != null) bridge.set(handle, "demuxer-mkv-subtitle-preroll-secs-index", window.toString())
+                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position, window)
                 if (input is MediaInput.Http && path.startsWith("http://127.0.0.1:") &&
                     Uri.parse(path).path?.startsWith("/bt/") == true
                 ) {
