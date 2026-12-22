@@ -5,12 +5,14 @@ import com.btplayer.app.core.model.DownloadDiagnostics
 import com.btplayer.app.core.model.PieceWaitReport
 import com.btplayer.app.core.model.PieceWaitResult
 import com.btplayer.app.core.model.RuntimeTransferStats
+import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentRuntimeDiagnostics
 import com.btplayer.app.core.model.downloadReport
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.assertThrows
 import com.btplayer.app.engine.player.ContainerSeekIndex
 import com.btplayer.app.engine.player.IndexedContainer
+import com.btplayer.app.ui.settings.formatEngineDiagnosticsReport
 import java.io.IOException
 import java.nio.ByteBuffer
 import kotlinx.coroutines.awaitCancellation
@@ -131,6 +133,23 @@ internal fun previewProgressCountsOnlyTargetBlocksAndVerification() {
     progress.update(setOf(4, 6), { it == 3 }, mapOf(3 to 80))
     progress.update(targets, { it == 3 }, emptyMap())
     assertEquals(3L, progress.revision)
+}
+
+internal fun aboutDiagnosticsIncludeEachDownloadWithoutRawIds() {
+    val first = TorrentRuntimeDiagnostics(
+        "private-task-A", RuntimeTransferStats(), 0, null, null, false, 0, 0, emptySet(), null, null, 0, 0,
+        DownloadDiagnostics(2048, 4096, 4, 8, recentWait = PieceWaitReport(0, 5, 600, PieceWaitResult.TIMEOUT)),
+    )
+    val second = first.copy(torrentId = "private-task-B", download = DownloadDiagnostics(32, 64, 1, 2))
+    val report = formatEngineDiagnosticsReport(
+        TorrentEngineDiagnostics(torrents = listOf(first, second)),
+        mapOf(first.torrentId to "Demo"),
+    )
+    check("1. Demo" in report && "2. 未命名任务" in report)
+    check(first.downloadReport() in report.substringBefore("2. 未命名任务"))
+    check(second.downloadReport() in report.substringAfter("2. 未命名任务"))
+    check("private-task" !in report)
+    check("下载诊断" !in formatEngineDiagnosticsReport(TorrentEngineDiagnostics(), emptyMap()))
 }
 
 internal fun periodicDownloadSamplesAreRateLimitedAndReportIsNumeric() {

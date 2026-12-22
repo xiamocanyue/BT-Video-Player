@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Check
+import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Dns
@@ -82,6 +83,7 @@ import com.btplayer.app.core.model.RunBlockReason
 import com.btplayer.app.core.model.TorrentEngineDiagnostics
 import com.btplayer.app.core.model.TorrentFocusReason
 import com.btplayer.app.core.model.TorrentPauseReason
+import com.btplayer.app.core.model.downloadReport
 import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.data.settings.ProxyMode
 import com.btplayer.app.data.settings.ThemeMode
@@ -147,35 +149,26 @@ fun SettingsScreen(
             .background(palette.windowBg)
             .statusBarsPadding()
             .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 10.dp, bottom = navBottom + 124.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 10.dp, bottom = navBottom + 96.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Column {
-                Text(text = "设置与存储", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
-                Text(
-                    text = "纯单机零自建后端 · 本地 BT 引擎与规则配置",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted,
-                )
-            }
+            Text(text = "设置与存储", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
         }
 
-        // 2x2 shortcut grid inspired by jm-tauri-darkmode SettingsPage
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                     ShortcutCard(
                         icon = Icons.Outlined.CleaningServices,
                         title = "存储与缓存清理",
-                        subtitle = storageSummary?.let { "实际占用 ${formatBytes(it.total.allocatedBytes)}" } ?: "分项统计与清理",
+                        subtitle = storageSummary?.let { formatBytes(it.total.allocatedBytes) },
                         onClick = onOpenStorageCleanup,
                         modifier = Modifier.weight(1f),
                     )
                     ShortcutCard(
                         icon = Icons.Outlined.QrCodeScanner,
                         title = "接收分享口令",
-                        subtitle = "识别短口令或二维码",
                         onClick = onOpenShareReceive,
                         modifier = Modifier.weight(1f),
                     )
@@ -184,14 +177,13 @@ fun SettingsScreen(
                     ShortcutCard(
                         icon = Icons.Outlined.Dns,
                         title = "源规则与域名",
-                        subtitle = if (sourceRuleCount > 0) "已配置 $sourceRuleCount 个源" else "管理订阅与镜像",
+                        subtitle = if (sourceRuleCount > 0) "$sourceRuleCount 个源" else null,
                         onClick = onOpenSourceRules,
                         modifier = Modifier.weight(1f),
                     )
                     ShortcutCard(
                         icon = Icons.Outlined.Subtitles,
                         title = "字幕管理",
-                        subtitle = "样式 · 语言 · 字幕源",
                         onClick = onOpenSubtitleManagement,
                         modifier = Modifier.weight(1f),
                     )
@@ -206,11 +198,9 @@ fun SettingsScreen(
                 ThemeMode.DARK -> "深色"
                 ThemeMode.SYSTEM -> "跟随系统"
             }
-            val accentLabel = AccentPresets.firstOrNull { it.key == settings.accentKey }?.label ?: "默认"
-            val immersiveLabel = if (settings.immersivePlaybackEnabled) "沉浸式开" else "导航栏常显"
             CollapsibleSettingsCard(
                 title = "外观与播放显示",
-                summary = "$themeLabel · $accentLabel · $immersiveLabel",
+                summary = themeLabel,
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -332,8 +322,7 @@ fun SettingsScreen(
             val upload = formatUploadLimitLabel(settings.uploadLimitKbps)
             CollapsibleSettingsCard(
                 title = "BT 下载与流量保护",
-                summary = "仅 Wi-Fi ${if (settings.wifiOnlyDownload) "开" else "关"} · 上传 $upload · " +
-                    if (settings.stopSeedingOnComplete) "下完停种" else "下完继续做种",
+                summary = if (settings.wifiOnlyDownload) "仅 Wi-Fi" else "允许蜂窝网络",
             ) {
                 SettingsSwitchRow(
                     title = "仅 Wi-Fi 下载与流播",
@@ -392,9 +381,8 @@ fun SettingsScreen(
 
         // Network Proxy & DoH
         item(key = "network") {
-            val proxy = if (settings.proxyMode == ProxyMode.DIRECT) "直连" else "${settings.proxyMode.name}（仅 HTTP）"
-            val doh = if (settings.dohEnabled && settings.dohUrl.isNotBlank()) "开启" else "关闭"
-            CollapsibleSettingsCard(title = "网络、代理与 DoH", summary = "$proxy · DoH $doh") {
+            val proxy = if (settings.proxyMode == ProxyMode.DIRECT) "直连" else settings.proxyMode.name
+            CollapsibleSettingsCard(title = "网络、代理与 DoH", summary = proxy) {
                 SettingsValueRow(
                     title = "自定义代理（仅作用于 HTTP）",
                     subtitle = when (settings.proxyMode) {
@@ -422,7 +410,7 @@ fun SettingsScreen(
         item(key = "privacy") {
             CollapsibleSettingsCard(
                 title = "隐私与安全",
-                summary = "防截屏${if (settings.flagSecureEnabled) "开" else "关"} · .nomedia 隔离",
+                summary = if (settings.flagSecureEnabled) "防截屏已开" else "防截屏已关",
             ) {
                 SettingsSwitchRow(
                     title = "多任务防截屏遮罩 (FLAG_SECURE)",
@@ -438,18 +426,21 @@ fun SettingsScreen(
                 )
             }
         }
-        item(key = "diagnostics") {
-            BtSectionCard {
+        item(key = "about") {
+            CollapsibleSettingsCard(title = "关于", summary = "诊断与许可", asDialog = true) {
                 SettingsValueRow(
                     title = "BT 引擎诊断与崩溃日志",
-                    subtitle = "实时端口/DHT/入站/Tracker/暂停原因 与 近期日志",
+                    subtitle = "下载详情与近期日志",
+                    action = "查看",
                     onClick = { showDiagnostics = true },
                 )
-            }
-        }
-        item(key = "about") {
-            CollapsibleSettingsCard(title = "关于", summary = "规则来源与许可") {
-                SettingsValueRow(title = "开源许可", subtitle = "查看许可证、仓库与版本出处", onClick = onOpenSourceLicenses)
+                HorizontalDivider(color = palette.hairline)
+                SettingsValueRow(
+                    title = "开源许可",
+                    subtitle = "许可证、仓库与版本出处",
+                    action = "查看",
+                    onClick = onOpenSourceLicenses,
+                )
             }
         }
     }
@@ -506,7 +497,7 @@ private fun DiagnosticLogDialog(
         logReport = full
         previewReport = preview
     }
-    val titleMap = remember(cards) { cards.associate { it.torrentId to it.title.ifBlank { it.code ?: it.torrentId } } }
+    val titleMap = remember(cards) { cards.associate { it.torrentId to it.title.ifBlank { it.code.orEmpty() } } }
     val engineSection = remember(engineDiag, titleMap) { formatEngineDiagnosticsReport(engineDiag, titleMap) }
     val fullReport = remember(engineSection, logReport) {
         buildString {
@@ -569,7 +560,7 @@ private fun DiagnosticLogDialog(
     )
 }
 
-private fun formatEngineDiagnosticsReport(
+internal fun formatEngineDiagnosticsReport(
     diag: TorrentEngineDiagnostics,
     titles: Map<String, String>,
 ): String = buildString {
@@ -587,7 +578,7 @@ private fun formatEngineDiagnosticsReport(
     }
     appendLine("活跃任务 (${diag.torrents.size})：")
     diag.torrents.forEachIndexed { idx, task ->
-        val name = titles[task.torrentId] ?: task.torrentId.take(12)
+        val name = titles[task.torrentId]?.takeIf { it.isNotBlank() } ?: "未命名任务"
         val totalTrackers = task.trackerSuccesses + task.trackerFailures
         val trackerRate = if (totalTrackers > 0) "${task.trackerSuccesses * 100 / totalTrackers}%" else "—"
         val swarmText = buildString {
@@ -622,13 +613,19 @@ private fun formatEngineDiagnosticsReport(
         appendLine("   速率：↓${formatSpeed(task.transfer.downloadBytesPerSecond)}  ↑${formatSpeed(task.transfer.uploadBytesPerSecond)}")
         appendLine("   节点：$swarmText · 入站:${if (task.hasIncoming) "有" else "无"} · WebSeed:${task.webSeedCount}")
         appendLine("   Tracker：${task.trackerSuccesses}✓/${task.trackerFailures}✗ ($trackerRate) · 在途读片:${task.pendingPieceReads}")
-        append("   状态：$pauseText · 聚焦:$focusText")
+        appendLine("   状态：$pauseText · 聚焦:$focusText")
+        append(task.downloadReport())
         if (idx != diag.torrents.lastIndex) appendLine()
     }
 }
 
 @Composable
-private fun CollapsibleSettingsCard(title: String, summary: String, content: @Composable () -> Unit) {
+private fun CollapsibleSettingsCard(
+    title: String,
+    summary: String,
+    asDialog: Boolean = false,
+    content: @Composable () -> Unit,
+) {
     val palette = LocalBtPalette.current
     var expanded by rememberSaveable { mutableStateOf(false) }
     BtSectionCard(padding = PaddingValues(0.dp)) {
@@ -637,23 +634,30 @@ private fun CollapsibleSettingsCard(title: String, summary: String, content: @Co
                 .fillMaxWidth()
                 .clickable(role = Role.Button) { expanded = !expanded }
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                Text(
-                    summary, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+            Text(summary, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
             Icon(
-                if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                when {
+                    asDialog -> Icons.Outlined.ChevronRight
+                    expanded -> Icons.Outlined.ExpandLess
+                    else -> Icons.Outlined.ExpandMore
+                },
                 contentDescription = null, tint = palette.inkSecondary,
             )
         }
-        if (expanded) {
+        if (expanded && asDialog) {
+            AlertDialog(
+                onDismissRequest = { expanded = false },
+                title = { Text(title) },
+                text = { Column(Modifier.verticalScroll(rememberScrollState())) { content() } },
+                confirmButton = { TextButton(onClick = { expanded = false }) { Text("关闭") } },
+            )
+        } else if (expanded) {
             HorizontalDivider(color = palette.hairline)
             Column(Modifier.padding(14.dp)) { content() }
         }
@@ -664,7 +668,7 @@ private fun CollapsibleSettingsCard(title: String, summary: String, content: @Co
 private fun ShortcutCard(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -675,30 +679,26 @@ private fun ShortcutCard(
         color = palette.cardSurface,
         border = BorderStroke(1.dp, palette.hairline),
     ) {
-        Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(
+            modifier = Modifier.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
             Box(
                 modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
                     .background(palette.accentTint),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(imageVector = icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = palette.inkPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.inkMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column {
+                Text(title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+                if (subtitle != null) {
+                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                }
+            }
         }
     }
 }
@@ -738,6 +738,7 @@ private fun SettingsSwitchRow(
 private fun SettingsValueRow(
     title: String,
     subtitle: String,
+    action: String = "配置",
     onClick: () -> Unit,
 ) {
     val palette = LocalBtPalette.current
@@ -745,6 +746,7 @@ private fun SettingsValueRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
+            .heightIn(min = 48.dp)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -760,7 +762,7 @@ private fun SettingsValueRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(text = "配置", fontSize = 12.sp, color = palette.accent, fontWeight = FontWeight.Medium)
+        Text(text = action, fontSize = 12.sp, color = palette.accent, fontWeight = FontWeight.Medium)
     }
 }
 
