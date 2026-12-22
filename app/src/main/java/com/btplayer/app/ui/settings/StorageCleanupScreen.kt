@@ -120,7 +120,7 @@ fun StorageCleanupScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "保存位置：App 私有隔离目录（/data/data/com.btplayer.app/files/bt/，防系统相册扫描）。如需在系统文件管理器查看，可在任务详情页点「导出到手机」复制到 Download/BTPlayer/。",
+                        text = "文件保存在应用私有目录。可在任务详情页点「导出到手机」复制到 Download/BTPlayer/。",
                         fontSize = 11.sp,
                         color = palette.inkMuted,
                     )
@@ -164,7 +164,7 @@ fun StorageCleanupScreen(
                     StorageItemRow(
                         title = "分享海报导出缓存",
                         usage = summary?.shareExports,
-                        extra = "通过 FileProvider 分享生成的临时图片",
+                        extra = "分享时生成的临时图片",
                         actionLabel = "清理海报",
                         onAction = {
                             pendingConfirm = "将清理全部临时分享海报文件。" to onClearShareExports
@@ -202,7 +202,7 @@ fun StorageCleanupScreen(
                     BtSectionCard {
                         Text(
                             text = if (cleanedTasks.isNotEmpty()) {
-                                "所有本地下载内容均已清理，下方保留了恢复下载入口（观看历史可在「历史」栏长按单独删除）。"
+                                "已清理本地文件，可在下方恢复下载。"
                             } else {
                                 "当前没有已下载或下载中的任务"
                             },

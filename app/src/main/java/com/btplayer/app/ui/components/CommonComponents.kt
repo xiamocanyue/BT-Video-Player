@@ -172,7 +172,7 @@ private fun ToggleIconSegment(
 fun EmptyStatePanel(
     icon: ImageVector,
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     modifier: Modifier = Modifier,
     action: (@Composable () -> Unit)? = null,
 ) {
@@ -205,11 +205,9 @@ fun EmptyStatePanel(
                 style = MaterialTheme.typography.titleSmall,
                 color = palette.inkPrimary,
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = palette.inkMuted,
-            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+            }
             if (action != null) {
                 Spacer(Modifier.height(6.dp))
                 action()

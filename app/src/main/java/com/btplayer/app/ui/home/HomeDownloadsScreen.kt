@@ -148,18 +148,15 @@ fun HomeDownloadsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = "BT Player",
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.inkPrimary,
                 )
-                Text(
-                    text = if (downloadingCount > 0) "下载书架 · $downloadingCount 个下载中 · 长按卡片可删除"
-                    else "下载书架 · 共 ${pinnedCards.size} 个任务 · 长按可管理",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted,
-                )
+                if (visibleCards.isNotEmpty()) {
+                    Text("长按管理任务", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                }
             }
             CompactPillButton(
                 label = "解析磁力/种子",
@@ -233,7 +230,6 @@ fun HomeDownloadsScreen(
                     BookshelfFilter.DOWNLOADING -> "当前没有正在下载的任务"
                     BookshelfFilter.COMPLETED -> "还没有已完成的下载"
                 },
-                subtitle = "点击右上角「解析磁力/种子」添加任务；观看记录保存在「历史」页，缓存清理在「设置 → 存储清理」中",
                 action = if (filter == BookshelfFilter.ALL) {
                     {
                         CompactPillButton(

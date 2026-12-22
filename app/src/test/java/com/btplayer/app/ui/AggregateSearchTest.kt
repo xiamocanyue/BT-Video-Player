@@ -7,6 +7,17 @@ import com.btplayer.app.engine.source.workCodeQueries
 import com.btplayer.app.ui.search.*
 
 class AggregateSearchTest {
+    fun searchHeaderShowsOnlyRelevantSourceNotices() {
+        for (showingSites in listOf(false, true)) {
+            assertEquals(null, searchHeaderHint(loading = false, activeSources = 10, showingSites = showingSites))
+            assertEquals("正在加载内置搜索源…", searchHeaderHint(true, 1, showingSites))
+        }
+        assertEquals(null, searchHeaderHint(true, 0, showingSites = false))
+        assertEquals(null, searchHeaderHint(false, 0, showingSites = false))
+        assertEquals("正在加载内置搜索源…", searchHeaderHint(true, 0, showingSites = true))
+        assertEquals("未启用聚合源，可直接搜索网站", searchHeaderHint(false, 0, showingSites = true))
+    }
+
     fun pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts() {
         val a = MagnetCandidate("", sourceIds = setOf("one"), title = "ABC-123", detailUrl = "https://example.org/a")
         val b = a.copy(sourceIds = setOf("two"), seeders = 0, epochDay = 22, sizeBytes = 300)
