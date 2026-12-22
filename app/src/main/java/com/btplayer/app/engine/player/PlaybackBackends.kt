@@ -9,6 +9,7 @@ import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.core.model.FIRST_PLATFORM_SRT_ID
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import java.io.File
 import java.io.IOException
@@ -372,17 +373,17 @@ internal class PlatformPlaybackBackend private constructor(
     private var seekCompleted = false
     private var position = resumeAtMs
     private var targetSpeed = 1f
-    // MediaPlayer cannot remove a timed text source until release. Hide superseded tracks.
-    private val external = mutableMapOf<Int, File>()
-    private val superseded = mutableSetOf<Int>()
+    private var srtDelayMs = 0L
+    private val external = PlatformSrtTracks()
+    private val subtitleTick = Runnable { refreshSrt() }
+    private var embeddedEnabled = true
     private var released = false
     private var trackCache: List<SubtitleTrackInfo>? = null
 
     companion object {
         // Construct on this Looper so framework callbacks also run here, serialized with release.
-        private val worker by lazy {
-            Handler(HandlerThread("BtMediaPlayer").apply { start() }.looper).asCoroutineDispatcher()
-        }
+        private val handler by lazy { Handler(HandlerThread("BtMediaPlayer").apply { start() }.looper) }
+        private val worker by lazy { handler.asCoroutineDispatcher() }
 
         suspend fun open(
             context: Context, input: MediaInput, surface: Surface, attributes: AudioAttributes,
@@ -408,22 +409,24 @@ internal class PlatformPlaybackBackend private constructor(
                 if (released) return@setOnSeekCompleteListener
                 seekCompleted = true
                 playIfWanted()
+                refreshSrt()
             }
-            player.setOnCompletionListener { ended = true }
+            player.setOnCompletionListener { ended = true; refreshSrt() }
             player.setOnErrorListener { _, what, extra ->
                 DiagnosticLog.w("BtPlatformPlayer", "MediaPlayer error what=$what extra=$extra")
                 error = true
+                refreshSrt()
                 true
             }
             player.setOnInfoListener { _, what, _ ->
                 when (what) {
                     MediaPlayer.MEDIA_INFO_BUFFERING_START -> { buffering = true; true }
-                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> { buffering = false; true }
+                    MediaPlayer.MEDIA_INFO_BUFFERING_END -> { buffering = false; refreshSrt(); true }
                     MediaPlayer.MEDIA_INFO_METADATA_UPDATE -> { trackCache = null; true }
                     else -> false
                 }
             }
-            player.setOnTimedTextListener { _, text -> if (!released) onSubtitle(text?.text) }
+            player.setOnTimedTextListener { _, text -> if (!released && embeddedEnabled) onSubtitle(text?.text) }
             when (input) {
                 is MediaInput.Local -> player.setDataSource(context, input.uri)
                 is MediaInput.LocalFile -> player.setDataSource(input.file.absolutePath)
@@ -450,6 +453,7 @@ internal class PlatformPlaybackBackend private constructor(
         if (!prepared || error) return@withContext
         if (paused && player.isPlaying) player.pause()
         else playIfWanted()
+        refreshSrt()
     }
 
     private fun playIfWanted() {
@@ -468,6 +472,7 @@ internal class PlatformPlaybackBackend private constructor(
 
     override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) = withContext(worker) {
         targetSpeed = speed
+        srtDelayMs = subtitleDelayMs
         val mode = when (aspect) {
             AspectMode.FILL -> MediaPlayer.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
             AspectMode.STRETCH, AspectMode.FIT, AspectMode.RATIO_16_9, AspectMode.RATIO_4_3 ->
@@ -475,53 +480,81 @@ internal class PlatformPlaybackBackend private constructor(
         }
         player.setVideoScalingMode(mode)
         if (prepared && !paused && !error) player.playbackParams = player.playbackParams.setSpeed(speed)
+        refreshSrt()
     }
 
     override suspend fun externalSubtitles(): Map<Long, File> = withContext(worker) {
-        external.mapKeys { it.key.toLong() }
+        external.files()
     }
 
     override suspend fun subtitle(file: File, replaceId: Long?, select: Boolean) = withContext(worker) {
         if (!prepared) throw IOException("Playback is still preparing")
         if (!file.extension.equals("srt", true)) throw IOException("Platform fallback accepts external SRT subtitles")
-        val before = player.trackInfo.size
-        player.addTimedTextSource(file.absolutePath, MediaPlayer.MEDIA_MIMETYPE_TEXT_SUBRIP)
-        val track = player.trackInfo.indices.firstOrNull { it >= before } ?: throw IOException("No external subtitle track")
+        external.install(file, replaceId, select, ::disableEmbedded)
         trackCache = null
-        if (select) player.selectTrack(track)
-        external[track] = file
-        if (replaceId != null) {
-            external.remove(replaceId.toInt())
-            superseded.add(replaceId.toInt())
-        }
-        if (select) onSubtitle(null)
+        refreshSrt()
     }
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(worker) {
         if (!prepared || error) return@withContext emptyList()
-        trackCache ?: player.trackInfo.mapIndexedNotNull { index, track ->
-            if (index in superseded) return@mapIndexedNotNull null
+        trackCache ?: (embeddedTracks() + external.tracks()).also { trackCache = it }
+    }
+
+    private fun embeddedTracks() =
+        player.trackInfo.mapIndexedNotNull { index, track ->
             if (track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE &&
                 track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
             ) return@mapIndexedNotNull null
-            SubtitleTrackInfo(index.toLong(), title = external[index]?.name, language = track.language, isExternal = index in external,
+            SubtitleTrackInfo(index.toLong(), language = track.language,
                 isSelected = player.getSelectedTrack(track.trackType) == index)
-        }.also { trackCache = it }
+        }
+
+    private fun disableEmbedded() {
+        for (track in embeddedTracks().filter { it.isSelected }) player.deselectTrack(track.trackId.toInt())
+        embeddedEnabled = false
     }
 
     override suspend fun selectSubtitle(id: Long?) = withContext(worker) {
         if (!prepared) return@withContext
-        if (id != null) {
-            player.selectTrack(Math.toIntExact(id))
+        if (id != null && id >= FIRST_PLATFORM_SRT_ID) {
+            external.select(id, ::disableEmbedded)
+            refreshSrt()
         } else {
-            for (track in subtitleTracks().filter { it.isSelected }) player.deselectTrack(track.trackId.toInt())
+            if (id == null) {
+                disableEmbedded()
+            } else {
+                if (embeddedTracks().any { it.trackId == id && it.isSelected }) return@withContext
+                player.selectTrack(Math.toIntExact(id))
+                embeddedEnabled = true
+            }
+            external.clearSelection()
+            handler.removeCallbacks(subtitleTick)
+            onSubtitle(null)
         }
-        onSubtitle(null)
         trackCache = null
+    }
+
+    private fun refreshSrt() {
+        val timeline = external.timeline ?: return
+        handler.removeCallbacks(subtitleTick)
+        if (released) return
+        if (error || ended) {
+            onSubtitle(null)
+            return
+        }
+        val now = player.currentPosition.toLong().coerceAtLeast(0)
+        val frame = timeline.frameAt(now, srtDelayMs)
+        onSubtitle(frame.text)
+        // Re-read the media clock at each boundary. Never seek the video to force a cue.
+        val next = frame.nextChangeMs ?: return
+        if (!paused && !buffering) {
+            handler.postDelayed(subtitleTick, ((next - now) / targetSpeed).roundToLong().coerceAtLeast(10))
+        }
     }
 
     override suspend fun close() = withContext(worker) {
         released = true
+        handler.removeCallbacks(subtitleTick)
         DiagnosticLog.i("BtPlatformPlayer", "Releasing MediaPlayer")
         player.release()
     }

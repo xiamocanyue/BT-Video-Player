@@ -3,6 +3,7 @@ package com.btplayer.app.engine
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
+import com.btplayer.app.engine.player.PlatformSrtTest
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
 import com.btplayer.app.engine.player.BtSubtitlesTest
@@ -90,6 +91,7 @@ object EngineJvmChecks {
             BtSubtitlesTest()::chineseRegionAndScriptTagsRespectThePreferredVariant,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
+            BtSubtitlesTest()::platformFiltersUnsupportedFilesBeforeRankingAndCapping,
             BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,
             BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
@@ -117,6 +119,14 @@ object EngineJvmChecks {
             PlaybackRecoveryTest()::retriesAreBoundedUntilPlaybackAdvances,
             PlaybackRecoveryTest()::oldPathsCannotReattachToNewBackend,
             PlaybackRecoveryTest()::missingPieceArrivalAutoResumesOnlyWhenUnpausedAndForbidsFallback,
+            PlatformSrtTest()::cuesClearInGapsAndFollowSeeksInBothDirections,
+            PlatformSrtTest()::missingBlankLinesDoNotLeakSequenceNumbersOrFollowingCues,
+            PlatformSrtTest()::consecutiveNumberAsOnlyDialogueSurvivesMissingSeparator,
+            PlatformSrtTest()::unnumberedCuesKeepNumericDialogueAndArrows,
+            PlatformSrtTest()::delayMovesBothCueBoundariesAndResetUsesTheSamePosition,
+            PlatformSrtTest()::overlapsSurviveShortCuesAndInvalidBlocks,
+            PlatformSrtTest()::switchingAtTheSamePositionAndLateImportsRespectSelection,
+            PlatformSrtTest()::replacementKeepsThePreviousCueAndFileOnFailure,
             ::containerIndexHandlesTwoEntryElstSampleAAndFallbacks,
             ::continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek,
             ::previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified,
