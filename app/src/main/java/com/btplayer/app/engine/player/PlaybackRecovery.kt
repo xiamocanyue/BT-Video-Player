@@ -1,5 +1,16 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.domain.PlaybackPhase
+
+internal fun playbackPhaseForSnapshot(
+    snapshot: BackendSnapshot, userPaused: Boolean, focusPaused: Boolean, waitingForPiece: Boolean,
+): PlaybackPhase = when {
+    snapshot.ended -> PlaybackPhase.ENDED
+    userPaused || focusPaused -> PlaybackPhase.PAUSED
+    snapshot.reopening || !snapshot.loaded || snapshot.buffering || waitingForPiece -> PlaybackPhase.BUFFERING
+    else -> PlaybackPhase.PLAYING
+}
+
 internal enum class PlaybackProblem { OPEN_TIMEOUT, REOPEN_TIMEOUT, BACKEND_ERROR, INTERRUPTED_STREAM }
 
 internal fun interruptedEnd(positionMs: Long, durationMs: Long?, readFailed: Boolean): Boolean =

@@ -31,7 +31,12 @@ data class PlaybackWaitingReason(
     val waitedMs: Long,
 )
 
-enum class PlaybackPhase { IDLE, OPENING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED }
+enum class PlaybackPhase {
+    IDLE, OPENING, BUFFERING, PLAYING, PAUSED, ENDED, FAILED;
+
+    // A seek can stall playback without changing what the next play/pause tap should do.
+    val offersPauseAction: Boolean get() = this == PLAYING || this == BUFFERING
+}
 
 data class PlaybackState(
     val phase: PlaybackPhase = PlaybackPhase.IDLE,

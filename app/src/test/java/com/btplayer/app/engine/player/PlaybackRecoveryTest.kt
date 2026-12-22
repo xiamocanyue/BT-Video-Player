@@ -1,9 +1,34 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.engine.stream.matchesPlaybackPath
 
 class PlaybackRecoveryTest {
     private val opening = BackendSnapshot(0L, null, false, false, false, false)
+
+    fun seekBufferingKeepsPauseActionUntilActuallyPaused() {
+        val playing = opening.copy(loaded = true, positionMs = 10_000L)
+        fun phase(snapshot: BackendSnapshot, user: Boolean = false, focus: Boolean = false, waiting: Boolean = false) =
+            playbackPhaseForSnapshot(snapshot, user, focus, waiting)
+
+        check(phase(playing) == PlaybackPhase.PLAYING && phase(playing).offersPauseAction)
+        for ((snapshot, waiting) in listOf(
+            opening to false,
+            playing.copy(reopening = true) to false,
+            playing.copy(buffering = true) to false,
+            playing to true,
+        )) {
+            val buffering = phase(snapshot, waiting = waiting)
+            check(buffering == PlaybackPhase.BUFFERING && buffering.offersPauseAction)
+            check(phase(snapshot, user = true, waiting = waiting) == PlaybackPhase.PAUSED)
+            check(phase(snapshot, focus = true, waiting = waiting) == PlaybackPhase.PAUSED)
+        }
+        val ready = playing.copy(seekCompleted = true)
+        check(phase(ready).offersPauseAction)
+        check(!phase(ready, user = true).offersPauseAction)
+        check(!phase(ready, focus = true).offersPauseAction)
+        check(!phase(playing.copy(ended = true)).offersPauseAction)
+    }
 
     fun terminalEventsDoNotBecomeStartupTimeouts() {
         for (elapsed in listOf(10_000L, 30_000L, 30_250L, 3_600_000L)) {
