@@ -5,7 +5,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Build
 import com.btplayer.app.core.model.downloadReport
-import com.btplayer.app.ui.settings.SubtitleSourcesDialog
+import com.btplayer.app.ui.settings.SubtitleManagementDialog
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -357,7 +357,15 @@ fun BtPlayerRoot(
                 var manageSubtitles by remember { mutableStateOf(false) }
                 if (manageSubtitles) {
                     val providers by viewModel.subtitleProviders.collectAsState(initial = emptyMap())
-                    SubtitleSourcesDialog(providers, viewModel::saveSubtitleKey) { manageSubtitles = false }
+                    SubtitleManagementDialog(
+                        appearance = settings.subtitleAppearance,
+                        preference = settings.btSubtitlePreference,
+                        providers = providers,
+                        saveAppearance = viewModel::saveSubtitleAppearance,
+                        selectPreference = { choice -> viewModel.updateSettings { it.copy(btSubtitlePreference = choice) } },
+                        saveKey = viewModel::saveSubtitleKey,
+                        dismiss = { manageSubtitles = false },
+                    )
                 }
                 SettingsScreen(
                     settings = settings,
@@ -371,7 +379,7 @@ fun BtPlayerRoot(
                     onOpenShareReceive = openParse,
                     onOpenSourceRules = openSources,
                     onOpenSourceLicenses = { navController.navigate(SecondaryRoutes.SOURCE_LICENSES) },
-                    onOpenSubtitleSources = { manageSubtitles = true },
+                    onOpenSubtitleManagement = { manageSubtitles = true },
                     engineDiagnosticsFlow = viewModel.engineDiagnostics,
                     cards = cards,
                 )

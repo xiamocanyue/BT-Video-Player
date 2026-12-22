@@ -117,7 +117,6 @@ internal fun PlayerScreen(
     title: String,
     subtitleAppearance: SubtitleAppearance,
     applySubtitleStyle: suspend (SubtitleRenderStyle) -> Unit,
-    saveSubtitleAppearance: suspend (SubtitleAppearance) -> Unit,
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
     platformSubtitle: String?,
@@ -172,7 +171,6 @@ internal fun PlayerScreen(
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
-    var showSubtitleAppearance by remember { mutableStateOf(false) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var isLongPressBoost by remember { mutableStateOf(false) }
     var preBoostSpeed by remember { mutableFloatStateOf(1.0f) }
@@ -818,9 +816,6 @@ internal fun PlayerScreen(
         }
     }
 
-    if (showSubtitleAppearance) {
-        SubtitleAppearanceDialog(subtitleAppearance, saveSubtitleAppearance) { showSubtitleAppearance = false }
-    }
     if (showSubtitleSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSubtitleSheet = false },
@@ -904,30 +899,18 @@ internal fun PlayerScreen(
                 }
 
                 val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        if (external != null) {
-                            CompactPillButton(
-                                label = "更改外挂字幕编码",
-                                primary = true,
-                                onClick = {
-                                    showSubtitleSheet = false
-                                    onChangeSubtitleEncoding(external.trackId)
-                                },
-                            )
-                        } else {
-                            Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
-                                color = palette.inkMuted)
-                        }
-                    }
+                if (external != null) {
                     CompactPillButton(
-                        label = "字幕样式",
+                        label = "更改外挂字幕编码",
+                        primary = true,
                         onClick = {
                             showSubtitleSheet = false
-                            showSubtitleAppearance = true
+                            onChangeSubtitleEncoding(external.trackId)
                         },
                     )
+                } else {
+                    Text("选择「本地外挂」后可预览并设置编码", style = MaterialTheme.typography.bodySmall,
+                        color = palette.inkMuted)
                 }
                 HorizontalDivider(color = palette.hairline)
 

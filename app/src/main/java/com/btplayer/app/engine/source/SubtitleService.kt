@@ -134,7 +134,7 @@ internal class SubtitleService(
     }
 
     private suspend fun openHeaders(): Headers {
-        val key = apiKey.first().ifBlank { throw SubtitleProblem("请先在字幕源管理中设置 OpenSubtitles API Key") }
+        val key = apiKey.first().ifBlank { throw SubtitleProblem("请先在「设置 → 字幕管理」中配置 OpenSubtitles API Key") }
         return publicHeaders.newBuilder().add("Api-Key", key).build()
     }
 

@@ -20,6 +20,7 @@ import com.btplayer.app.core.model.UserRunIntent
 import com.btplayer.app.core.storage.HashNormalizer
 import com.btplayer.app.data.db.PlaybackHistoryEntity
 import com.btplayer.app.data.settings.AppSettings
+import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.domain.FeedPage
 import com.btplayer.app.domain.HistoryTorrentPlayback
 import com.btplayer.app.domain.SubscriptionPreview
@@ -76,6 +77,10 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val container = (application as BtPlayerApp).container
     internal val subtitleProviders get() = container.subtitleSearch.providers
     internal suspend fun saveSubtitleKey(value: String) = container.settings.setOpenSubtitlesKey(value)
+
+    internal suspend fun saveSubtitleAppearance(style: SubtitleAppearance) {
+        container.settings.update { it.copy(subtitleAppearance = style) }
+    }
 
     val settings: StateFlow<AppSettings> = container.settings.settings.stateIn(
         scope = viewModelScope,

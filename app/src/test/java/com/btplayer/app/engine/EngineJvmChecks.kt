@@ -150,6 +150,7 @@ object EngineJvmChecks {
             BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
             SubtitleAppearanceTest()::storedStyleDefaultsAndValuesRoundTrip,
+            SubtitleAppearanceTest()::managementSummaryReflectsStoredStyleAndConfiguredSources,
             SubtitleAppearanceTest()::scalePercentRoundsLegacyValuesAndPreservesEverySliderStep,
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
