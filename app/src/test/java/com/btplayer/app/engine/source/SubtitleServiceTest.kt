@@ -5,6 +5,7 @@ import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
+import com.btplayer.app.ui.player.subtitleRetryKeywords
 import com.btplayer.app.ui.player.torrentSubtitleKeyword
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -74,7 +75,7 @@ class SubtitleServiceTest {
     private class Fixture {
         val btSubtitleWrites = Mutex()
         var onLookup: (File) -> Unit = {}
-        val requests = mutableListOf<Request>()
+        val requests = java.util.Collections.synchronizedList(mutableListOf<Request>())
         var respond: (Request, Response.Builder) -> Response = { _, response -> response.code(404).build() }
     }
 
@@ -131,6 +132,47 @@ class SubtitleServiceTest {
         val result = api.fetch(sample, key)
         check(result is SourceResult.Success) { "Expected a playable SRT, got $result" }
         check(result.value.extension == "srt" && result.value.readBytes().contentEquals(bytes))
+    }
+
+    fun allEnabledSubtitleSourcesKeepTheirOwnResultsAndFailures() {
+        val rule = RuleCodec.decode(ruleText.encodeToByteArray())
+        test(apiKey = "test-key", rules = listOf(rule)) { api ->
+            respond = { request, response ->
+                when (request.url.host) {
+                    "subtitles.website" -> response.body(
+                        """{"data":[{"id":"23","release":"A","language":{"code":"zh-CN"}}]}""".toResponseBody(),
+                    ).build()
+                    "api.opensubtitles.com" -> response.body(
+                        """{"data":[{"attributes":{"language":"zh-TW","files":[{"file_id":23,"file_name":"B"}]}}]}""".toResponseBody(),
+                    ).build()
+                    else -> response.code(429).build()
+                }
+            }
+            val report = api.searchAllSubtitles("  Demo  ", api.providers.first())
+            check(report.keyword == "Demo" && requests.size == 3)
+            check(report.candidates.map { it.sourceId } == listOf(WEBSITE, OPEN_SUBTITLES))
+            check(report.candidates.map { it.candidateId } == listOf("23", "23"))
+            check(report.failures.keys.single() == rule.sourceId)
+            check(requests.single { it.header("Api-Key") != null }.url.host == "api.opensubtitles.com")
+        }
+    }
+
+    fun subtitleSearchWithoutKeyDoesNotRequestOpenSubtitles() = test { api ->
+        respond = { _, response -> response.code(429).build() }
+        val report = api.searchAllSubtitles("Demo", api.providers.first())
+        check(requests.single().url.host == "subtitles.website")
+        check(report.candidates.isEmpty() && report.failures[WEBSITE] is SourceError.RateLimited)
+        check(OPEN_SUBTITLES !in report.sources)
+        check(runCatching { api.searchAllSubtitles("  ", api.providers.first()) }.isFailure)
+        check(requests.size == 1)
+    }
+
+    fun subtitleEmptyResultsOfferManualAlternatives() {
+        check("ABC123" in subtitleRetryKeywords("ABC-123"))
+        check("ABC-123" in subtitleRetryKeywords("abc123"))
+        check(subtitleRetryKeywords("[Group] Sample Show S01E02 1080p").take(2) == listOf("Sample Show S01E02", "Sample Show"))
+        check(subtitleRetryKeywords("Sample Show 02") == listOf("Sample Show"))
+        check(subtitleRetryKeywords("普通片名").isEmpty())
     }
 
     fun websiteSearchAndOfflineReplayPreserveOriginalEncoding() = test { api ->

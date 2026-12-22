@@ -153,7 +153,7 @@ internal fun PlayerScreen(
     onChangeSubtitleEncoding: (Long) -> Unit,
     onSubtitleDelayChange: (SubtitleDelayChange) -> Unit,
     onSubtitleScaleChange: (Float) -> Unit,
-    onSearchOnlineSubtitles: (String) -> Unit,
+    onOpenSubtitleTab: (String, SubtitleTab) -> Unit,
     modifier: Modifier = Modifier,
     torrentPlayback: Boolean = false,
     downloadDiagnostics: TorrentRuntimeDiagnostics? = null,
@@ -842,26 +842,36 @@ internal fun PlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text("字幕控制", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactPillButton(
-                            label = "本地外挂",
-                            icon = Icons.Outlined.FolderOpen,
-                            onClick = {
-                                showSubtitleSheet = false
-                                onPickLocalSubtitle()
-                            },
-                        )
-                        CompactPillButton(
-                            label = "搜在线字幕",
-                            icon = Icons.Outlined.Search,
-                            primary = true,
-                            onClick = {
-                                showSubtitleSheet = false
-                                onSearchOnlineSubtitles(title)
-                            },
-                        )
-                    }
+                    CompactPillButton(
+                        label = "已下载",
+                        icon = Icons.Outlined.Download,
+                        onClick = {
+                            showSubtitleSheet = false
+                            onOpenSubtitleTab(title, SubtitleTab.DOWNLOADS)
+                        },
+                    )
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CompactPillButton(
+                        label = "本地外挂",
+                        icon = Icons.Outlined.FolderOpen,
+                        onClick = {
+                            showSubtitleSheet = false
+                            onPickLocalSubtitle()
+                        },
+                    )
+                    CompactPillButton(
+                        label = "搜在线字幕",
+                        icon = Icons.Outlined.Search,
+                        primary = true,
+                        onClick = {
+                            showSubtitleSheet = false
+                            onOpenSubtitleTab(title, SubtitleTab.SEARCH)
+                        },
+                    )
+                }
+                Text("搜在线字幕会将片名或番号发送给所有已启用的字幕源。", style = MaterialTheme.typography.bodySmall,
+                    color = palette.inkMuted)
 
                 if (onSelectSecondarySubtitle != null && subtitleTracks.size >= 2) {
                     SecondarySubtitlePicker(subtitleTracks, onSelectSecondarySubtitle)

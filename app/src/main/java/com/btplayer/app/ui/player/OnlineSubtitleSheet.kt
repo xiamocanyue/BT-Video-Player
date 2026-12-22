@@ -21,8 +21,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.player.IncompleteSubtitleZip
-import com.btplayer.app.engine.source.WEBSITE
+import com.btplayer.app.engine.source.OPEN_SUBTITLES
+import com.btplayer.app.engine.source.SubtitleSearchReport
 import com.btplayer.app.engine.source.hasSupportedSize
+import com.btplayer.app.engine.source.searchAllSubtitles
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
 import com.btplayer.app.ui.components.formatRelativeTime
@@ -33,10 +35,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+internal enum class SubtitleTab { SEARCH, DOWNLOADS }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun OnlineSubtitleSheet(
     initialQuery: String,
+    initialTab: SubtitleTab,
     mediaKey: String,
     api: SubtitleSearchApi,
     saveKey: suspend (String) -> Unit,
@@ -48,10 +53,11 @@ internal fun OnlineSubtitleSheet(
     val focus = LocalFocusManager.current
     val providers by api.providers.collectAsState(initial = emptyMap())
     var settings by remember { mutableStateOf(false) }
-    var offline by remember { mutableStateOf(false) }
+    var offline by remember { mutableStateOf(initialTab == SubtitleTab.DOWNLOADS) }
     var query by remember { mutableStateOf(initialQuery) }
-    var provider by remember { mutableStateOf(WEBSITE) }
-    var results by remember { mutableStateOf<List<SubtitleCandidate>?>(null) }
+    var autoSearchPending by remember { mutableStateOf(initialQuery.isNotBlank()) }
+    var report by remember { mutableStateOf<SubtitleSearchReport?>(null) }
+    val results = report?.candidates
     var saved by remember(mediaKey, offline) { mutableStateOf<List<DownloadedSubtitle>?>(null) }
     var pendingRemoval by remember(mediaKey, offline) { mutableStateOf<DownloadedSubtitle?>(null) }
     var language by remember { mutableStateOf("全部") }
@@ -62,7 +68,7 @@ internal fun OnlineSubtitleSheet(
     val idle = status == null
 
     fun reset() {
-        results = null
+        report = null
         error = null
         language = "全部"
     }
@@ -85,13 +91,13 @@ internal fun OnlineSubtitleSheet(
         }
     }
     fun search() {
-        if (query.isBlank() || !idle) return
+        val sources = providers
+        val keyword = query.trim()
+        if (keyword.isBlank() || !idle || sources.isEmpty()) return
+        autoSearchPending = false
         reset()
-        runRequest("正在搜索…") {
-            when (val response = api.search(SubtitleQuery(query.trim(), sourceId = provider))) {
-                is SourceResult.Success -> results = response.value
-                is SourceResult.Failure -> error = response.error.subtitleMessage()
-            }
+        runRequest("正在搜索 ${sources.size} 个字幕源…") {
+            report = api.searchAllSubtitles(keyword, sources)
         }
     }
     suspend fun loadFile(file: File) {
@@ -125,12 +131,8 @@ internal fun OnlineSubtitleSheet(
     LaunchedEffect(offline, mediaKey) {
         if (offline) refreshDownloads()
     }
-    LaunchedEffect(providers) {
-        if (providers.isNotEmpty() && provider !in providers) {
-            if (!offline) job?.cancel()
-            provider = providers.keys.first()
-            reset()
-        }
+    LaunchedEffect(offline, providers.isNotEmpty()) {
+        if (!offline && autoSearchPending && providers.isNotEmpty()) search()
     }
     val rows = remember(results) {
         results.orEmpty().map { it to subtitleLanguage(it.languageCode) }
@@ -227,33 +229,41 @@ internal fun OnlineSubtitleSheet(
                 } else {
                     item {
                         OutlinedTextField(
-                            value = query, onValueChange = { query = it.take(160); reset() },
+                            value = query, onValueChange = { autoSearchPending = false; query = it.take(160); reset() },
                             singleLine = true, enabled = idle, modifier = Modifier.fillMaxWidth(),
                             label = { Text("片名、番号或文件名") },
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { search() }),
                             trailingIcon = {
-                                TextButton(onClick = { search() }, enabled = idle && query.isNotBlank()) {
+                                TextButton(onClick = { search() }, enabled = idle && query.isNotBlank() && providers.isNotEmpty()) {
                                     Icon(Icons.Outlined.Search, null, Modifier.size(18.dp))
                                     Text("搜索")
                                 }
                             },
                         )
                     }
-                    item {
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            providers.forEach { (id, name) ->
-                                FilterChipPill(name.take(32), id == provider, {
-                                    if (idle && provider != id) { provider = id; reset() }
-                                })
+                    val response = report
+                    if (response == null && idle && error == null) {
+                        item { Hint("输入片名或番号，搜索所有已启用的字幕源。") }
+                    } else if (response != null && response.candidates.isEmpty()) {
+                        item {
+                            val message = if (response.failures.size == response.sources.size) "所有字幕源搜索失败" else "没有找到字幕"
+                            Hint("搜索「${response.keyword}」${message}。可修改关键词重试，或检查网络和代理。")
+                            if (OPEN_SUBTITLES !in response.sources) Hint("未配置 OpenSubtitles Key，可在「管理源」中添加。")
+                        }
+                        val alternatives = subtitleRetryKeywords(response.keyword)
+                        if (alternatives.isNotEmpty()) item {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                alternatives.forEach { word ->
+                                    FilterChipPill(word, false, { if (idle) { query = word; search() } })
+                                }
                             }
                         }
                     }
-                    if (results == null && idle && error == null) {
-                        item { Hint("点击搜索后只向所选源发送关键词。下载的字幕会自动加载，并保存在当前视频的「已下载」中。") }
-                    } else if (results?.isEmpty() == true) {
-                        item { Hint("没有找到字幕，试试缩短片名、改用原名或更换字幕源。") }
-                    } else if (!results.isNullOrEmpty()) {
+                    response?.failures?.forEach { (id, reason) ->
+                        item { Hint("${response.sources[id]} · ${reason.subtitleMessage()}") }
+                    }
+                    if (response != null && response.candidates.isNotEmpty()) {
                         item {
                             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 languages.forEach { label ->
@@ -263,7 +273,7 @@ internal fun OnlineSubtitleSheet(
                         }
                         item { Hint("共 " + visible.size + " 条 · 下载并加载后可在字幕控制中更改编码") }
                         items(visible) { (item, label) ->
-                            val detail = listOfNotNull(label,
+                            val detail = listOfNotNull(response.sources[item.sourceId]?.take(32), label,
                                 item.format?.take(12)?.uppercase(),
                                 item.downloadCount?.let { it.toString() + " 次下载" }).joinToString("  ·  ")
                             SubtitleRow(item.title, detail, "下载并加载", idle) { download(item) }
