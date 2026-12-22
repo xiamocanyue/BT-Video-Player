@@ -120,6 +120,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::westernDownloadPreservesBytesForOfflineReplay,
             SubtitleServiceTest()::truncatedChineseDownloadIsNotCachedAsWesternText,
             SubtitleCharsetTest()::westernSubtitlesSupportFallbackAndExplicitCorrection,
+            SubtitleCharsetTest()::smartApostrophesInEnglishContractionsSurviveAutomaticDecoding,
+            SubtitleCharsetTest()::smartApostropheDetectionRequiresWholeWordsAndNoOtherHighBytes,
             SubtitleCharsetTest()::westernFallbackRequiresMoreThanAnAdjacentMultibyteRun,
             SubtitleServiceTest()::emptyQueryAndRateLimitDoNotTriggerAdditionalRequests,
             SubtitleServiceTest()::forgetDuringSubtitleCommitDoesNotRecreateTaskFiles,
