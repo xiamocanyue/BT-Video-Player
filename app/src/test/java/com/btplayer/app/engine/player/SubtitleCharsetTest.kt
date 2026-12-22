@@ -119,6 +119,49 @@ class SubtitleCharsetTest {
         assertEquals(cue("等等"), helper.decode(bytes, big5))
     }
 
+    fun detectsOnlyCompleteIncreasingRangesWithDialogue() {
+        for (text in listOf(
+            cue(" \t"), "说明 00:01.000 --> 00:15 不是时间轴\n正文",
+            "00:00:01,000 --> 00:72:00,000\n越界",
+            "00:00:02,000 --> 00:00:01,000\n倒序",
+            "00:00:02.50 --> 00:00:02,500\n零时长",
+            "00:00:03,000 --> 00:00:04,000\n\n没有关联的说明",
+        )) assertEquals(null, helper.detectFormat(text))
+        assertEquals("srt", helper.detectFormat(cue("") + "2\n00:00:03 --> 00:00:04.1\n42"))
+        assertEquals("srt", helper.detectFormat("00:00:00.09 --> 00:00:00,1 X1:10 X2:20\nA --> B"))
+        assertEquals("srt", helper.detectFormat(cue("请打开 [Events]")))
+    }
+
+    fun webVttNotesAndStyleBlocksCannotSupplyCues() {
+        val header = "WEBVTT\n\nNOTE 00:01.000 --> 00:03.000\n00:02.000 --> 00:05.000\n注释\n\n" +
+            "STYLE\n00:01.000 --> 00:04.000\n样式\n\n"
+        assertEquals(null, helper.detectFormat(header))
+        assertEquals(null, helper.detectFormat(header + "00:05.000 --> 00:03.000\n倒序"))
+        assertEquals("vtt", helper.detectFormat(header + "chapter\n00:02.250 --> 00:03.000 align:start\nNOTE 1"))
+    }
+
+    fun assNeedsTimedDialogueInTheEventsSection() {
+        val prefix = "[Script Info]\nTitle: Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,标题\n[Events]\n"
+        val valid = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,你好,世界"
+        assertEquals(null, helper.detectFormat(prefix + "Dialogue: "))
+        assertEquals(null, helper.detectFormat(prefix + valid.substringBefore("你好")))
+        assertEquals(null, helper.detectFormat(prefix + valid.replace("02.00", "00.90")))
+        assertEquals("ass", helper.detectFormat(prefix + valid))
+        assertEquals("ass", helper.detectFormat(prefix + valid.replaceFirst("0,", "Marked=0,")))
+        assertEquals("ass", helper.detectFormat(prefix + "Format: Start, End, Text\nDialogue: 0:00:01.00,0:00:02.00,你好"))
+    }
+
+    fun lateDialogueAfterLongMetadataIsStillDetected() {
+        val notes = "Production note\n".repeat(9_000)
+        val vtt = "WEBVTT\n\nNOTE\n" + notes + "00:01.000 --> 00:03.000\n注释\n"
+        assertEquals(null, helper.detectFormat(vtt))
+        assertEquals("vtt", helper.detectFormat(vtt + "\n00:01.000 --> 00:03.000\n对白"))
+        val ass = "[Script Info]\n[Events]\n" +
+            "Comment: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,note\n".repeat(3_000)
+        assertEquals(null, helper.detectFormat(ass))
+        assertEquals("ass", helper.detectFormat(ass + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,对白"))
+    }
+
     fun unicodeSubtitlesRespectBomAndStrictDecoding() {
         for (text in listOf("再见！", "簡體 / 繁體", "Ελληνικά", "Beyoncé — Здравствуйте", "こんにちは 🎞")) {
             val srt = cue(text)

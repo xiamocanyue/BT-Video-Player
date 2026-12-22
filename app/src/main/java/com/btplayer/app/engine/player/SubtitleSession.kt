@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.player
 
 import android.net.Uri
+import com.btplayer.app.core.model.TorrentFileRef
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
@@ -13,6 +14,7 @@ internal class SubtitleDraft(
     val source: SubtitleSource,
     val replacing: SubtitleSession.Track?,
     private val helper: SubtitleCharsetHelper,
+    val btFile: TorrentFileRef? = replacing?.btFile,
 ) {
     val initialEncoding = replacing?.encoding ?: SubtitleEncoding.AUTO
 
@@ -23,7 +25,7 @@ internal class SubtitleDraft(
 
 /** One list per video, serialized by the controller. Only successful imports are replayed after a seek. */
 internal class SubtitleSession {
-    class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding)
+    class Track(val file: File, val uri: Uri, val entryName: String, val encoding: SubtitleEncoding, val btFile: TorrentFileRef?)
 
     private val imports = mutableListOf<Track>()
     val tracks: List<Track> get() = imports
@@ -49,7 +51,7 @@ internal class SubtitleSession {
             withContext(Dispatchers.IO) { file.delete() }
             throw failure
         }
-        val track = Track(file, draft.uri, draft.source.name, encoding)
+        val track = Track(file, draft.uri, draft.source.name, encoding, draft.btFile)
         if (old == null) imports.add(track) else {
             imports[index] = track
             withContext(Dispatchers.IO) { old.file.delete() }

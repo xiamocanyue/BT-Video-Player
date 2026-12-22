@@ -19,6 +19,9 @@ internal val Context.userSettings by preferencesDataStore(name = "app_settings")
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ProxyMode { DIRECT, HTTP, SOCKS5 }
+enum class BtSubtitlePreference(val label: String) {
+    SIMPLIFIED("简体"), TRADITIONAL("繁体"), ENGLISH("英文"), MANUAL("手动"),
+}
 
 private val accentKeys = setOf("blue", "purple", "cyan", "green", "amber", "pink", "default")
 
@@ -40,6 +43,7 @@ data class AppSettings(
     val dohUrl: String = "",
     val flagSecureEnabled: Boolean = false,
     val immersivePlaybackEnabled: Boolean = false,
+    val btSubtitlePreference: BtSubtitlePreference = BtSubtitlePreference.SIMPLIFIED,
 )
 
 class AppSettingsStore(context: Context) {
@@ -131,6 +135,7 @@ class AppSettingsStore(context: Context) {
             prefs[Keys.dohUrl] = new.dohUrl
             prefs[Keys.flagSecureEnabled] = new.flagSecureEnabled
             prefs[Keys.immersivePlaybackEnabled] = new.immersivePlaybackEnabled
+            prefs[Keys.btSubtitlePreference] = new.btSubtitlePreference.name
         }
     }
 
@@ -162,6 +167,8 @@ class AppSettingsStore(context: Context) {
             dohUrl = prefs[Keys.dohUrl] ?: defaults.dohUrl,
             flagSecureEnabled = prefs[Keys.flagSecureEnabled] ?: defaults.flagSecureEnabled,
             immersivePlaybackEnabled = prefs[Keys.immersivePlaybackEnabled] ?: defaults.immersivePlaybackEnabled,
+            btSubtitlePreference = BtSubtitlePreference.entries.firstOrNull { it.name == prefs[Keys.btSubtitlePreference] }
+                ?: defaults.btSubtitlePreference,
         )
     }
 
@@ -183,6 +190,7 @@ class AppSettingsStore(context: Context) {
         val dohUrl = stringPreferencesKey("doh_url")
         val flagSecureEnabled = booleanPreferencesKey("flag_secure_enabled")
         val immersivePlaybackEnabled = booleanPreferencesKey("immersive_playback_enabled")
+        val btSubtitlePreference = stringPreferencesKey("bt_subtitle_preference")
     }
 
     companion object {

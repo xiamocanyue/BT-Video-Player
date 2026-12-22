@@ -5,6 +5,7 @@ import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWind
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
+import com.btplayer.app.engine.player.BtSubtitlesTest
 import com.btplayer.app.engine.player.SubtitleCharsetTest
 
 import com.btplayer.app.core.model.ShortMagnetTest
@@ -81,6 +82,16 @@ object EngineJvmChecks {
             SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
+            BtSubtitlesTest()::matchesOnlyBoundedSupportedSiblings,
+            BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
+            BtSubtitlesTest()::bracketedLanguageTagsRankAheadOfUnlabelledTracks,
+            BtSubtitlesTest()::bilingualLabelsAreRecognizedBeforeTheTrackLimit,
+            BtSubtitlesTest()::shortChineseTagsAreRankedBeforeTheLimitButNotInsideWords,
+            BtSubtitlesTest()::chineseRegionAndScriptTagsRespectThePreferredVariant,
+            BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
+            BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
+            BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,
+            BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
             AssSubtitleFontsTest()::missingSystemFontReusesAndRepairsThePrivateCopy,
             AssSubtitleFontsTest()::failedLinkFallsBackAndCopyFailuresKeepPlaybackAvailable,
@@ -89,6 +100,11 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::archiveProbePreservesShortReadsAndOtherFailures,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
+            SubtitleCharsetTest()::detectsOnlyCompleteIncreasingRangesWithDialogue,
+            SubtitleCharsetTest()::webVttNotesAndStyleBlocksCannotSupplyCues,
+            SubtitleCharsetTest()::assNeedsTimedDialogueInTheEventsSection,
+            SubtitleCharsetTest()::lateDialogueAfterLongMetadataIsStillDetected,
+            SubtitleServiceTest()::longSubtitleHeadersSurviveDownloadAndOfflineReuse,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,

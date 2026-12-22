@@ -195,6 +195,21 @@ class SubtitleServiceTest {
         }
     }
 
+    fun longSubtitleHeadersSurviveDownloadAndOfflineReuse() = test { api ->
+        val text = "WEBVTT\n\nNOTE\n" + "Production note\n".repeat(9_000) +
+            "\n00:01.000 --> 00:03.000\n片尾\n"
+        respond = { request, response ->
+            val body = if (request.url.encodedPath.endsWith("/demo.vtt")) text
+                else """{"download_url":"/uploads/demo.vtt"}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val result = api.fetch(sample, key)
+        check(result is SourceResult.Success) { "Long WebVTT download failed" }
+        val file = result.value
+        check(file.extension == "vtt" && file.readText() == text)
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 2)
+    }
+
     fun missingKeyAndRateLimitDoNotTriggerAdditionalRequests() = test { api ->
         check(OPEN_SUBTITLES !in api.providers.first())
         check(api.search(query.copy(sourceId = OPEN_SUBTITLES)) is SourceResult.Failure)

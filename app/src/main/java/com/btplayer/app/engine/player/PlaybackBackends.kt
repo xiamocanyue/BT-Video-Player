@@ -46,7 +46,7 @@ internal interface PlaybackBackend {
     suspend fun pause(paused: Boolean)
     suspend fun seek(positionMs: Long)
     suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float)
-    suspend fun subtitle(file: File, replaceId: Long? = null)
+    suspend fun subtitle(file: File, replaceId: Long? = null, select: Boolean = true)
     suspend fun externalSubtitles(): Map<Long, File>
     suspend fun subtitleTracks(): List<SubtitleTrackInfo>
     suspend fun selectSubtitle(id: Long?)
@@ -250,9 +250,9 @@ internal class MpvBackend private constructor(
         }
     }
 
-    override suspend fun subtitle(file: File, replaceId: Long?) = withContext(Dispatchers.IO) {
+    override suspend fun subtitle(file: File, replaceId: Long?, select: Boolean) = withContext(Dispatchers.IO) {
         // Import first. A conversion or parser error must leave the existing track playable.
-        command("sub-add", file.absolutePath, "select")
+        command("sub-add", file.absolutePath, if (select) "select" else "auto")
         if (replaceId != null) {
             try {
                 command("sub-remove", replaceId.toString())
@@ -340,6 +340,9 @@ internal class MpvBackend private constructor(
                     }
                     backend.setting("http-header-fields", fields)
                 }
+                // A completed BT video may still have partially downloaded neighbours.
+                // Use the same verified sidecars as streaming instead of mpv's directory scan.
+                if (input is MediaInput.LocalFile) backend.setting("sub-auto", "no")
                 backend.command("loadfile", path, "replace")
                 backend
             } catch (failure: Throwable) {
@@ -478,20 +481,20 @@ internal class PlatformPlaybackBackend private constructor(
         external.mapKeys { it.key.toLong() }
     }
 
-    override suspend fun subtitle(file: File, replaceId: Long?) = withContext(worker) {
+    override suspend fun subtitle(file: File, replaceId: Long?, select: Boolean) = withContext(worker) {
         if (!prepared) throw IOException("Playback is still preparing")
         if (!file.extension.equals("srt", true)) throw IOException("Platform fallback accepts external SRT subtitles")
         val before = player.trackInfo.size
         player.addTimedTextSource(file.absolutePath, MediaPlayer.MEDIA_MIMETYPE_TEXT_SUBRIP)
         val track = player.trackInfo.indices.firstOrNull { it >= before } ?: throw IOException("No external subtitle track")
         trackCache = null
-        player.selectTrack(track)
+        if (select) player.selectTrack(track)
         external[track] = file
         if (replaceId != null) {
             external.remove(replaceId.toInt())
             superseded.add(replaceId.toInt())
         }
-        onSubtitle(null)
+        if (select) onSubtitle(null)
     }
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(worker) {
@@ -501,7 +504,7 @@ internal class PlatformPlaybackBackend private constructor(
             if (track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_SUBTITLE &&
                 track.trackType != MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_TIMEDTEXT
             ) return@mapIndexedNotNull null
-            SubtitleTrackInfo(index.toLong(), language = track.language, isExternal = index in external,
+            SubtitleTrackInfo(index.toLong(), title = external[index]?.name, language = track.language, isExternal = index in external,
                 isSelected = player.getSelectedTrack(track.trackType) == index)
         }.also { trackCache = it }
     }

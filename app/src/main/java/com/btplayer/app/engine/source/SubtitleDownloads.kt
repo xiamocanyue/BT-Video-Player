@@ -14,7 +14,6 @@ import kotlinx.coroutines.ensureActive
 /** Keep the original encoding for offline replay and manual re-decoding. The player writes its own UTF-8 track. */
 internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     private val saved = Regex("[0-9a-f]{24}-.+\\.(srt|vtt|ass|ssa|zip)")
-    private val timing = Regex("""\d{1,2}:\d{2}(?::\d{2})?[,.]\d{1,3}\s*-->\s*\d{1,2}:\d{2}""")
     private val invalidName = Regex("""[^\p{L}\p{N} ._()\[\]-]+""")
 
     fun list(directory: File): List<File> {
@@ -56,15 +55,9 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
         }
         val zipped = magic(80, 75, 3, 4)
         val source = helper.readSource(bytes.inputStream(), if (zipped) "source.zip" else "source.srt", false)
-        val text = helper.decode(source.bytes).trimStart().take(128 * 1024)
-        val actual = when {
-            text.startsWith("<") && !text.startsWith("<i>", true) -> null
-            text.startsWith("WEBVTT", true) && timing.containsMatchIn(text) -> "vtt"
-            text.contains("[Events]", true) && text.contains("Dialogue:", true) ->
-                if (ext == "ssa" || hint == "ssa") "ssa" else "ass"
-            timing.containsMatchIn(helper.playbackSrt(text)) -> "srt"
-            else -> null
-        } ?: throw SubtitleProblem("文件中没有可识别的字幕时间轴，请尝试其他结果")
-        return if (zipped) "zip" else actual
+        val actual = helper.detectFormat(helper.decode(source.bytes))
+            ?: throw SubtitleProblem("文件中没有可识别的字幕时间轴，请尝试其他结果")
+        if (zipped) return "zip"
+        return if (actual == "ass" && (ext == "ssa" || hint == "ssa")) "ssa" else actual
     }
 }
