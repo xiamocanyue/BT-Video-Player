@@ -5,6 +5,14 @@ import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.core.model.normalizeInfoHash
 
 class CodeMagnetTest {
+    fun multipartTitlesMatchOnlyTheRequestedPart() {
+        val item = MagnetCandidate("", title = "[1pondo 123456 002] title", code = "1PONDO-123456_001")
+        check(item.matchesWorkCode("1PONDO-123456_002"))
+        check(!item.matchesWorkCode("1PONDO-123456_001"))
+        check(!item.matchesWorkCode("1PONDO-123456"))
+        check(item.copy(title = "1pondo.123456.002.mp4").matchesWorkCode("1PONDO-123456_002"))
+    }
+
     fun matchesAllTitleTokensAndMergesHashAliases() {
         val hash = "ab".repeat(20)
         val candidate = MagnetCandidate("magnet:?xt=urn:btih:$hash", infoHash = hash, title = "XYZ-900 + ABC-123",

@@ -202,6 +202,7 @@ object EngineJvmChecks {
             ::restoredSamplesSkipDownloadsAndDuplicateFrames,
             SourceNetworkTest()::wifiOnlyRequiresAnUnambiguousDefaultTransport,
             WorkCodeTest()::searchAcceptsOneUniqueCodeAndKeepsMultipartNumbers,
+            WorkCodeTest()::pastedMultipartFilenamesKeepDistinctParts,
             HashNormalizerTest()::brokenDisplayNameDoesNotDiscardTrackersOrWeakenHashChecks,
             ::cancelledReadLogsDebugAndTimeoutLogsWarning,
             ::periodicDownloadSamplesAreRateLimitedAndReportIsNumeric,
@@ -331,6 +332,7 @@ object EngineJvmChecks {
             DiscoverAggregationTest()::mergesWorkNumbersAcrossSourcesWithoutMergingUnknownTitles,
             DiscoverAggregationTest()::groupsActorsByNormalizedNameAndKeepsAlternateSources,
             CodeMagnetTest()::matchesAllTitleTokensAndMergesHashAliases,
+            CodeMagnetTest()::multipartTitlesMatchOnlyTheRequestedPart,
             WorkProfileTest()::keepsTheFirstProfileAndFillsOnlyMissingFields,
             SourceCoverTest()::coverCacheKeyIsStableIsolatedAndRedacted,
         )
