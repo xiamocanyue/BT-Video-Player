@@ -42,6 +42,21 @@ class BrowserLinksTest {
         check(browserDestination("", next)?.initialUrl.toString() == "https://two.example/")
     }
 
+    fun browserLimitsAutomaticNavigationToTheCurrentSite() {
+        fun page(host: String) = checkNotNull(browserUrl("https://$host/path"))
+        val start = page("www.example.co.uk")
+        val other = page("ads.example.com")
+        check(allowPageNavigation(start, start, gesture = false, redirect = false))
+        check(allowPageNavigation(start, page("files.example.co.uk"), gesture = false, redirect = true))
+        check(!allowPageNavigation(start, other, gesture = false, redirect = false))
+        check(!allowPageNavigation(start, page("notexample.co.uk"), gesture = false, redirect = true))
+        check(!allowPageNavigation(start, page("example.co.uk.ads.example.com"), gesture = false, redirect = false))
+        check(!allowPageNavigation(page("a.github.io"), page("b.github.io"), gesture = false, redirect = false))
+        check(allowPageNavigation(start, other, gesture = true, redirect = false))
+        check(!allowPageNavigation(start, other, gesture = true, redirect = true))
+        check(!allowPageNavigation(null, other, gesture = false, redirect = false))
+    }
+
     fun browserOpensTypedAddressesWithoutSearchingThem() {
         val site = SearchSiteTemplate(path = "https://search.example/?q={keyword}")
         listOf(
