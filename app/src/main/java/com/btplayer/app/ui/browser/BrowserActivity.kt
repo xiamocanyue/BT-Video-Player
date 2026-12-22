@@ -24,6 +24,7 @@ import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.bt.MAX_TORRENT_BYTES
+import com.btplayer.app.engine.source.subtitleCatSearchUrl
 import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.BtPlayerTheme
 import java.io.File
@@ -41,6 +42,11 @@ class BrowserActivity : ComponentActivity() {
         internal const val FILE = "torrentDocument"
         private const val SHARED = "sharedInput"
         private const val INITIAL_URL = "initialUrl"
+        private const val SUBTITLE_SEARCH = "subtitleSearch"
+        internal const val SUBTITLE_FILE = "subtitleFile"
+
+        internal fun subtitleIntent(context: Context, keyword: String) =
+            Intent(context, BrowserActivity::class.java).putExtra(SUBTITLE_SEARCH, keyword.trim().take(160))
 
         internal fun intentFor(context: Context, input: String, shared: Boolean, initialUrl: HttpUrl? = null) =
             Intent(context, BrowserActivity::class.java)
@@ -63,6 +69,22 @@ class BrowserActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        val subtitleQuery = intent.getStringExtra(SUBTITLE_SEARCH)
+        if (subtitleQuery != null) {
+            session = BrowserSession({}, ::notice, subtitleMode = true)
+            browse(subtitleCatSearchUrl(subtitleQuery), external = false)
+            val settings = (application as BtPlayerApp).container.settings
+            setContent {
+                val config by settings.settings.collectAsState(initial = AppSettings())
+                BtPlayerTheme(config.themeMode, config.accentKey) {
+                    SubtitleBrowserScreen(session, ::finish) { url ->
+                        setResult(RESULT_OK, Intent().putExtra(SUBTITLE_FILE, url))
+                        finish()
+                    }
+                }
+            }
+            return
+        }
         val library = BrowserLibrary(this)
         session = BrowserSession(library::visit, ::notice)
         val input = intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty().trim()

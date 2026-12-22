@@ -1,0 +1,88 @@
+package com.btplayer.app.engine.source
+
+import com.btplayer.app.core.network.NetworkStack
+import com.btplayer.app.core.network.SourceHttpResponse
+import com.btplayer.app.core.network.SourceNetworkPolicy
+import com.btplayer.app.core.network.UnsafeSourceAddress
+import com.btplayer.app.core.network.sameOrigin
+import com.btplayer.app.domain.SourceResult
+import com.btplayer.app.domain.SubtitleCandidate
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.jsoup.Jsoup
+
+internal const val SUBTITLE_CAT = "subtitlecat"
+private val origin = "https://www.subtitlecat.com/".toHttpUrl()
+internal val subtitleCatPolicy = SourceNetworkPolicy(exactOrigin = origin)
+private val languageTag = Regex("[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}")
+private val folder = Regex("[0-9]{1,10}")
+
+internal fun subtitleCatSearchUrl(keyword: String): HttpUrl =
+    origin.newBuilder().addPathSegment("index.php").addQueryParameter("search", keyword).build()
+
+// Only follow links from the results table and existing per-language downloads.
+// Never infer a filename from a translation button or follow the page's <base> tag.
+private fun HttpUrl.subtitlePath(extension: String): Boolean {
+    if (!sameOrigin(this, origin) || username.isNotEmpty() || password.isNotEmpty() ||
+        query != null || fragment != null || pathSegments.size != 3 || pathSegments[0] != "subs" ||
+        !folder.matches(pathSegments[1])) return false
+    val name = pathSegments[2]
+    return name.length in 1..512 && name.endsWith(extension, ignoreCase = true) &&
+        name.none { it.isISOControl() || it == '/' || it == '\\' }
+}
+
+internal fun subtitleCatFile(raw: String): HttpUrl =
+    subtitleCatPolicy.url(raw).takeIf { it.subtitlePath(".srt") || it.subtitlePath(".zip") }
+        ?: throw UnsafeSourceAddress()
+
+internal fun isSubtitleCatPage(url: HttpUrl): Boolean = sameOrigin(url, origin) &&
+    url.username.isEmpty() && url.password.isEmpty()
+
+internal fun subtitleCatSelection(raw: String): SubtitleCandidate? {
+    if (raw.length !in 1..4096) return null
+    val url = try { subtitleCatFile(raw) } catch (_: UnsafeSourceAddress) { return null }
+    val file = url.pathSegments.last()
+    val title = file.substringBeforeLast('.').trim().takeIf { it.isNotEmpty() } ?: return null
+    return SubtitleCandidate(SUBTITLE_CAT, url.toString(), title.take(200), format = file.substringAfterLast('.').lowercase())
+}
+
+private fun details(page: SourceHttpResponse): List<Pair<HttpUrl, String>> =
+    Jsoup.parse(page.decodeText()).select("table.sub-table td a[href]").asSequence()
+        .mapNotNull { link ->
+            val title = link.text().trim().take(200).ifEmpty { return@mapNotNull null }
+            val url = page.url.resolve(link.attr("href")) ?: return@mapNotNull null
+            if (url.subtitlePath(".html")) url to title else null
+        }.distinctBy { it.first }.take(2).toList()
+
+private fun files(page: SourceHttpResponse, title: String): List<SubtitleCandidate> =
+    Jsoup.parse(page.decodeText()).select("a[id^=download_][href]").mapNotNull { link ->
+        val tag = link.id().removePrefix("download_").replace('_', '-')
+        if (!languageTag.matches(tag)) return@mapNotNull null
+        val url = page.url.resolve(link.attr("href")) ?: return@mapNotNull null
+        if (!url.subtitlePath(".srt")) return@mapNotNull null
+        SubtitleCandidate(SUBTITLE_CAT, url.toString(), title, tag, "srt")
+    }
+
+private suspend fun NetworkStack.subtitleCatPage(url: HttpUrl): SourceHttpResponse? {
+    val response = when (val result = get(SUBTITLE_CAT, url.toString(), subtitleCatPolicy, limitBytes = 1024 * 1024)) {
+        is SourceResult.Success -> result.value
+        is SourceResult.Failure -> return null
+    }
+    if (response.status !in 200..299 || response.truncated ||
+        response.headers["cf-mitigated"].equals("challenge", ignoreCase = true)) return null
+    return response
+}
+
+internal suspend fun NetworkStack.searchSubtitleCat(keyword: String): List<SubtitleCandidate> {
+    val hits = mutableListOf<SubtitleCandidate>()
+    // Bound the entire supplementary search, preserving completed pages on timeout.
+    withTimeoutOrNull(6_000L) {
+        val page = subtitleCatPage(subtitleCatSearchUrl(keyword)) ?: return@withTimeoutOrNull
+        for ((url, title) in details(page)) {
+            val detail = subtitleCatPage(url) ?: break
+            hits.addAll(files(detail, title))
+        }
+    }
+    return hits.distinctBy { it.candidateId }.sortedByDescending { it.languageCode?.startsWith("zh", true) == true }
+}
