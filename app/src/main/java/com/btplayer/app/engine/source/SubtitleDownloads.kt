@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.domain.DownloadedSubtitle
 import com.btplayer.app.domain.SubtitleCandidate
 import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
@@ -82,7 +83,9 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
             try {
                 Files.write(temp, bytes)
                 currentCoroutineContext().ensureActive()
-                return Files.move(temp, folder.resolve(name), ATOMIC_MOVE).toFile()
+                val savedFile = Files.move(temp, folder.resolve(name), ATOMIC_MOVE).toFile()
+                DiagnosticLog.i("BtSubtitle", "Saved online subtitle format=${name.substringAfterLast('.', "")} bytes=${bytes.size}")
+                return savedFile
             } finally {
                 Files.deleteIfExists(temp)
             }
@@ -113,13 +116,17 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
             signature.indices.all { (bytes[it].toInt() and 255) == signature[it] }
         val ext = fileName.substringAfterLast('.', "").lowercase()
         if (helper.unsupportedArchiveName(fileName) || helper.unsupportedArchiveHeader(bytes)) {
+            DiagnosticLog.w("BtSubtitle", "Rejected subtitle archive ext=$ext bytes=${bytes.size}")
             throw SubtitleProblem(UnsupportedSubtitleArchive.MESSAGE)
         }
         val zipped = magic(80, 75, 3, 4)
         if (zipped && !hasZipEnd(bytes)) throw SubtitleProblem("字幕 ZIP 不完整，请重新下载")
         val source = helper.readSource(bytes.inputStream(), if (zipped) "source.zip" else "source.srt", false)
         val actual = helper.detectFormat(helper.decode(source.bytes))
-            ?: throw SubtitleProblem("文件中没有可识别的字幕时间轴，请尝试其他结果")
+            ?: run {
+                DiagnosticLog.w("BtSubtitle", "Rejected subtitle without valid timing zipped=$zipped bytes=${bytes.size}")
+                throw SubtitleProblem("文件中没有可识别的字幕时间轴，请尝试其他结果")
+            }
         if (zipped) return "zip"
         return if (actual == "ass" && (ext == "ssa" || hint == "ssa")) "ssa" else actual
     }

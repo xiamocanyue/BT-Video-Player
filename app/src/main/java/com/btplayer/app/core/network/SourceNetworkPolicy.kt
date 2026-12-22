@@ -1,5 +1,6 @@
 package com.btplayer.app.core.network
 
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import java.io.IOException
 import java.net.InetAddress
 import java.net.UnknownHostException
@@ -58,10 +59,22 @@ internal class PublicSourceDns(private val delegate: Dns) : Dns {
         }
         val addresses = if (literal != null) listOf(literal) else delegate.lookup(hostname)
         if (addresses.isEmpty() || addresses.any { !isPublicAddress(it) }) {
+            val fakeIp = addresses.any(::isFakeIpV4)
+            val reason = when {
+                addresses.isEmpty() -> "empty"
+                fakeIp -> "fake-ip-198.18"
+                else -> "non-public"
+            }
+            DiagnosticLog.w("BtSource", "DNS blocked reason=$reason count=${addresses.size}")
             throw UnknownHostException("Non-public source address")
         }
         return addresses
     }
+}
+
+private fun isFakeIpV4(address: InetAddress): Boolean {
+    val bytes = address.address
+    return bytes.size == 4 && (bytes[0].toInt() and 255) == 198 && (bytes[1].toInt() and 255) in 18..19
 }
 
 internal fun isPublicAddress(address: InetAddress): Boolean {

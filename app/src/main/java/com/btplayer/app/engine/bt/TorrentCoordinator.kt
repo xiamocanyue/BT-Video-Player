@@ -2441,9 +2441,17 @@ class TorrentCoordinator internal constructor(
         }
         val status = bandwidthCoordinator.evaluate(enabled, nowMs, playbacks, accessors)
         for (task in tasks.values) {
+            val prevActive = task.backgroundThrottleActive
+            val prevLimit = task.backgroundThrottleLimitBps
             val lim = status.throttledTaskLimits[task.record.torrentId]
             task.backgroundThrottleActive = lim != null
             task.backgroundThrottleLimitBps = lim
+            if (prevActive != task.backgroundThrottleActive || prevLimit != lim) {
+                val playableMs = playbacks.firstOrNull { it.activeStreaming }?.continuousPlayableMs
+                DiagnosticLog.i("BtTorrent", "Bandwidth throttle handle=${task.nativeId} " +
+                    "active=${lim != null} limitBps=${lim ?: 0} prevLimitBps=${prevLimit ?: 0} " +
+                    "playableMs=${playableMs ?: -1} enabled=$enabled")
+            }
         }
     }
 
@@ -2928,10 +2936,17 @@ class TorrentCoordinator internal constructor(
             val status = task.status
             val snapshot = downloadDiagnostics(task, nowNs)
             val selected = snapshot.requested.take(16).joinToString(",").ifEmpty { "-" }
+            val targets = snapshot.targetPieces.take(4).joinToString(",") {
+                "${it.role.name.take(1)}:${it.piece}:a${it.availablePeers ?: -1}"
+            }.ifEmpty { "-" }
             DiagnosticLog.i("BtTorrent", "Download handle=${task.nativeId} downBps=${status?.downloadPayloadRate() ?: 0} " +
                 "upBps=${status?.uploadPayloadRate() ?: 0} peer=${status?.numPeers() ?: 0} seed=${status?.numSeeds() ?: 0} " +
                 "verifiedBytes=${snapshot.verifiedBytes} totalBytes=${snapshot.totalBytes} " +
-                "pieces=${snapshot.verifiedPieces}/${snapshot.totalPieces} requested=$selected ranges=${snapshot.requested.size}")
+                "pieces=${snapshot.verifiedPieces}/${snapshot.totalPieces} " +
+                "targetNewBps=${snapshot.newlyVerifiedTargetBytesPerSec} " +
+                "playableDeltaMs=${snapshot.playableDeltaMsPerSec ?: 0} " +
+                "throttleBps=${snapshot.backgroundThrottleLimitBps ?: 0} " +
+                "targets=$targets requested=$selected ranges=${snapshot.requested.size}")
         }
         publishDiagnostics(nowNs)
         publishCards()

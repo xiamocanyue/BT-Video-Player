@@ -1,7 +1,7 @@
 package com.btplayer.app.engine.source
 
 import android.database.sqlite.SQLiteException
-import android.util.Log
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.diagnostics.diagnosticStackTrace
 import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.model.SourceRuleSummary
@@ -120,7 +120,7 @@ internal class SourceCatalog(
                 val pack = builtinPack()
                 rejected = pack.rejectedFiles
                 for (file in rejected) {
-                    runCatching { Log.w(TAG, "内置规则未能加载 · ${file.fileName} · ${file.reason}") }
+                    DiagnosticLog.w(TAG, "内置规则未能加载 · ${file.fileName} · ${file.reason}")
                 }
                 repository.syncBuiltins(
                     pack.rules.values.associate { it.sourceId to (it.revision to RuleCodec.encode(it)) },
@@ -132,7 +132,7 @@ internal class SourceCatalog(
             }
             initialized = true
             loadStatus.value = BuiltinRuleLoadStatus(loadedFiles = loaded, rejectedFiles = rejected)
-            runCatching { Log.i(TAG, "内置规则加载成功 ${loaded.size} 条") }
+            DiagnosticLog.i(TAG, "内置规则加载成功 ${loaded.size} 条")
         } catch (cancelled: CancellationException) {
             loadStatus.value = previous
             throw cancelled
@@ -356,9 +356,9 @@ internal class SourceCatalog(
     }
 
     private fun logFailure(message: String, failure: Throwable) {
-        runCatching {
-            Log.e(TAG, message)
-            diagnosticStackTrace(failure).lineSequence().filter { it.isNotEmpty() }.forEach { Log.e(TAG, it) }
+        DiagnosticLog.e(TAG, message)
+        diagnosticStackTrace(failure).lineSequence().filter { it.isNotEmpty() }.take(8).forEach {
+            DiagnosticLog.e(TAG, it)
         }
     }
 

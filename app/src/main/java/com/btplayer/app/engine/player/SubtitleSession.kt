@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.player
 
 import android.net.Uri
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.TorrentFileRef
 import java.io.File
 import java.io.IOException
@@ -107,6 +108,8 @@ internal class SubtitleSession {
         try {
             attach(file)
         } catch (failure: Exception) {
+            DiagnosticLog.w("BtSubtitle", "External subtitle attach failed replace=${old != null} " +
+                "selected=${encoding.name} detected=${decoded.charset.name()} ${DiagnosticLog.errorSummary(failure)}")
             withContext(Dispatchers.IO) { file.delete() }
             throw failure
         }
@@ -115,6 +118,8 @@ internal class SubtitleSession {
             imports[index] = track
             withContext(Dispatchers.IO) { old.file.delete() }
         }
+        DiagnosticLog.i("BtSubtitle", "External subtitle installed replace=${old != null} " +
+            "selected=${encoding.name} detected=${decoded.charset.name()} tracks=${imports.size}")
         return file
     }
 }

@@ -515,8 +515,15 @@ private fun DiagnosticLogDialog(
     val scope = rememberCoroutineScope()
     val engineDiag by engineDiagnosticsFlow.collectAsState()
     var logReport by remember { mutableStateOf<String?>(null) }
+    var previewReport by remember { mutableStateOf<String?>(null) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(context) {
-        logReport = withContext(Dispatchers.IO) { DiagnosticLog.report(context.applicationContext) }
+        val (full, preview) = withContext(Dispatchers.IO) {
+            val appCtx = context.applicationContext
+            DiagnosticLog.report(appCtx) to DiagnosticLog.report(appCtx, maxPerSection = 120)
+        }
+        logReport = full
+        previewReport = preview
     }
     val titleMap = remember(cards) { cards.associate { it.torrentId to it.title.ifBlank { it.code ?: it.torrentId } } }
     val engineSection = remember(engineDiag, titleMap) { formatEngineDiagnosticsReport(engineDiag, titleMap) }
@@ -527,6 +534,17 @@ private fun DiagnosticLogDialog(
             append(logReport ?: "正在读取近期日志…")
         }
     }
+    val shownReport = remember(engineSection, previewReport, exportStatus) {
+        buildString {
+            exportStatus?.let {
+                appendLine(it)
+                appendLine()
+            }
+            append(engineSection)
+            append("\n\n")
+            append(previewReport ?: "正在读取近期日志…")
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -534,7 +552,7 @@ private fun DiagnosticLogDialog(
         text = {
             SelectionContainer {
                 Text(
-                    text = fullReport,
+                    text = shownReport,
                     modifier = Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
@@ -542,13 +560,29 @@ private fun DiagnosticLogDialog(
             }
         },
         confirmButton = {
-            TextButton(
-                onClick = {
-                    scope.launch {
-                        clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BT Player 诊断日志", fullReport)))
-                    }
-                },
-            ) { Text("复制全部") }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                DiagnosticLog.exportToDownloads(context.applicationContext, fullReport)
+                            }
+                            exportStatus = result.fold(
+                                onSuccess = { "已导出到 $it" },
+                                onFailure = { "导出失败：${DiagnosticLog.errorSummary(it)}" },
+                            )
+                        }
+                    },
+                ) { Text("导出") }
+                TextButton(
+                    onClick = {
+                        scope.launch {
+                            clipboard.setClipEntry(ClipEntry(ClipData.newPlainText("BT Player 诊断日志", fullReport)))
+                            exportStatus = "已复制完整日志到剪贴板"
+                        }
+                    },
+                ) { Text("复制全部") }
+            }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
     )

@@ -2,23 +2,29 @@ package com.btplayer.app.core.diagnostics
 
 import android.app.ActivityManager
 import android.app.ApplicationExitInfo
+import android.content.ContentValues
 import android.content.Context
 import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.AtomicFile
 import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 /** App-private, bounded diagnostics. Never pass raw URLs, headers, file names or ticket IDs. */
 object DiagnosticLog {
-    private const val MAX_BYTES = 64 * 1024
-    private const val MAX_EVENTS = 160
+    private const val MAX_BYTES = 512 * 1024
+    private const val MAX_EVENTS = 2000
+    private val exportNameFormatter = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault())
     private val events = ArrayDeque<String>()
     private val url = Regex("""(?i)(?:[a-z][a-z0-9+.-]*://|magnet:|www\.)\S+""")
     private val credentials = Regex("""(?i)\b(?:authorization|cookie|set-cookie|bearer|token|password|passkey|api[_-]?key)\b.*""")
     private val opaqueId = Regex("""(?i)\b[0-9a-f]{32,}\b""")
-    private val path = Regex("""(?:[a-zA-Z]:\\|/)[^\s"'<>]+""")
+    private val path = Regex("""(?:[a-zA-Z]:\\|(?<![0-9])/)[^\s"'<>]+""")
     private var disk: AtomicFile? = null
 
     @Synchronized
@@ -51,18 +57,70 @@ object DiagnosticLog {
         return if (detail.isBlank()) error.javaClass.simpleName else "${error.javaClass.simpleName}: $detail"
     }
 
-    fun report(context: Context): String {
+    fun report(context: Context, maxPerSection: Int = MAX_EVENTS): String {
         val exitHistory = historicalExits(context)
         val recent = synchronized(this) { events.toList() }
-        val source = recent.filter { "[BtSource]" in it }.joinToString("\n")
-        val general = recent.filterNot { "[BtSource]" in it }.joinToString("\n")
-        return "近期应用日志\n${general.ifBlank { "暂无记录" }}\n\n源请求\n${source.ifBlank { "暂无记录" }}\n\n系统进程退出记录\n$exitHistory"
+        val subtitles = recent.filter { "[BtSubtitle]" in it }.takeLast(maxPerSection).joinToString("\n")
+        val browser = recent.filter { "[BtBrowser]" in it }.takeLast(maxPerSection).joinToString("\n")
+        val source = recent.filter { "[BtSource]" in it }.takeLast(maxPerSection).joinToString("\n")
+        val general = recent.filterNot { "[BtSource]" in it || "[BtSubtitle]" in it || "[BtBrowser]" in it }
+            .takeLast(maxPerSection).joinToString("\n")
+        val total = recent.size
+        return buildString {
+            appendLine("日志留痕：共 $total / $MAX_EVENTS 条（上限 ${MAX_BYTES / 1024} KiB）")
+            appendLine()
+            appendLine("近期应用日志（BT / 播放 / 预览 / 诊断）")
+            appendLine(general.ifBlank { "暂无记录" })
+            appendLine()
+            appendLine("字幕与字体日志（BtSubtitle）")
+            appendLine(subtitles.ifBlank { "暂无记录" })
+            appendLine()
+            appendLine("内置浏览器日志（BtBrowser）")
+            appendLine(browser.ifBlank { "暂无记录" })
+            appendLine()
+            appendLine("源请求与搜索日志（BtSource）")
+            appendLine(source.ifBlank { "暂无记录" })
+            appendLine()
+            appendLine("系统进程退出记录")
+            append(exitHistory)
+        }
+    }
+
+    fun exportToDownloads(context: Context, fullReport: String): Result<String> = runCatching {
+        val fileName = "btplayer-diag-${exportNameFormatter.format(Instant.now())}.txt"
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
+            put(MediaStore.Downloads.MIME_TYPE, "text/plain")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/BTPlayer")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("无法创建下载目录日志文件")
+        try {
+            resolver.openOutputStream(uri)?.use { it.write(fullReport.toByteArray(Charsets.UTF_8)) }
+                ?: throw IOException("无法写入日志文件")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+            }
+        } catch (failure: Throwable) {
+            resolver.delete(uri, null, null)
+            throw failure
+        }
+        "Download/BTPlayer/$fileName"
     }
 
     @Synchronized
     private fun record(priority: Int, tag: String, message: String) {
         val safe = sanitize(message, 640)
-        Log.println(priority, tag, safe)
+        // Guard against unmocked android.util.Log in standalone JVM test suites.
+        try {
+            Log.println(priority, tag, safe)
+        } catch (_: RuntimeException) {
+            // Ignored on JVM unit tests.
+        }
         val level = when (priority) {
             Log.ERROR -> "E"
             Log.WARN -> "W"
@@ -103,7 +161,7 @@ object DiagnosticLog {
     }
 
     private fun add(line: String) {
-        if (events.size == MAX_EVENTS) events.removeFirst()
+        while (events.size >= MAX_EVENTS) events.removeFirst()
         events.addLast(line)
     }
 

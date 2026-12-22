@@ -17,6 +17,7 @@ import android.webkit.WebViewClient
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import java.net.InetAddress
 import okhttp3.Dns
 import okhttp3.HttpUrl
@@ -183,6 +184,7 @@ internal class BrowserSession(
                 ?: return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), byteArrayOf().inputStream())
             val resolved = runCatching { Dns.SYSTEM.lookup(target.host) }.getOrNull()
             if (resolved != null && resolved.any(::isForbiddenBrowserAddress)) {
+                DiagnosticLog.w("BtBrowser", "Intercept blocked SSRF mainFrame=${request.isForMainFrame}")
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), byteArrayOf().inputStream())
             }
             return null
@@ -232,6 +234,7 @@ internal class BrowserSession(
         override fun onReceivedError(web: WebView, request: WebResourceRequest, error: WebResourceError) {
             if (web === view && request.isForMainFrame) {
                 val desc = error.description?.toString().orEmpty()
+                DiagnosticLog.w("BtBrowser", "MainFrame error code=${error.errorCode} desc=$desc")
                 pageError = when {
                     "TIMED_OUT" in desc -> "连接超时（该站点可能需要开启梯子/代理或更换站点）"
                     "NAME_NOT_RESOLVED" in desc -> "无法解析域名（请检查网络或代理 DNS）"
@@ -246,6 +249,7 @@ internal class BrowserSession(
 
         override fun onRenderProcessGone(web: WebView, detail: RenderProcessGoneDetail): Boolean {
             if (web === view) {
+                DiagnosticLog.e("BtBrowser", "Render process gone didCrash=${detail.didCrash()}")
                 view = null
                 home()
                 onFailure("网页进程已结束，请重新打开")

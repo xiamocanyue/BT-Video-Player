@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.player
 
 import android.content.Context
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -42,11 +43,14 @@ internal object AssSubtitleFonts {
                 }
                 if (Files.isReadable(link)) AssFontConfig(SYSTEM_FAMILY, dir) else null
             }
-            if (font != null) return font
+            if (font != null) {
+                DiagnosticLog.i("BtSubtitle", "ASS font mode=system-link family=$SYSTEM_FAMILY")
+                return font
+            }
         }
 
         // Keep partial copies and license files out of the directory scanned by libass.
-        return tryFont {
+        val bundled = tryFont {
             val dir = File(root, "ass-bundled-v1")
             Files.createDirectories(dir.toPath())
             val target = File(dir, BUNDLED_FILE)
@@ -63,7 +67,14 @@ internal object AssSubtitleFonts {
                 }
             }
             AssFontConfig(BUNDLED_FAMILY, dir)
-        } ?: AssFontConfig(SYSTEM_FAMILY)
+        }
+        return if (bundled != null) {
+            DiagnosticLog.i("BtSubtitle", "ASS font mode=bundled family=$BUNDLED_FAMILY bytes=$BUNDLED_SIZE")
+            bundled
+        } else {
+            DiagnosticLog.w("BtSubtitle", "ASS font mode=fallback-system-default family=$SYSTEM_FAMILY")
+            AssFontConfig(SYSTEM_FAMILY)
+        }
     }
 
     // Read-only storage, denied links or a missing asset must not prevent playback.

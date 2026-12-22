@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceHttpResponse
@@ -59,14 +60,19 @@ internal class SubtitleService(
     override suspend fun search(query: SubtitleQuery) = attempt {
         val keyword = query.keyword.trim()
         if (keyword.length !in 1..160) throw SubtitleProblem("请输入 1 至 160 个字符的关键词")
+        val startedMs = System.nanoTime() / 1_000_000L
         val results = when (query.sourceId) {
             WEBSITE -> searchWebsite(keyword)
             OPEN_SUBTITLES -> searchOpenSubtitles(keyword)
             else -> searchRule(query.sourceId, keyword)
         }
-        results.distinctBy { it.candidateId }.filter {
+        val filtered = results.distinctBy { it.candidateId }.filter {
             query.languageCodes.isEmpty() || it.languageCode in query.languageCodes
         }.take(500)
+        val elapsedMs = (System.nanoTime() / 1_000_000L) - startedMs
+        DiagnosticLog.i("BtSubtitle", "Search source=${query.sourceId} langFilter=${query.languageCodes.size} " +
+            "raw=${results.size} filtered=${filtered.size} elapsedMs=$elapsedMs")
+        filtered
     }
 
     override suspend fun downloaded(mediaKey: String) = withContext(Dispatchers.IO) {
@@ -81,12 +87,19 @@ internal class SubtitleService(
     override suspend fun fetch(candidate: SubtitleCandidate, mediaKey: String) = attempt {
         val key = PlaybackMediaKey.parse(mediaKey) ?: throw SubtitleProblem("无效的视频标识")
         downloading.withLock {
-            files.reusable(directory(key), candidate)?.let { return@withLock it }
+            files.reusable(directory(key), candidate)?.let {
+                DiagnosticLog.i("BtSubtitle", "Reuse cached subtitle source=${candidate.sourceId} bytes=${it.length()}")
+                return@withLock it
+            }
+            val startedMs = System.nanoTime() / 1_000_000L
             val response = when (candidate.sourceId) {
                 WEBSITE -> downloadWebsite(candidate.candidateId)
                 OPEN_SUBTITLES -> downloadOpenSubtitles(candidate.candidateId)
                 else -> downloadRule(candidate)
             }
+            val elapsedMs = (System.nanoTime() / 1_000_000L) - startedMs
+            DiagnosticLog.i("BtSubtitle", "Fetched subtitle source=${candidate.sourceId} status=${response.status} " +
+                "bytes=${response.body.size} elapsedMs=$elapsedMs")
             // Do not delay task removal during network I/O or ZIP validation. Once validated,
             // recheck ownership and commit under the same lock as removal of the task directory.
             val pending = files.prepare(candidate, response.body, response.url.pathSegments.last())
@@ -206,14 +219,19 @@ internal class SubtitleService(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (e: SourceFailure) {
+            DiagnosticLog.w("BtSubtitle", "Subtitle request failed error=${e.failure.error.javaClass.simpleName}")
             e.failure
         } catch (e: SubtitleProblem) {
+            DiagnosticLog.w("BtSubtitle", "Subtitle blocked reason=${e.reason}")
             SourceResult.Failure(SourceError.Blocked(e.reason))
         } catch (_: UnsafeSourceAddress) {
+            DiagnosticLog.w("BtSubtitle", "Subtitle blocked reason=unsafe-address")
             SourceResult.Failure(SourceError.Blocked("字幕下载地址不符合网络策略"))
-        } catch (_: IOException) {
+        } catch (e: IOException) {
+            DiagnosticLog.w("BtSubtitle", "Subtitle io failure ${DiagnosticLog.errorSummary(e)}")
             SourceResult.Failure(SourceError.Blocked("字幕文件无效、过大或无法保存"))
-        } catch (_: IllegalArgumentException) {
+        } catch (e: IllegalArgumentException) {
+            DiagnosticLog.w("BtSubtitle", "Subtitle parse failure ${DiagnosticLog.errorSummary(e)}")
             SourceResult.Failure(SourceError.RuleBroken("字幕源返回了无法识别的数据"))
         }
     }

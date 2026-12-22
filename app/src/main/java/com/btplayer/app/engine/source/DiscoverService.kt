@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.ActorRef
 import com.btplayer.app.core.model.DiscoverFeedItem
@@ -81,6 +82,10 @@ internal class DiscoverService(
                 is SourceResult.Failure -> errors.putIfAbsent(rule.sourceId, result.error)
             }
             val snapshot = FeedPage(mergeDiscoverItems(items), errors.toMap(), hasMore, last, mergeActors(actors))
+            if (last) {
+                DiagnosticLog.i("BtSource", "Search done page=$page sources=${rules.size} " +
+                    "items=${snapshot.items.size} actors=${snapshot.actors.size} errors=${errors.size}")
+            }
             if (last && errors.isEmpty() && (items.isNotEmpty() || actors.isNotEmpty())) synchronized(searchCache) {
                 searchCache[key] = CachedSearch(now(), snapshot)
                 while (searchCache.size > 64) searchCache.remove(searchCache.keys.first())
