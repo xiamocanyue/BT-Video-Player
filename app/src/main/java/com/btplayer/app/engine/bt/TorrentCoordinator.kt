@@ -2365,7 +2365,6 @@ class TorrentCoordinator internal constructor(
     private fun applyWindow(task: Task, force: Boolean) {
         val scheduler = task.scheduler ?: return
         val plan = task.priorityPlan ?: return
-        if (scheduler.tailPiece != null && task.status?.numSeeds() != 0) scheduler.stopTailRecovery()
         val allowed = blockReason(task.record.torrentId) == null && !task.deleteRequested
         fun schedule(verified: (Int) -> Boolean, lastMissing: Int = Int.MAX_VALUE) = scheduler.apply(
             allowed, force, verified,
@@ -2400,7 +2399,10 @@ class TorrentCoordinator internal constructor(
             plan.tailTransition(only, bits.count()) { it < size && bits.getBit(it) }
         }
         transition?.let { priorities ->
-            task.handle.prioritizePieces(priorities)
+            // Completing the sole wanted piece momentarily makes this torrent look finished.
+            native.playbackSeeds.applyPriorities(task.nativeId, only != null) {
+                task.handle.prioritizePieces(priorities)
+            }
             return
         }
         if (changes.isEmpty()) return
@@ -3089,7 +3091,7 @@ class TorrentCoordinator internal constructor(
         ) return
         val handle = task.handle
         if (task.playbackBlockRetry.retryTailOnly && !handle.havePiece(blocked) &&
-            scheduler.beginTailRecovery(reader, nowNs, task.status?.numSeeds())
+            scheduler.beginTailRecovery(reader, nowNs)
         ) {
             applyWindow(task, false)
             DiagnosticLog.i("BtTorrent", "Prioritized playback tail piece=$blocked received=$received/$total " +

@@ -303,6 +303,7 @@ object EngineJvmChecks {
             PlaybackBlockRetryTest()::refreshPreservesWindowAndSkipsSupersededOrCompetingReads,
             PlaybackBlockRetryTest()::onlyASecondStallAfterRealProgressCanSuspendPrefetch,
             PlaybackBlockRetryTest()::tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities,
+            PlaybackBlockRetryTest()::seedRetentionRestoresTheSessionAfterTheLastRecovery,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeAllowsLocatedIndexButBoundsOtherReads,

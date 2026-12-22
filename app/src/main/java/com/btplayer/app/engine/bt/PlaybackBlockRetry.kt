@@ -55,3 +55,46 @@ internal class PlaybackBlockRetry {
         const val SLOW_BLOCKS_PER_SECOND = 4 // 64 KiB/s
     }
 }
+
+/**
+ * Closing redundant connections is a session-wide setting. The coordinator serializes updates
+ * and restores the previous value after the last temporary single-piece window ends.
+ */
+internal class PlaybackSeedRetention(
+    private val closesRedundant: () -> Boolean,
+    private val setCloseRedundant: (Boolean) -> Unit,
+) {
+    private val held = mutableSetOf<Long>()
+    private var restore = false
+
+    fun applyPriorities(id: Long, recovering: Boolean, update: () -> Unit) {
+        if (recovering) hold(id)
+        var applied = false
+        try {
+            update()
+            applied = true
+        } finally {
+            // Restore normal priorities before allowing libtorrent to close full seeds again.
+            if (!recovering || !applied) release(id)
+        }
+    }
+
+    private fun hold(id: Long) {
+        if (held.isEmpty()) {
+            restore = closesRedundant()
+            if (restore) setCloseRedundant(false)
+        }
+        held.add(id)
+    }
+
+    fun release(id: Long) {
+        if (id !in held) return
+        if (held.size == 1 && restore) setCloseRedundant(true)
+        held.remove(id)
+    }
+
+    fun reset() {
+        if (held.isNotEmpty() && restore) setCloseRedundant(true)
+        held.clear()
+    }
+}

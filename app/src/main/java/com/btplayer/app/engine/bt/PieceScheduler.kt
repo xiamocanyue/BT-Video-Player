@@ -273,9 +273,8 @@ internal class PieceScheduler(private val pieceLength: Int) {
     private var tailUntilNs = 0L
     val tailPiece: Int? get() = tailRead?.key?.index
 
-    fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long, connectedSeeds: Int?): Boolean {
-        // Finishing the only wanted piece can make libtorrent disconnect a full seed.
-        if (connectedSeeds != 0 || !canRetryPlayback(waiter) || playbackWindows.size != 1 ||
+    fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long): Boolean {
+        if (!canRetryPlayback(waiter) || playbackWindows.size != 1 ||
             active.any { (index, delay) -> delay == 0 && index != waiter.key.index }
         ) return false
         tailRead = waiter

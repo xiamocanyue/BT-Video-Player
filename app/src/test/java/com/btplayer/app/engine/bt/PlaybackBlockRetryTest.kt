@@ -60,6 +60,38 @@ class PlaybackBlockRetryTest {
         check(!secondAttempt(474, 474)) // no response to the first attempt
     }
 
+    fun seedRetentionRestoresTheSessionAfterTheLastRecovery() {
+        var closes = true
+        val updates = mutableListOf<Boolean>()
+        val retention = PlaybackSeedRetention({ closes }) { value ->
+            closes = value
+            updates.add(value)
+        }
+        retention.applyPriorities(1, true) { check(!closes) }
+        retention.applyPriorities(1, true) { check(!closes) }
+        retention.applyPriorities(2, true) { check(!closes) }
+        retention.release(1)
+        retention.release(1)
+        check(!closes)
+        retention.applyPriorities(2, false) { check(!closes) }
+        check(closes)
+        assertEquals(listOf(false, true), updates)
+        retention.applyPriorities(3, true) { check(!closes) }
+        retention.reset()
+        retention.release(3)
+        assertEquals(listOf(false, true, false, true), updates)
+        val failed = runCatching { retention.applyPriorities(6, true) { error("picker failed") } }
+        check(failed.isFailure && closes)
+        // Honor an already disabled session setting, including on shutdown.
+        closes = false
+        retention.applyPriorities(4, true) { check(!closes) }
+        retention.release(4)
+        retention.applyPriorities(5, true) { check(!closes) }
+        retention.reset()
+        check(!closes)
+        assertEquals(6, updates.size)
+    }
+
     fun tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities() {
         val size = 8 * 1024 * 1024
         val scheduler = PieceScheduler(size)
@@ -85,9 +117,7 @@ class PlaybackBlockRetryTest {
                 }, nowNs = second * SECOND_NS)
             }
             fun begin(second: Long) {
-                check(!scheduler.beginTailRecovery(read, second * SECOND_NS, 1))
-                check(!scheduler.beginTailRecovery(read, second * SECOND_NS, null))
-                check(scheduler.beginTailRecovery(read, second * SECOND_NS, 0))
+                check(scheduler.beginTailRecovery(read, second * SECOND_NS))
                 apply(second)
                 assertEquals(mapOf(2 to 0), deadlines)
                 assertEquals(listOf(2), priorities.indices.filter { priorities[it] != Priority.IGNORE })
