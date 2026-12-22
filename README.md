@@ -82,6 +82,9 @@ app/src/main/
 - 最低支持系统：Android 10 (`minSdk = 29`)，目标架构：`arm64-v8a`
 
 ### 编译与测试命令（Windows PowerShell）
+
+`EngineJvmChecks` 的在线字幕取消测试只连接本机 HTTP 服务。测试会在搜索尚未响应和字幕只下载了一部分时取消请求，检查连接关闭、重试和缓存复用，并确认取消后没有残留文件。
+
 ```powershell
 $env:JAVA_HOME = 'D:\JDK17'
 $env:ANDROID_HOME = 'D:\AndroidSDK'

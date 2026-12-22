@@ -17,6 +17,7 @@ import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.BuiltinRulesTest
 import com.btplayer.app.engine.source.SearchRuleExtensionTest
 import com.btplayer.app.engine.source.SubtitleServiceTest
+import com.btplayer.app.engine.source.SubtitleCancellationTest
 import com.btplayer.app.engine.source.SubtitleLibraryTest
 import com.btplayer.app.ui.AggregateSearchTest
 import com.btplayer.app.ui.player.chineseSubtitleFiltersPreserveUnspecifiedResults
@@ -104,6 +105,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::xunleiDistinguishesInvalidRowsFromEmptyResults,
             SubtitleServiceTest()::xunleiRestrictsDownloadsAndRedirects,
             SubtitleServiceTest()::oldSubtitleCredentialIsRemovedWithoutChangingOtherSettings,
+            SubtitleCancellationTest()::cancelledSearchClosesCallsAndSkipsFallback,
+            SubtitleCancellationTest()::cancelledDownloadClosesStreamAndAllowsCleanRetry,
             SubtitleServiceTest()::xunleiSearchAndOfflineReplayPreserveOriginalEncoding,
             SubtitleServiceTest()::explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation,
             SubtitleServiceTest()::invalidSizedDownloadsStayRemovableAndAreNeverReused,
