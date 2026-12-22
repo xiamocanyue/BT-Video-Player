@@ -1,5 +1,6 @@
 package com.btplayer.app.engine
 
+import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
@@ -79,6 +80,7 @@ object EngineJvmChecks {
         }
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
+            ::diagnosticsKeepSanitizedEventsWithoutNativeLogcat,
             SubtitleServiceTest()::downloadedMinuteSrtReplaysFromOriginalBytes,
             SubtitleServiceTest()::onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes,
             SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
@@ -376,6 +378,15 @@ object EngineJvmChecks {
         }
         println("${tests.size} engine JVM checks passed")
     }
+}
+
+private fun diagnosticsKeepSanitizedEventsWithoutNativeLogcat() {
+    DiagnosticLog.i("BtSubtitle", "Fetching https://example.invalid/sample.srt")
+    DiagnosticLog.w("BtSource", "Request blocked token=example")
+    val recent = DiagnosticLog.recentEvents().takeLast(2)
+    check(recent.size == 2)
+    check(recent[0].endsWith("[I][BtSubtitle] Fetching <URL>"))
+    check(recent[1].endsWith("[W][BtSource] Request blocked <credential>"))
 }
 
 private fun coverRejectsDarkAndSolidFrames() {

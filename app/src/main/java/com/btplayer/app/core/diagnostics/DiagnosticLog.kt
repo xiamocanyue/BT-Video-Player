@@ -57,9 +57,12 @@ object DiagnosticLog {
         return if (detail.isBlank()) error.javaClass.simpleName else "${error.javaClass.simpleName}: $detail"
     }
 
+    @Synchronized
+    internal fun recentEvents(): List<String> = events.toList()
+
     fun report(context: Context, maxPerSection: Int = MAX_EVENTS): String {
         val exitHistory = historicalExits(context)
-        val recent = synchronized(this) { events.toList() }
+        val recent = recentEvents()
         val subtitles = recent.filter { "[BtSubtitle]" in it }.takeLast(maxPerSection).joinToString("\n")
         val browser = recent.filter { "[BtBrowser]" in it }.takeLast(maxPerSection).joinToString("\n")
         val source = recent.filter { "[BtSource]" in it }.takeLast(maxPerSection).joinToString("\n")
@@ -115,11 +118,12 @@ object DiagnosticLog {
     @Synchronized
     private fun record(priority: Int, tag: String, message: String) {
         val safe = sanitize(message, 640)
-        // Guard against unmocked android.util.Log in standalone JVM test suites.
         try {
             Log.println(priority, tag, safe)
         } catch (_: RuntimeException) {
-            // Ignored on JVM unit tests.
+            // The Android SDK stub throws on a standalone JVM.
+        } catch (_: UnsatisfiedLinkError) {
+            // android-all exposes Log.println without its native implementation.
         }
         val level = when (priority) {
             Log.ERROR -> "E"
