@@ -4,7 +4,7 @@
 >
 > 新会话或压缩上下文后，只需读 `DESIGN.md`、`PLAN.md`、`HANDOFF.md` 三份活文档。
 >
-> **强制 Git 同步规则（多人/多 Agent 必守）**：每次开始开发、排查问题、更新文档或提交代码前，**必须先检查 Git 远端状态；如果 `origin/main` 有更新，必须自动执行 `git pull` 同步最新代码**，基于最新提交开展工作。
+> **强制 Git 同步与 PR 规范（多人/多 Agent 必守）**：每次开始开发、排查问题、更新文档或提交代码前，**必须先检查 Git 远端状态（若 `origin/main` 有更新则自动 `git pull`）并查看开放 PR 列表（避免与在途 PR 撞车）**。功能 PR 同步更新代码、单测与 `README.md`，**不改 `PLAN.md` / `HANDOFF.md`**；每批 PR 合并到 `main` 后再统一刷新 `PLAN.md` 与 `HANDOFF.md`。
 
 ---
 
@@ -274,8 +274,10 @@ flowchart TD
 
 ### 3. 协作与审查规则（各阶段通用）
 
-1. **强制远端同步（自动 Pull）**：所有开发人员与 AI Agent 在**每次开始新任务、排查 Bug、修改文档、构建或提交前，必须先检查 Git 远端更新；若 `origin/main` 有新提交，必须自动 `git pull` 拉取最新代码**，再基于最新基线开发，禁止在陈旧本地代码上直接改动或强推。
-2. **文件分工**：根目录只保留 4 份活文档——[README.md](README.md)（功能与构建）、[DESIGN.md](DESIGN.md)（长期架构与协作红线）、[PLAN.md](PLAN.md)（唯一待办看板，验收通过即删）、[HANDOFF.md](HANDOFF.md)（当前活跃交接与断点，覆盖更新）。历史阶段文件统一归档在 [docs/archive/](docs/archive/)，不再追加。
+1. **强制远端同步（自动 Pull + 查开放 PR）**：所有开发人员与 AI Agent 在**每次开始新任务、排查 Bug、修改文档、构建或提交前，必须先检查 Git 远端更新（若 `origin/main` 有新提交则自动 `git pull`），并查看当前开放 PR 列表（如 `gh pr list --state open`）**，基于最新基线开发，避免与已有 PR 撞车或重复开发，禁止在陈旧本地代码上直接改动或强推。
+2. **文件分工与 PR 文档规范**：根目录只保留 4 份活文档——[README.md](README.md)（功能与构建）、[DESIGN.md](DESIGN.md)（长期架构与协作红线）、[PLAN.md](PLAN.md)（唯一待办看板，验收通过即删）、[HANDOFF.md](HANDOFF.md)（当前活跃交接与断点，覆盖更新）。历史阶段文件统一归档在 [docs/archive/](docs/archive/)，不再追加。
+   - **功能 PR**：必须同步更新「代码 + 单测 + `README.md`（若用户可见功能有变化）」，**不修改 `PLAN.md` 与 `HANDOFF.md`**，避免多 PR 并行或连续提交时互相产生文档冲突。
+   - **合并后同步**：每批 PR 合并到 `main` 后，由合并人或收尾提交在 `main` 上统一更新一次 `PLAN.md` 与 `HANDOFF.md`。
 3. **任务认领原则**：不按具体 Agent/工具名称锁定模块或目录归属；**用户**负责产品决策与真机验收，**开发人员（含任意 AI Agent）**均可直接认领未完成需求并完成从底层引擎、UI 到单测与文档的完整闭环。
 4. **状态流转**：`待开发/待排查` → `进行中` → `已合入 main · 待用户真机验收` → 真机验收后从 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md) 删除（历史查 git commit / PR）。决定不做的标 `搁置` 并写原因；需要用户决定的标 `待用户`。
 5. **硬规则**：只改 `app/` 正式源码，不碰 `build/m2-isolated-gfffrx8y/` 副本；每批结束必须编译通过并写明验证方式；标【待验证】的改动必须带开关或回退路径；改动共享契约（`domain/**`、`core/model/**`）时在 [HANDOFF.md](HANDOFF.md) 或 PR 描述中写明新增/变更字段。
