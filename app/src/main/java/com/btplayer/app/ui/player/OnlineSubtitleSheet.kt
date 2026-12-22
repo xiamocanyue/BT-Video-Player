@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.domain.*
+import com.btplayer.app.engine.player.IncompleteSubtitleZip
 import com.btplayer.app.engine.source.WEBSITE
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
@@ -98,6 +99,8 @@ internal fun OnlineSubtitleSheet(
             dismiss()
         } catch (cancelled: CancellationException) {
             throw cancelled
+        } catch (_: IncompleteSubtitleZip) {
+            error = "字幕 ZIP 不完整或已损坏，请在「在线搜索」中重新下载。"
         } catch (_: Exception) {
             error = "文件已保存，播放器未能加载。可在「已下载」重试，或改选 SRT 字幕。"
         }

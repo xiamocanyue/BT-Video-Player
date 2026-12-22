@@ -8,7 +8,8 @@ import java.nio.ByteOrder
 import java.util.zip.ZipEntry
 import okio.Buffer
 
-internal class IncompleteSubtitleZip : IOException("字幕 ZIP 不完整或已损坏，请重新获取完整文件")
+internal class IncompleteSubtitleZip(cause: IOException? = null) :
+    IOException("字幕 ZIP 不完整或已损坏，请重新获取完整文件", cause)
 
 // ZipInputStream can finish successfully between episodes. Capture read-ahead as well as
 // the remaining directory bytes, even for document providers that cannot seek or reset.

@@ -403,7 +403,13 @@ class SubtitleCharsetTest {
         }
         val full = output.toByteArray()
         val wrongCount = full.copyOf().apply { this[size - 65_535 - ZipEntry.ENDHDR + ZipEntry.ENDTOT] = 1 }
-        for (bytes in listOf(partial, full.copyOf(full.size - 1), wrongCount)) {
+        // The first deflated entry ends with a 16-byte descriptor (signature, CRC, sizes).
+        val cutInCue = partial.copyOf(partial.size - 22)
+        val badCrc = full.copyOf().apply {
+            val crc = partial.size - 12
+            this[crc] = (this[crc].toInt() xor 1).toByte()
+        }
+        for (bytes in listOf(cutInCue, partial, badCrc, full.copyOf(full.size - 1), wrongCount)) {
             assertThrows<IncompleteSubtitleZip> { helper.readSource(bytes.inputStream(), "show.zip", false) }
             assertThrows<IncompleteSubtitleZip> { helper.readSource(bytes.inputStream(), "show.srt", true, "EP01.srt") }
         }

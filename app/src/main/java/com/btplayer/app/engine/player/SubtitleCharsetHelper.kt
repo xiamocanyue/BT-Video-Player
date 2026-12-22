@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.player
 
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -15,6 +16,7 @@ import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.util.Locale
+import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -201,7 +203,7 @@ class SubtitleCharsetHelper {
         }
     }
 
-    private fun scanZip(input: InputStream, consume: (String, ByteArray) -> Unit) {
+    private fun scanZip(input: InputStream, consume: (String, ByteArray) -> Unit) = try {
         val paths = mutableSetOf<java.nio.file.Path>()
         var total = 0
         val archive = SubtitleZipInput(input, MAX_EXPANDED)
@@ -232,6 +234,10 @@ class SubtitleCharsetHelper {
             }
             archive.checkEnd(paths.size)
         }
+    } catch (failure: EOFException) {
+        throw IncompleteSubtitleZip(failure)
+    } catch (failure: ZipException) {
+        throw IncompleteSubtitleZip(failure)
     }
 
     fun decode(bytes: ByteArray, charset: Charset? = null): String = decodeWithCharset(bytes, charset).text
