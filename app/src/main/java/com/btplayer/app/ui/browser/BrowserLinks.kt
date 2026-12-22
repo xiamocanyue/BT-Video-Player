@@ -111,23 +111,46 @@ internal fun browserTemplate(template: String, query: String): HttpUrl? {
     return target
 }
 
-internal class BrowserLink(val link: String, val title: String, val isTorrent: Boolean = false)
+internal class BrowserLink(
+    val link: String,
+    val title: String,
+    val isTorrent: Boolean = false,
+    val sizeHint: String? = null,
+)
 
-internal fun browserLink(raw: String, label: String = ""): BrowserLink? {
+private val genericLinkTitle = Regex(
+    """(?:下载|种子|磁力|点击下载|磁力链接|种子文件|下载种子|种子下载|磁力下载|download|torrent|magnet|download torrent|magnet link)[\s↓]*""",
+    RegexOption.IGNORE_CASE,
+)
+private val pageSize = Regex(
+    """(?<![a-z0-9.,])(\d{1,6}(?:[.,]\d{1,3})?)\s*([kmgt]i?b)(?![a-z0-9]|\s*[/／])""",
+    RegexOption.IGNORE_CASE,
+)
+private val unsafeLabel = Regex("""(?i)://|magnet:|[?&]\w+=|[\u202a-\u202e\u2066-\u2069]""")
+
+private fun String.pageText(): String = trim().takeUnless(unsafeLabel::containsMatchIn)
+    ?.filterNot { it.isISOControl() }.orEmpty()
+
+private fun String.usefulTitle(): String? = take(120).trim().takeIf {
+    it.length >= 2 && it.any(Char::isLetter) && !genericLinkTitle.matches(it) && !pageSize.matches(it)
+}
+
+internal fun browserLink(raw: String, label: String = "", context: String = ""): BrowserLink? {
     if (raw.length !in 1..4096 || raw.any { it.isISOControl() }) return null
-    val title = label.take(120).filterNot { it.isISOControl() }.trim().takeUnless {
-        it.contains("://") || it.contains("magnet:", true)
-    }.orEmpty()
+    val labels = (label.take(120) + "\n" + context.take(240)).lineSequence()
+        .map { it.pageText() }.filter { it.isNotBlank() }.toList()
+    val title = labels.firstNotNullOfOrNull { it.usefulTitle() }.orEmpty()
+    val size = labels.flatMap { pageSize.findAll(it).map { match -> match.value } }.distinct().singleOrNull()
     if (raw.startsWith("magnet:?", true)) {
         val magnet = runCatching { HashNormalizer.parseMagnet(raw) }.getOrNull() ?: return null
-        val name = magnet.displayName?.take(120)?.filterNot { it.isISOControl() }?.trim().orEmpty()
+        val name = magnet.displayName?.take(120)?.pageText().orEmpty()
         // Browser pages can supply arbitrary trackers, web seeds and peer addresses. Only import hashes.
-        return BrowserLink(magnet.shortMagnet, name.ifBlank { title.ifBlank { "磁力链接" } })
+        return BrowserLink(magnet.shortMagnet, name.ifBlank { title.ifBlank { "磁力链接" } }, sizeHint = size)
     }
     val url = browserUrl(raw) ?: return null
     val file = url.pathSegments.last()
-    return if (file.endsWith(".torrent", true)) BrowserLink(url.toString(), title.ifBlank { file.take(120) }, true)
-    else null
+    if (!file.endsWith(".torrent", true)) return null
+    return BrowserLink(url.toString(), title.ifBlank { file.take(120).pageText().ifBlank { "种子文件" } }, true, size)
 }
 
 internal fun sharedBrowserLinks(input: String): List<BrowserLink> {

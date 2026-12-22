@@ -161,13 +161,16 @@ internal class BrowserSession(
             }
             val link = browserLink(url.orEmpty())
             val checked = browserUrl(url.orEmpty())
-            picked = link ?: if (checked != null && mime in setOf("application/x-bittorrent", "application/x-torrent")) {
+            picked = link?.let(::withPageDetails) ?: if (checked != null && mime in setOf("application/x-bittorrent", "application/x-torrent")) {
                 BrowserLink(checked.toString(), "种子文件", true)
             } else null
             if (picked == null) onFailure("仅支持磁力与种子文件")
         }
         current?.let { loadUrl(it.toString()) }
     }
+
+    private fun withPageDetails(item: BrowserLink): BrowserLink =
+        links.firstOrNull { it.link == item.link } ?: item
 
     private val client = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(web: WebView, request: WebResourceRequest): Boolean {
@@ -188,7 +191,7 @@ internal class BrowserSession(
             }
             val item = browserLink(raw)
             if (item != null) {
-                if (request.isForMainFrame && request.hasGesture()) picked = item
+                if (request.isForMainFrame && request.hasGesture()) picked = withPageDetails(item)
                 return true
             }
             if (browserUrl(raw) == null) {
@@ -295,7 +298,7 @@ internal class BrowserSession(
             val seen = linkedMapOf<String, BrowserLink>()
             for (i in 0 until minOf(rows.length(), MAX_BROWSER_LINKS)) {
                 val row = rows.optJSONArray(i) ?: continue
-                val item = browserLink(row.optString(0), row.optString(1)) ?: continue
+                val item = browserLink(row.optString(0), row.optString(1), row.optString(2)) ?: continue
                 seen.putIfAbsent(item.link, item)
             }
             links = seen.values.toList()
@@ -307,15 +310,34 @@ internal class BrowserSession(
 private const val SCAN_PUBLIC_LINKS = """
 (function(){
   var out=[], seen=new Set(), budget=24000;
-  function add(url,label){
-    if (!url || url.length>4096 || seen.has(url) || budget<url.length+130 || out.length>=50) return;
-    seen.add(url); budget-=url.length+130; out.push([url,(label||'').slice(0,120)]);
+  var excluded='script,style,form,input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]';
+  function visible(el){
+    return el && !el.closest(excluded) && el.getClientRects().length && getComputedStyle(el).visibility==='visible';
+  }
+  function context(el){
+    var row=el.closest('tr,li,article,[role="row"],.result,.torrent-item');
+    if(!row)return '';
+    var walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT), text='';
+    for(var i=0;i<48 && text.length<240;i++){
+      var n=walker.nextNode(); if(!n)break;
+      var part=n.nodeValue.slice(0,120).trim(), p=n.parentElement;
+      if(!part || !visible(p) || /(:\/\/|magnet:)/i.test(part))continue;
+      text+=part+'\n';
+    }
+    return text.slice(0,240);
+  }
+  function add(url,label,el){
+    if (!url || url.length>4096 || seen.has(url) || out.length>=50) return;
+    label=(label||'').slice(0,120);
+    var hint=context(el), cost=url.length+label.length+hint.length+16;
+    if(cost>budget)return;
+    seen.add(url); budget-=cost; out.push([url,label,hint]);
   }
   var anchors=document.links;
   for(var i=0;i<anchors.length && i<1500 && out.length<50;i++){
     var a=anchors[i], href=a.href;
     if(typeof href==='string' && (/^magnet:\?/i.test(href)||/\.torrent(?:[?#]|$)/i.test(href))){
-      if(a.getClientRects().length) add(href,a.title || a.textContent);
+      if(visible(a)) add(href,[a.title,a.getAttribute('aria-label'),a.innerText].filter(Boolean).join('\n'),a);
     }
   }
   if(document.body){
@@ -323,8 +345,8 @@ private const val SCAN_PUBLIC_LINKS = """
     for(var j=0;j<2500 && out.length<50;j++){
       var n=walker.nextNode(); if(!n)break;
       var text=n.nodeValue.slice(0,4096), p=n.parentElement;
-      if(!/magnet:\?/i.test(text)||!p||p.closest('script,style,textarea,[contenteditable]')||!p.getClientRects().length)continue;
-      (text.match(/magnet:\?[^\s<>"'，；。、,;]+/ig)||[]).forEach(function(u){add(u,'');});
+      if(!/magnet:\?/i.test(text)||!visible(p))continue;
+      (text.match(/magnet:\?[^\s<>"'，；。、,;]+/ig)||[]).forEach(function(u){add(u,'',p);});
     }
   }
   return out;
