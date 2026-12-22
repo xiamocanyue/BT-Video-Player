@@ -48,6 +48,45 @@ class PlaybackPieceWindowTest {
         assertEquals((20..27).toSet() + setOf(0, 100), urgent)
     }
 
+    fun startupProbeKeepsTheSeedUntilTheDownloadSelectionIsRestored() {
+        val size = 8 * MIB
+        val scheduler = PieceScheduler(size)
+        val baseline = Array(24) { Priority.DEFAULT }
+        val plan = PiecePriorityPlan(baseline, setOf(0, 23), baseline.indices.toSet())
+        val picker = baseline.copyOf()
+        var closes = true
+        val updates = mutableListOf<Boolean>()
+        val retention = PlaybackSeedRetention({ closes }) { value ->
+            if (value) check(picker[1] != Priority.IGNORE)
+            closes = value
+            updates.add(value)
+        }
+        val verified = mutableSetOf(23)
+        fun apply() = scheduler.apply(true, false, verified::contains, { focused, urgent, force ->
+            plan.applyChanges(1, retention, focused, urgent, force, scheduler.restrictToPlayback) { changes ->
+                if (scheduler.restrictToPlayback) check(!closes)
+                changes.forEach { (piece, priority) -> picker[piece] = priority }
+            }
+        }, { _, _ -> })
+
+        TorrentReadRef(TorrentFileRef("seed", 0), 24L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 23, listOf(0..0, 23..23))
+            val probe = PieceWaiter(ref, PieceUse.PROBE, 0, null, 0L, 1)
+            probe.key = PieceKey("seed", 1, 0)
+            scheduler.demand(probe, size, false)
+            apply()
+            apply()
+            check(!closes)
+            assertEquals(listOf(0), picker.indices.filter { picker[it] != Priority.IGNORE })
+            verified.add(0)
+            apply()
+            check(closes && picker.none { it == Priority.IGNORE })
+            assertEquals(listOf(false, true), updates)
+            scheduler.remove(probe)
+            scheduler.closeRef(ref.id)
+        }
+    }
+
     fun blockedReadsIsolatePinnedPiecesAndRestoreSelection() {
         val size = 8 * MIB
         val scheduler = PieceScheduler(size)

@@ -279,6 +279,7 @@ object EngineJvmChecks {
             PlaybackPieceWindowTest()::bookendsCoverFourMiBEvenWhenFileIsUnaligned,
             PlaybackPieceWindowTest()::previewExpandsOnlyForMissingBookends,
             PlaybackPieceWindowTest()::playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces,
+            PlaybackPieceWindowTest()::startupProbeKeepsTheSeedUntilTheDownloadSelectionIsRestored,
             PlaybackPieceWindowTest()::blockedReadsIsolatePinnedPiecesAndRestoreSelection,
             PlaybackPieceWindowTest()::lowBufferKeepsBothTracksAndReleasesWithoutTimedWork,
             PlaybackPieceWindowTest()::realRangeClearsTheSeekHintAndIgnoresOlderGenerations,

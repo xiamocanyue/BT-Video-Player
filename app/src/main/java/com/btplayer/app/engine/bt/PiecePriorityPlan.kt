@@ -67,6 +67,18 @@ internal class PiecePriorityPlan(
         priority(it, baseline[it], false, emptySet()) != fileBaseline[it]
     }
 
+    // Keep full seeds connected while the picker is hiding other wanted pieces.
+    // Completing this window alone must not end the user's download.
+    fun applyChanges(
+        id: Long, seeds: PlaybackSeedRetention, nextFocus: Boolean, nextUrgent: Set<Int>,
+        force: Boolean, restrictToPlayback: Boolean, apply: (Map<Int, Priority>) -> Unit,
+    ) {
+        val patch = changes(nextFocus, nextUrgent, force, restrictToPlayback)
+        seeds.applyPriorities(id, windowOnly, PlaybackSeedRetention.Reason.PLAYBACK_WINDOW) {
+            apply(patch)
+        }
+    }
+
     fun changes(
         nextFocus: Boolean, nextUrgent: Set<Int>, force: Boolean = false, restrictToPlayback: Boolean = false,
     ): Map<Int, Priority> {

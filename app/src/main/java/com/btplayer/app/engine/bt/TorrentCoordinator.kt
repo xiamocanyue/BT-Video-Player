@@ -2370,7 +2370,9 @@ class TorrentCoordinator internal constructor(
         fun schedule(verified: (Int) -> Boolean, lastMissing: Int = Int.MAX_VALUE) = scheduler.apply(
             allowed, force, verified,
             applyPriorities = { focused, urgent, replay ->
-                applyPiecePriorityChanges(task, plan.changes(focused, urgent, replay, scheduler.restrictToPlayback))
+                plan.applyChanges(task.nativeId, native.playbackSeeds, focused, urgent, replay, scheduler.restrictToPlayback) {
+                    applyPiecePriorityChanges(task, it)
+                }
             },
             update = { index, deadline ->
                 if (deadline == null) task.handle.resetPieceDeadline(index)
