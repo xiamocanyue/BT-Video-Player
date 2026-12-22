@@ -86,6 +86,7 @@ import kotlinx.coroutines.flow.takeWhile
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
@@ -2792,9 +2793,11 @@ class TorrentCoordinator internal constructor(
             }
             repairMarker(identity)
             if (request.forget) {
-                if (storage.readMarker(identity.volumeId, id) != null) {
-                    val dirs = storage.prepareTorrent(identity)
-                    deleteTree(dirs.root)
+                storage.btSubtitleWrites.withLock {
+                    if (storage.readMarker(identity.volumeId, id) != null) {
+                        val dirs = storage.prepareTorrent(identity)
+                        deleteTree(dirs.root)
+                    }
                 }
                 check(repo.forget(identity))
                 errors.remove(id)

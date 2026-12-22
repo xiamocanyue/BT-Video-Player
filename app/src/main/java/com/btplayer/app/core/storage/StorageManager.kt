@@ -25,6 +25,7 @@ import java.nio.file.SimpleFileVisitor
 import java.nio.file.attribute.BasicFileAttributes
 import java.security.MessageDigest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
@@ -38,6 +39,10 @@ class StorageManager(context: Context, private val snapshots: AtomicSnapshot = A
     private val app = context.applicationContext
     private val storageManager = requireNotNull(app.getSystemService(AndroidStorageManager::class.java))
     private val directoryLock = Any()
+
+    // A completed online download must not recreate meta/subtitles after a task is forgotten.
+    // Hold only for the final lookup and write, or for removal of the marked task directory.
+    internal val btSubtitleWrites = Mutex()
 
     companion object {
         const val INTERNAL_VOLUME_ID = "internal"

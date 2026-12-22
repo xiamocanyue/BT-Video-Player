@@ -41,6 +41,7 @@ internal class SubtitleService(
     rules: Flow<List<RuleV1>>,
     private val mirrors: SourceMirrors?,
     helper: SubtitleCharsetHelper,
+    private val btSubtitleWrites: Mutex,
     private val directory: suspend (PlaybackMediaKey) -> File,
 ) : SubtitleSearchApi {
     private val engine = RuleEngine(network)
@@ -86,8 +87,12 @@ internal class SubtitleService(
                 OPEN_SUBTITLES -> downloadOpenSubtitles(candidate.candidateId)
                 else -> downloadRule(candidate)
             }
-            // Resolve the task again after the transfer in case it was forgotten while waiting.
-            files.save(directory(key), candidate, response.body, response.url.pathSegments.last())
+            // Do not delay task removal during network I/O or ZIP validation. Once validated,
+            // recheck ownership and commit under the same lock as removal of the task directory.
+            val pending = files.prepare(candidate, response.body, response.url.pathSegments.last())
+            if (key is PlaybackMediaKey.Bt) {
+                btSubtitleWrites.withLock { pending.save(directory(key)) }
+            } else pending.save(directory(key))
         }
     }
 

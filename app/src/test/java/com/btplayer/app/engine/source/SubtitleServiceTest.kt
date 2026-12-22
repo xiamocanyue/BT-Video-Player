@@ -7,12 +7,18 @@ import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import okhttp3.*
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
@@ -65,6 +71,8 @@ class SubtitleServiceTest {
     }
 
     private class Fixture {
+        val btSubtitleWrites = Mutex()
+        var onLookup: (File) -> Unit = {}
         val requests = mutableListOf<Request>()
         var respond: (Request, Response.Builder) -> Response = { _, response -> response.code(404).build() }
     }
@@ -83,8 +91,10 @@ class SubtitleServiceTest {
         }.build()
         val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
         try {
-            fixture.block(SubtitleService(network, flowOf(apiKey), flowOf(rules), null, SubtitleCharsetHelper()) {
-                File(root, sha256Hex(it.encoded.encodeToByteArray()))
+            fixture.block(SubtitleService(
+                network, flowOf(apiKey), flowOf(rules), null, SubtitleCharsetHelper(), fixture.btSubtitleWrites,
+            ) {
+                File(root, sha256Hex(it.encoded.encodeToByteArray())).also(fixture.onLookup)
             })
         } finally {
             client.dispatcher.executorService.shutdownNow()
@@ -372,6 +382,51 @@ class SubtitleServiceTest {
         respond = { _, response -> response.code(429).header("Retry-After", "60").build() }
         repeat(2) { check((api.search(query) as SourceResult.Failure).error is SourceError.RateLimited) }
         check(requests.size == 1)
+    }
+
+    fun forgetDuringSubtitleCommitDoesNotRecreateTaskFiles() = test { api ->
+        respond = { request, response ->
+            val body = if (request.url.encodedPath.endsWith(".srt")) cue else """{"download_url":"/uploads/test.srt"}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val sibling = (api.fetch(sample, "BT:sibling:0") as SourceResult.Success).value
+        val local = (api.fetch(sample, key) as SourceResult.Success).value
+        var lookups = 0
+        lateinit var target: File
+        coroutineScope {
+            onLookup = { directory ->
+                if (++lookups == 2) {
+                    target = directory
+                    check(target.mkdirs())
+                    // Start forgetting immediately after the final lookup, before the write.
+                    launch(start = CoroutineStart.UNDISPATCHED) {
+                        btSubtitleWrites.withLock { check(target.deleteRecursively()) }
+                    }
+                }
+            }
+            check(api.fetch(sample, "BT:forgotten:1") is SourceResult.Success)
+        }
+        check(lookups == 2 && !target.exists()) { "Subtitle save recreated a forgotten task" }
+        check(sibling.readText() == cue && local.readText() == cue)
+    }
+
+    fun forgetDuringTransferRejectsLateSubtitleWithoutBlockingCleanup() = test { api ->
+        var forgotten = false
+        lateinit var target: File
+        onLookup = { directory ->
+            if (forgotten) throw IOException("Task unavailable")
+            target = directory
+        }
+        respond = { request, response ->
+            val body = if (request.url.encodedPath.endsWith(".srt")) {
+                check(btSubtitleWrites.tryLock()) { "Network transfer blocked task cleanup" }
+                try { forgotten = true } finally { btSubtitleWrites.unlock() }
+                cue
+            } else """{"download_url":"/uploads/test.srt"}"""
+            response.body(body.toResponseBody()).build()
+        }
+        check(api.fetch(sample, "BT:removed:0") is SourceResult.Failure)
+        check(forgotten && !target.exists() && requests.size == 2)
     }
 
     fun subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths() {

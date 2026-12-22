@@ -64,22 +64,28 @@ internal class SubtitleDownloads(private val helper: SubtitleCharsetHelper) {
     private fun prefix(candidate: SubtitleCandidate): String =
         sha256Hex((candidate.sourceId + "\n" + candidate.candidateId).encodeToByteArray()).take(24) + "-"
 
-    suspend fun save(directory: File, candidate: SubtitleCandidate, bytes: ByteArray, fileName: String): File {
+    fun prepare(candidate: SubtitleCandidate, bytes: ByteArray, fileName: String): Pending {
         val format = validate(bytes, fileName, candidate.format)
         val language = candidate.languageCode?.take(12)?.takeUnless { candidate.title.endsWith("-" + it, true) }
         val label = listOfNotNull(candidate.title.take(48), language)
             .joinToString(" ").replace(invalidName, " ").trim(' ', '.').ifBlank { "字幕" }
-        val folder = File(directory, "online").toPath()
-        Files.createDirectories(folder)
-        if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw IOException("Invalid download directory")
-        val destination = folder.resolve(prefix(candidate) + label + "." + format)
-        val temp = Files.createTempFile(folder, ".subtitle-", ".part")
-        try {
-            Files.write(temp, bytes)
+        return Pending(prefix(candidate) + label + "." + format, bytes)
+    }
+
+    class Pending(private val name: String, private val bytes: ByteArray) {
+        suspend fun save(directory: File): File {
             currentCoroutineContext().ensureActive()
-            return Files.move(temp, destination, ATOMIC_MOVE).toFile()
-        } finally {
-            Files.deleteIfExists(temp)
+            val folder = File(directory, "online").toPath()
+            Files.createDirectories(folder)
+            if (!Files.isDirectory(folder, NOFOLLOW_LINKS)) throw IOException("Invalid download directory")
+            val temp = Files.createTempFile(folder, ".subtitle-", ".part")
+            try {
+                Files.write(temp, bytes)
+                currentCoroutineContext().ensureActive()
+                return Files.move(temp, folder.resolve(name), ATOMIC_MOVE).toFile()
+            } finally {
+                Files.deleteIfExists(temp)
+            }
         }
     }
 

@@ -92,6 +92,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::westernSubtitlesSupportFallbackAndExplicitCorrection,
             SubtitleCharsetTest()::westernFallbackRequiresMoreThanAnAdjacentMultibyteRun,
             SubtitleServiceTest()::missingKeyAndRateLimitDoNotTriggerAdditionalRequests,
+            SubtitleServiceTest()::forgetDuringSubtitleCommitDoesNotRecreateTaskFiles,
+            SubtitleServiceTest()::forgetDuringTransferRejectsLateSubtitleWithoutBlockingCleanup,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::wholeSecondSrtCuesArePlayableWithoutChangingOtherText,
             BtSubtitlesTest()::matchesOnlyBoundedSupportedSiblings,
