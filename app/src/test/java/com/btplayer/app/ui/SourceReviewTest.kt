@@ -4,6 +4,9 @@ import com.btplayer.app.data.settings.addRecentSourceSearch
 import com.btplayer.app.ui.detail.numberResultShareText
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.SourceOriginKind
+import com.btplayer.app.ui.browser.DEFAULT_BROWSER_TEMPLATES
+import com.btplayer.app.ui.browser.browserTemplate
+import com.btplayer.app.ui.browser.isPublicDhtHost
 import com.btplayer.app.ui.source.alternativeRuleOrigin
 import com.btplayer.app.ui.source.sourceCategoryLabels
 import com.btplayer.app.domain.*
@@ -32,6 +35,33 @@ class SourceReviewTest {
         assertEquals(listOf("资料站", "磁力站"), sourceCategoryLabels(SourceCapabilities(search = true, magnetSearch = true)))
         assertEquals(listOf("资料站"), sourceCategoryLabels(SourceCapabilities(actorWorks = true)))
         assertEquals(listOf("磁力站"), sourceCategoryLabels(SourceCapabilities(magnetSearch = true)))
+    }
+
+    fun builtinSearchLabelsFollowActiveRuleOrigin() {
+        val rule = FakeSourceServices().sources.value.first().rule
+        val capabilities = SourceCapabilities(magnetSearch = true)
+        val groups = mapOf(
+            "综合磁力" to listOf("btplayer/knaben", "jackett/1337x", "jackett/thepiratebay", "jackett/torrentkitty"),
+            "番号" to listOf("jackett/sukebeinyaasi", "jackett/u3c3", "jackett/xxxclub"),
+            "动漫" to listOf("jackett/dmhy", "jackett/mikan", "jackett/nyaasi"),
+        )
+        for ((label, ids) in groups) for (id in ids) {
+            val builtin = rule.copy(sourceId = id, originKind = SourceOriginKind.BUILTIN)
+            assertEquals(listOf(label), sourceCategoryLabels(capabilities, builtin))
+            val subscription = builtin.copy(originKind = SourceOriginKind.SUBSCRIPTION)
+            assertEquals(listOf("磁力站"), sourceCategoryLabels(capabilities, subscription))
+            assertEquals(listOf("字幕源"), sourceCategoryLabels(SourceCapabilities(subtitleSearch = true), builtin))
+        }
+        assertEquals(listOf("磁力站"), sourceCategoryLabels(capabilities, rule.copy(sourceId = "other/demo")))
+    }
+
+    fun publicDhtLabelsOnlyMatchKnownDirectHosts() {
+        val sites = DEFAULT_BROWSER_TEMPLATES.filter { site ->
+            isPublicDhtHost(checkNotNull(browserTemplate(site.path, "test")).host)
+        }
+        assertEquals(setOf("BT4G", "BTDig"), sites.map { it.name }.toSet())
+        check(!isPublicDhtHost("btdig.com.example.org"))
+        check(!isPublicDhtHost("fakebt4gprx.com"))
     }
 
     fun magnetDatesParseStrictly() {

@@ -345,6 +345,8 @@ object EngineJvmChecks {
             SourceReviewTest()::recentSearchesKeepNewestAndDropDuplicates,
             SourceReviewTest()::numberResultSharesShortMagnetWithoutNeedingProfile,
             SourceReviewTest()::sourceActionsUseAvailableOriginsAndCategories,
+            SourceReviewTest()::builtinSearchLabelsFollowActiveRuleOrigin,
+            SourceReviewTest()::publicDhtLabelsOnlyMatchKnownDirectHosts,
             MagnetTextTest()::extractsMixedNamesAndDeduplicatesEquivalentHashes,
             MagnetTextTest()::keepsOriginalMagnetOptionsAndAcceptsV2Topics,
             SourceReviewTest()::retryAfterExpiryIsSourceLocal,
