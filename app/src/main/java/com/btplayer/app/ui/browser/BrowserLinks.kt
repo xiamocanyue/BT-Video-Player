@@ -47,6 +47,35 @@ internal val DEFAULT_BROWSER_TEMPLATES: List<SearchSiteTemplate> = listOf(
     SearchSiteTemplate("Bing 网页", "https://www.bing.com/search?q={keyword}", false, SiteCategory.WEB),
 )
 
+internal class BrowserDestination(val initialUrl: HttpUrl?, val initialKeyword: String)
+
+// Only normalize explicit user input. WebView navigation and templates still require HTTPS.
+internal fun browserAddress(text: String): HttpUrl? {
+    if (text.length !in 1..4096) return null
+    if (text.startsWith("https://", true)) return browserUrl(text)
+    if (text.startsWith("http://", true)) {
+        val url = browserUrl("https://" + text.substring(7)) ?: return null
+        return if (url.port == 80) url.newBuilder().port(443).build() else url
+    }
+    val host = text.takeWhile { it !in ":/?#" }
+    if ('.' !in host || host.substringAfterLast('.').lowercase() in mediaSuffixes) return null
+    return browserUrl("https://$text")
+}
+
+private val mediaSuffixes = setOf("mkv", "mp4", "avi", "mov", "webm", "srt", "ass", "torrent")
+
+internal fun browserDestination(raw: String, site: SearchSiteTemplate? = null): BrowserDestination? {
+    val text = raw.trim()
+    browserAddress(text)?.let { return BrowserDestination(it, "") }
+    if ("://" in text || text.startsWith("http:", true) || text.startsWith("https:", true)) return null
+    val host = text.takeWhile { it !in ":/?#" }
+    if ('.' in host && host.none(Char::isWhitespace) &&
+        ('@' in host || host.substringAfterLast('.').lowercase() in privateSuffixes)
+    ) return null
+    val url = site?.let { browserTemplateOrOrigin(it.path, text) }
+    return BrowserDestination(url, text)
+}
+
 internal fun browserTemplateOrOrigin(template: String, query: String): HttpUrl? {
     val trimmed = query.trim()
     if (trimmed.isNotEmpty()) return browserTemplate(template, trimmed)

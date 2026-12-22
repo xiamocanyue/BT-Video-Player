@@ -42,8 +42,8 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    internal fun launchBrowser(input: String, shared: Boolean = false, autoOpen: Boolean = false) =
-        browser.launch(BrowserActivity.intentFor(this, input, shared, autoOpen))
+    internal fun launchBrowser(input: String, shared: Boolean = false, initialUrl: okhttp3.HttpUrl? = null) =
+        browser.launch(BrowserActivity.intentFor(this, input, shared, initialUrl))
 
     private val notificationPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),

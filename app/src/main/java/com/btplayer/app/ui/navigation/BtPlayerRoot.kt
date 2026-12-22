@@ -57,6 +57,8 @@ import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.TorrentInput
 import com.btplayer.app.ui.BtPlayerViewModel
 import com.btplayer.app.ui.browser.BrowserActivity
+import com.btplayer.app.ui.browser.SearchSiteTemplate
+import com.btplayer.app.ui.browser.browserDestination
 import com.btplayer.app.ui.home.extractMagnetInputs
 import com.btplayer.app.ui.components.SourcePageHeader
 import com.btplayer.app.ui.detail.ImageViewerScreen
@@ -128,12 +130,15 @@ fun BtPlayerRoot(
         clipboard.setPrimaryClip(ClipData.newPlainText("磁力链接", text))
         if (Build.VERSION.SDK_INT < 33) viewModel.emitMessage("已复制磁力链接")
     }
-    val browse: (String) -> Unit = { input ->
+    fun browse(input: String, site: SearchSiteTemplate? = null) {
         val trimmed = input.trim()
-        if (trimmed.contains("magnet:?", ignoreCase = true) || extractMagnetInputs(trimmed).isNotEmpty()) {
+        val target = browserDestination(trimmed, site)
+        if (target == null) {
+            viewModel.emitMessage("请输入有效的公网 HTTP 或 HTTPS 网址")
+        } else if (target.initialKeyword.contains("magnet:?", true) || extractMagnetInputs(target.initialKeyword).isNotEmpty()) {
             viewModel.emitMessage("请用搜索按钮直接解析磁力")
         } else {
-            BrowserActivity.open(context, trimmed, autoOpen = trimmed.startsWith("https://", ignoreCase = true))
+            BrowserActivity.open(context, target.initialKeyword, initialUrl = target.initialUrl)
         }
     }
 
@@ -235,7 +240,7 @@ fun BtPlayerRoot(
                     mediaSearchAvailable = activeSources.any { it.capabilities.search || it.capabilities.actorSearch },
                     magnetSearchAvailable = activeSources.any { it.capabilities.magnetSearch },
                     keywordMagnets = viewModel.keywordMagnets,
-                    onBrowse = browse,
+                    onBrowse = ::browse,
                     onCopy = copyMagnet,
                     loadingSources = builtinStatus.loading,
                     submittedQuery = query,
@@ -245,11 +250,11 @@ fun BtPlayerRoot(
                     onSearchSubmit = submit@{ input ->
                         if (navController.currentBackStackEntry != entry) return@submit
                         val text = input.trim()
+                        val target = browserDestination(text)
                         when {
-                            text.startsWith("https://", true) || text.startsWith("http://", true) ->
-                                BrowserActivity.open(context, text, autoOpen = text.startsWith("https://", true))
-                            "://" in text && !text.contains("magnet:?", true) ->
-                                viewModel.emitMessage("仅支持 HTTP 或 HTTPS 网址")
+                            target?.initialUrl != null -> BrowserActivity.open(context, initialUrl = target.initialUrl)
+                            target == null && !text.contains("magnet:?", true) ->
+                                viewModel.emitMessage("请输入有效的公网 HTTP 或 HTTPS 网址")
                             else -> viewModel.submitDiscoverSearch(text)?.let { openCode(it, text) }
                         }
                     },
@@ -285,7 +290,7 @@ fun BtPlayerRoot(
                         viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
                     },
                     onSourceError = { error -> handleSourceError(error, model::load) },
-                    onBrowse = browse,
+                    onBrowse = ::browse,
                     code = state.code,
                     rawQuery = state.rawQuery,
                     onSearchLiteral = { raw ->

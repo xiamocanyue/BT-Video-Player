@@ -242,6 +242,8 @@ object EngineJvmChecks {
             ::chineseSubtitleFiltersPreserveUnspecifiedResults,
             ::compactChineseSubtitleTagsStayInFilters,
             BrowserLinksTest()::browserRejectsUnsafeRoutesAndEncodesTemplateQueries,
+            BrowserLinksTest()::browserKeepsOriginalKeywordWhenSwitchingSites,
+            BrowserLinksTest()::browserOpensTypedAddressesWithoutSearchingThem,
             BrowserLinksTest()::browserLimitsAndCanonicalizesSharedLinks,
             BrowserLinksTest()::browserAllowsVpnFakeIpAndBlocksLocalLanAddresses,
             BuiltinRulesTest()::keywordAndVariantLookupsKeepPerSourcePagination,
