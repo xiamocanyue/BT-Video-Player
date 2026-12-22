@@ -42,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.btplayer.app.core.model.CoverRef
 import java.io.File
 
 data class ViewerImageItem(
@@ -49,6 +50,7 @@ data class ViewerImageItem(
     val displayName: String,
     val localPath: String?,
     val isComplete: Boolean,
+    val sourceCover: CoverRef? = null,
 )
 
 @Composable
@@ -83,6 +85,7 @@ fun ImageViewerScreen(
             ) { page ->
                 val item = images[page]
                 val file = item.localPath?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                var failed by remember(item) { mutableStateOf(false) }
                 var scale by remember(page) { mutableFloatStateOf(1f) }
                 var offset by remember(page) { mutableStateOf(Offset.Zero) }
 
@@ -117,9 +120,11 @@ fun ImageViewerScreen(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (file != null && item.isComplete) {
+                    val model = item.sourceCover ?: file?.takeIf { item.isComplete }
+                    if (model != null && !failed) {
                         AsyncImage(
-                            model = file,
+                            model = model,
+                            onError = { failed = true },
                             contentDescription = item.displayName,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier
@@ -139,7 +144,7 @@ fun ImageViewerScreen(
                         ) {
                             Icon(Icons.Outlined.BrokenImage, contentDescription = null, tint = Color.White.copy(alpha = 0.6f))
                             Text(
-                                text = "该图片尚未下载完成，请等待下载完成后查看",
+                                text = if (failed) "图片加载失败" else "该图片尚未下载完成，请等待下载完成后查看",
                                 color = Color.White.copy(alpha = 0.8f),
                                 fontSize = 13.sp,
                             )

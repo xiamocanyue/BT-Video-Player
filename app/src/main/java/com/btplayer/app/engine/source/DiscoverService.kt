@@ -45,17 +45,19 @@ internal class DiscoverService(
         }
     }
 
-    override fun search(query: String, page: Int): Flow<FeedPage> = flow {
+    override fun search(query: String, page: Int): Flow<FeedPage> {
+        val code = if (page >= 1) searchWorkCode(query.trim()) else null
+        return if (code == null) searchRelated(query, page)
+        else flowOf(FeedPage(emptyList(), interpretedCode = code))
+    }
+
+    override fun searchRelated(query: String, page: Int): Flow<FeedPage> = flow {
         val text = query.trim()
         if (text.isEmpty() || page < 1) {
             emit(FeedPage(emptyList()))
             return@flow
         }
-        val code = searchWorkCode(text)
-        if (code != null) {
-            emit(FeedPage(emptyList(), interpretedCode = code))
-            return@flow
-        }
+
         val rules = catalog.availableRules().filter { it.capabilities().let { cap -> cap.search || cap.actorSearch } }
         val key = SearchKey(text, page, cacheSources(rules))
         val cached = synchronized(searchCache) { searchCache[key] }

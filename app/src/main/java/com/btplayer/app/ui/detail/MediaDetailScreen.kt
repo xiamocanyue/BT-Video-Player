@@ -31,6 +31,7 @@ internal fun MediaDetailScreen(
     onBrowse: (String, SearchSiteTemplate?) -> Unit,
     code: String? = null,
     rawQuery: String? = null,
+    onSearchRelated: (String) -> Unit,
     onSearchLiteral: ((String) -> Unit)? = null,
 ) {
     val media = (result as? DetailResult.Success)?.media
@@ -81,14 +82,19 @@ internal fun MediaDetailScreen(
                 is DetailResult.Failed -> item {
                     SourceErrorRow(null, result.error) { onSourceError(result.error) }
                 }
-                is DetailResult.Success -> item { MediaHeader(result.media, sourceName, onOpenActor) }
+                is DetailResult.Success -> item { MediaHeader(result.media, sourceName, onOpenActor, onSearchRelated) }
             }
         }
     }
 }
 
 @Composable
-private fun MediaHeader(detail: MediaDetail, sourceName: (String) -> String, onOpenActor: (ActorCandidate) -> Unit) {
+private fun MediaHeader(
+    detail: MediaDetail,
+    sourceName: (String) -> String,
+    onOpenActor: (ActorCandidate) -> Unit,
+    onSearchRelated: (String) -> Unit,
+) {
     BtSectionCard {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.width(104.dp)) {
@@ -98,6 +104,7 @@ private fun MediaHeader(detail: MediaDetail, sourceName: (String) -> String, onO
                 Text(detail.title, style = MaterialTheme.typography.titleLarge)
                 detail.code?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
                 detail.releaseDate?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                detail.durationMinutes?.let { Text("$it 分钟", style = MaterialTheme.typography.bodySmall) }
                 Text(sourceName(detail.sourceId), style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -107,10 +114,12 @@ private fun MediaHeader(detail: MediaDetail, sourceName: (String) -> String, onO
                 detail.actors.forEach { actor ->
                     AssistChip(onClick = { onOpenActor(actor) }, label = { Text(actor.name) })
                 }
+                detail.actorNames.filterNot { name -> detail.actors.any { it.name == name } }.forEach { name ->
+                    AssistChip(onClick = { onSearchRelated(name) }, label = { Text(name) })
+                }
             }
-            val otherNames = detail.actorNames.filterNot { name -> detail.actors.any { it.name == name } }
-            if (otherNames.isNotEmpty()) Text(otherNames.joinToString("、"), style = MaterialTheme.typography.bodySmall)
         }
+        WorkMetadata(detail, onSearchRelated)
     }
 }
 

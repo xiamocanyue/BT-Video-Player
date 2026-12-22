@@ -41,6 +41,8 @@ private val emptyBuiltinRuleLoadStatus: StateFlow<BuiltinRuleLoadStatus> = Mutab
 interface DiscoverApi {
     /** Each emission is a cumulative snapshot of the requested page. The last is marked complete. */
     fun search(query: String, page: Int): Flow<FeedPage>
+    /** A metadata link is a keyword even when its text resembles a work code. */
+    fun searchRelated(query: String, page: Int): Flow<FeedPage> = search(query, page)
     fun actorWorks(sourceId: String, actorKey: String, page: Int): Flow<FeedPage>
     suspend fun detail(sourceId: String, stableMediaId: String): DetailResult
     fun profileFor(code: String): Flow<ProfileResult> = flowOf(ProfileResult.Missing)
@@ -230,6 +232,12 @@ data class MediaDetail(
     val actorNames: List<String> = emptyList(),
     val magnets: List<MagnetCandidate> = emptyList(),
     val actors: List<ActorCandidate> = emptyList(),
+    val studio: String? = null,
+    val label: String? = null,
+    val series: String? = null,
+    val durationMinutes: Int? = null,
+    val tags: List<String> = emptyList(),
+    val sampleImages: List<CoverRef> = emptyList(),
 )
 
 data class MagnetCandidate(
