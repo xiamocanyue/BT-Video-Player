@@ -3,6 +3,7 @@ package com.btplayer.app.ui.browser
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
+import android.os.Message
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
@@ -78,6 +79,9 @@ internal class BrowserSession(
     private var generation = 0
     private var view: WebView? = null
 
+    // POST bypasses shouldOverrideUrlLoading. Keep its source separate from a provisional page start.
+    @Volatile private var document: HttpUrl? = null
+
     fun navigate(url: HttpUrl) {
         clearPage()
         current = url
@@ -103,6 +107,7 @@ internal class BrowserSession(
     fun home() {
         clearPage()
         current = null
+        document = null
         canBack = false
         canForward = false
         view?.stopLoading()
@@ -131,7 +136,7 @@ internal class BrowserSession(
             javaScriptEnabled = true
             domStorageEnabled = true
             javaScriptCanOpenWindowsAutomatically = false
-            setSupportMultipleWindows(true) // WebChromeClient refuses popups by default.
+            setSupportMultipleWindows(true) // Route window.open and target=_blank to onCreateWindow.
             setGeolocationEnabled(false)
             mediaPlaybackRequiresUserGesture = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
@@ -145,6 +150,10 @@ internal class BrowserSession(
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
         webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message,
+            ): Boolean = false
+
             override fun onPermissionRequest(request: PermissionRequest) = request.deny()
             override fun onProgressChanged(web: WebView, value: Int) {
                 if (web === view) this@BrowserSession.progress = value
@@ -194,11 +203,13 @@ internal class BrowserSession(
                 if (request.isForMainFrame && request.hasGesture()) picked = withPageDetails(item)
                 return true
             }
-            if (browserUrl(raw) == null) {
-                if (request.isForMainFrame) onFailure("仅允许公网 HTTPS 网页")
+            val target = browserUrl(raw)
+            if (target == null) {
+                if (request.isForMainFrame && request.hasGesture()) onFailure("仅允许公网 HTTPS 网页")
                 return true
             }
-            return false
+            return request.isForMainFrame &&
+                !allowPageNavigation(current, target, request.hasGesture(), request.isRedirect)
         }
 
         // Screen against local/LAN SSRF while staying compatible with VPN Fake-IP (198.18.0.0/15) and proxy DNS.
@@ -211,6 +222,11 @@ internal class BrowserSession(
             val target = browserUrl(raw)
                 ?.takeIf { !subtitleMode || !request.isForMainFrame || isSubtitleCatPage(it) }
                 ?: return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked", emptyMap(), byteArrayOf().inputStream())
+            if (request.isForMainFrame && request.method == "POST" &&
+                !allowPageNavigation(document, target, request.hasGesture(), request.isRedirect)
+            ) {
+                return WebResourceResponse("text/plain", "UTF-8", 204, "No Content", emptyMap(), null)
+            }
             val resolved = runCatching { Dns.SYSTEM.lookup(target.host) }.getOrNull()
             if (resolved != null && resolved.any(::isForbiddenBrowserAddress)) {
                 DiagnosticLog.w("BtBrowser", "Intercept blocked SSRF mainFrame=${request.isForMainFrame}")
@@ -235,6 +251,7 @@ internal class BrowserSession(
         override fun doUpdateVisitedHistory(web: WebView, url: String, reload: Boolean) {
             if (web !== view || current == null) return
             val safe = browserUrl(url) ?: return
+            document = safe
             if (safe != current) {
                 clearPage()
                 current = safe
@@ -247,7 +264,10 @@ internal class BrowserSession(
         override fun onPageFinished(web: WebView, url: String) {
             if (web !== view || current == null) return
             val safe = browserUrl(url)
-            if (safe != null) current = safe
+            if (safe != null) {
+                current = safe
+                document = safe
+            }
             progress = 100
             canBack = web.canGoBack()
             canForward = web.canGoForward()

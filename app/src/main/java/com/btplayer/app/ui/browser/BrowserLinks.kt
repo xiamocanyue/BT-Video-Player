@@ -97,6 +97,15 @@ internal fun browserUrl(raw: String): HttpUrl? {
     return url
 }
 
+// Both URLs have passed browserUrl. A tap authorizes its destination, not another site's redirect.
+internal fun allowPageNavigation(from: HttpUrl?, target: HttpUrl, gesture: Boolean, redirect: Boolean): Boolean {
+    if (gesture && !redirect) return true
+    if (from == null) return false
+    if (from.host == target.host) return true
+    val site = from.topPrivateDomain() ?: return false
+    return site == target.topPrivateDomain()
+}
+
 internal fun browserTemplate(template: String, query: String): HttpUrl? {
     if (template.length > 2048 || !template.startsWith("https://", true) ||
         template.indexOf(PLACEHOLDER) != template.lastIndexOf(PLACEHOLDER) || query.length !in 1..512) return null
