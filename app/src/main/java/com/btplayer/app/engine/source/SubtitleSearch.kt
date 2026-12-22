@@ -21,7 +21,7 @@ internal class SubtitleSearchReport(
 
 // Keep the source order and labels from the start of the search, even if settings change later.
 internal suspend fun SubtitleSearchApi.searchAllSubtitles(
-    query: String, sources: Map<String, String>,
+    query: String, sources: Map<String, String>, durationMs: Long? = null,
 ): SubtitleSearchReport = coroutineScope {
     val keyword = query.trim()
     require(keyword.length in 1..160)
@@ -30,7 +30,7 @@ internal suspend fun SubtitleSearchApi.searchAllSubtitles(
         async {
             permits.withPermit {
                 id to try {
-                    search(SubtitleQuery(keyword, sourceId = id))
+                    search(SubtitleQuery(keyword, sourceId = id, durationMs = durationMs))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {

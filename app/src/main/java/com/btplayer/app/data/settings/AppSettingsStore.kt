@@ -1,6 +1,7 @@
 package com.btplayer.app.data.settings
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
@@ -15,7 +16,18 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
-internal val Context.userSettings by preferencesDataStore(name = "app_settings")
+internal object RemoveLegacySubtitleKey : DataMigration<Preferences> {
+    private val obsolete = stringPreferencesKey("opensubtitles_api_key")
+    override suspend fun shouldMigrate(currentData: Preferences) = obsolete in currentData
+    override suspend fun migrate(currentData: Preferences): Preferences =
+        currentData.toMutablePreferences().apply { remove(obsolete) }
+    override suspend fun cleanUp() = Unit
+}
+
+internal val Context.userSettings by preferencesDataStore(
+    name = "app_settings",
+    produceMigrations = { listOf(RemoveLegacySubtitleKey) },
+)
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class ProxyMode { DIRECT, HTTP, SOCKS5 }
@@ -49,15 +61,6 @@ data class AppSettings(
 
 class AppSettingsStore(context: Context) {
     private val store = context.applicationContext.userSettings
-    // Keep credentials out of AppSettings, its generated toString, and UI snapshots.
-    private val subtitleKey = stringPreferencesKey("opensubtitles_api_key")
-    internal val openSubtitlesKey = store.data.map { it[subtitleKey].orEmpty() }
-
-    internal suspend fun setOpenSubtitlesKey(value: String) {
-        val key = value.trim()
-        require(key.length <= 256 && key.all { it.code in 33..126 })
-        store.edit { if (key.isEmpty()) it.remove(subtitleKey) else it[subtitleKey] = key }
-    }
 
     val settings: Flow<AppSettings> = store.data.map(::decode)
     internal val recentSourceSearches: Flow<List<String>> = store.data.map { readRecentSourceSearches(it[recentSearchKey]) }

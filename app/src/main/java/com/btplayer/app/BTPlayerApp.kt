@@ -105,7 +105,7 @@ class AppContainer(context: Context) {
             val catalog = SourceCatalog(sourceRules, sourceNetwork, DataStoreSubscriptionPins(app), engineScope, mirrors) {
                 BuiltinRulesLoader.load(app.assets)
             }
-            val subtitles = SubtitleService(sourceNetwork, settings.openSubtitlesKey, catalog.activeRules,
+            val subtitles = SubtitleService(sourceNetwork, catalog.activeRules,
                 mirrors, subtitleCharsetHelper, storage.btSubtitleWrites) { key ->
                 when (key) {
                     is PlaybackMediaKey.Local -> storage.subtitleDirectory(key)
