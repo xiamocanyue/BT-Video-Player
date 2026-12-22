@@ -76,6 +76,8 @@ object EngineJvmChecks {
         }
         require(args.isEmpty()) { "Usage: EngineJvmChecks [--apk <apk>]" }
         val tests = listOf(
+            SubtitleServiceTest()::downloadedMinuteSrtReplaysFromOriginalBytes,
+            SubtitleServiceTest()::onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes,
             SubtitleServiceTest()::websiteSearchAndOfflineReplayPreserveOriginalEncoding,
             SubtitleServiceTest()::explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation,
             SubtitleServiceTest()::incompleteOnlineZipIsNotSavedEvenWhenTheFirstEpisodePlays,
@@ -141,6 +143,12 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::renamedZipUsesArchiveSelectionAndValidation,
             SubtitleCharsetTest()::archiveProbePreservesShortReadsAndOtherFailures,
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
+            SubtitleCharsetTest()::unnumberedSrtGetsIndicesOnlyInThePlaybackCopy,
+            SubtitleCharsetTest()::srtNumberingHandlesWholeSecondsAndKeepsExistingIndices,
+            SubtitleCharsetTest()::unnumberedSrtHandlesMixedTimestampPrecision,
+            SubtitleCharsetTest()::shortSrtTimestampsGainHoursBeforeNumbering,
+            SubtitleCharsetTest()::mixedHourSrtKeepsIndicesAndClockText,
+            SubtitleCharsetTest()::numberedSrtPadsShortFractionsWithoutRewritingDialogue,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::detectsOnlyCompleteIncreasingRangesWithDialogue,
             SubtitleCharsetTest()::webVttNotesAndStyleBlocksCannotSupplyCues,

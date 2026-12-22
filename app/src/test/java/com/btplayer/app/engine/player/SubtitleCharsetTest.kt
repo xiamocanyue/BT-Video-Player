@@ -108,6 +108,76 @@ class SubtitleCharsetTest {
         assertEquals(cue("Ƭβ"), helper.decode(byteArrayOf(-17, -69, -65) + bytes))
     }
 
+    fun unnumberedSrtGetsIndicesOnlyInThePlaybackCopy() = runBlocking {
+        val original = "00:00:00,000 --> 00:00:20,000\r\n出口 --> 右侧\r\n42\r\n" +
+            "00:00:20,000 --> 00:00:45,000\r\n7\r\n00:00:45,000 --> 00:03:40,000\r\n8"
+        val source = original.toByteArray(charset("GBK"))
+        val dir = Files.createTempDirectory("bt-srt-playback").toFile()
+        try {
+            val output = helper.convert(source.inputStream(), "test.SRT", dir, charset("GBK"))
+            val expected = "1\n00:00:00,000 --> 00:00:20,000\n出口 --> 右侧\n42\n\n" +
+                "2\n00:00:20,000 --> 00:00:45,000\n7\n\n3\n00:00:45,000 --> 00:03:40,000\n8"
+            assertEquals(expected, output.readText())
+            assertEquals(original, helper.decode(source, charset("GBK")))
+            assertEquals(expected, helper.playbackSrt(expected))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun srtNumberingHandlesWholeSecondsAndKeepsExistingIndices() {
+        val start = "00:00:01 --> 00:00:02\n<i>你好</i>\n\n"
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n<i>你好</i>\n\n"
+        val next = "00:00:02,000 --> 00:00:04,000\n再见"
+        assertEquals(first + "2\n" + next, helper.playbackSrt("\r\n" + start + next))
+        assertEquals(first + "2\n" + next, helper.playbackSrt(start + "2\n" + next))
+        val numbered = "27\r\n" + next.replace("\n", "\r\n")
+        assertEquals(numbered, helper.playbackSrt(numbered))
+        val malformed = "00:00:01,000 --> 00:72:00,000\ninvalid"
+        assertEquals(malformed, helper.playbackSrt(malformed))
+    }
+
+    fun unnumberedSrtHandlesMixedTimestampPrecision() {
+        val mixed = "00:00:00 --> 00:00:20,900\r\n混合 开始\r\n00:00:20.90 --> 00:00:35\r\n精确 切换\r\n" +
+            "00:00:36 --> 00:03:40.5\r\n混合 结束"
+        val expected = "1\n00:00:00,000 --> 00:00:20,900\n混合 开始\n\n" +
+            "2\n00:00:20,900 --> 00:00:35,000\n精确 切换\n\n3\n00:00:36,000 --> 00:03:40,500\n混合 结束"
+        assertEquals(expected, helper.playbackSrt(mixed))
+        assertEquals(expected, helper.playbackSrt(expected))
+    }
+
+    fun shortSrtTimestampsGainHoursBeforeNumbering() {
+        val raw = "00:00.000 --> 00:20,900\r\n站台入口\r\n00:20,90 --> 00:35.50\r\n候车大厅\r\n" +
+            "01:00,050 --> 03:40.5\r\n最后一站"
+        val expected = "1\n00:00:00,000 --> 00:00:20,900\n站台入口\n\n" +
+            "2\n00:00:20,900 --> 00:00:35,500\n候车大厅\n\n3\n00:01:00,050 --> 00:03:40,500\n最后一站"
+        assertEquals(expected, helper.playbackSrt(raw))
+        assertEquals(expected, helper.playbackSrt(expected))
+    }
+
+    fun mixedHourSrtKeepsIndicesAndClockText() {
+        val raw = "17\r\n00:00,000 --> 00:00:20,900 X1:20\r\n08:00 --> 12:00\r\n\r\n" +
+            "18\r\n00:00:20.9 --> 01:35,500\r\n时间 11:20.3 --> 12:00.5\r\n"
+        val expected = raw.replaceFirst("00:00,000", "00:00:00,000")
+            .replace("00:00:20.9 --> 01:35,500", "00:00:20,900 --> 00:01:35,500")
+        assertEquals(expected, helper.playbackSrt(raw))
+        for (line in listOf("60:00,000 --> 70:00,000", "00:01.000 --> 00:61.000", "01:02 --> 03:04,000",
+            "00:01,0000 --> 00:20,000", "00:01. --> 00:02.999")) {
+            assertEquals(line, helper.playbackSrt(line))
+        }
+    }
+
+    fun numberedSrtPadsShortFractionsWithoutRewritingDialogue() {
+        val line = "00:00:02,05 --> 00:00:20.9 X1:20 X2:100"
+        val file = "27\r\n$line\r\n<i>时间 00:00:02,05 --> 00:00:20.9</i>\r\n\r\n" +
+            "28\r\n00:00:20,90 --> 00:00:35\r\n下半场\r\n"
+        val expected = file.replaceFirst(line, "00:00:02,050 --> 00:00:20,900 X1:20 X2:100")
+            .replace("00:00:20,90 --> 00:00:35", "00:00:20,900 --> 00:00:35,000")
+        assertEquals(expected, helper.playbackSrt(file))
+        val invalid = "27\n00:00:02,0512 --> 00:00:20.9\n00:00:20,90 --> 00:00:72\n"
+        assertEquals(invalid, helper.playbackSrt(invalid))
+    }
+
     fun traditionalChineseAndManualOverrideUseOriginalBytes() {
         val big5 = charset("Big5")
         for (line in listOf("等等", "媽媽", "掌聲", "從前", "電影", "今天星期五", "請坐")) {

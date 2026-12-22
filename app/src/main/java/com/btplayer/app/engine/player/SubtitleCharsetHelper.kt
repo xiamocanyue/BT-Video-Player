@@ -36,6 +36,28 @@ internal enum class SubtitleEncoding(val label: String) {
 internal class SubtitleSource(val name: String, val bytes: ByteArray, val archiveEntries: List<String> = emptyList())
 internal class DecodedSubtitle(val text: String, val charset: Charset)
 
+// Accept the short mm:ss.fraction form used by some downloads, but not bare clock ranges in dialogue.
+private const val SRT_TIME = """(\d{1,3}:[0-5]\d:[0-5]\d|[0-5]\d:[0-5]\d(?=[,.]))(?:[,.](\d{1,3}))?"""
+private val srtTimingLine = Regex("""(?m)^[ \t]*$SRT_TIME[ \t]*-->[ \t]*$SRT_TIME([ \t]+.*)?$""")
+
+// libmpv treats ,90 as 90 milliseconds. A decimal fraction of .90 means 900 ms.
+private fun normalizeSrtTimes(text: String): String {
+    var copied = 0
+    var output: StringBuilder? = null
+    for (cue in srtTimingLine.findAll(text)) {
+        val (start, from, end, to, settings) = cue.destructured
+        if (start.length > 5 && end.length > 5 && from.length == 3 && to.length == 3) continue
+        val result = output ?: StringBuilder(text.length).also { output = it }
+        result.append(text, copied, cue.range.first)
+            .append(if (start.length == 5) "00:$start" else start).append(',').append(from.padEnd(3, '0'))
+            .append(" --> ")
+            .append(if (end.length == 5) "00:$end" else end).append(',').append(to.padEnd(3, '0'))
+            .append(settings)
+        copied = cue.range.last + 1
+    }
+    return output?.append(text, copied, text.length)?.toString() ?: text
+}
+
 class SubtitleCharsetHelper {
     suspend fun convert(
         input: InputStream,
@@ -62,7 +84,34 @@ class SubtitleCharsetHelper {
     // Some online SRTs start with an empty, whole-second cue. It breaks libmpv's format probe.
     internal fun playbackSrt(text: String): String {
         val body = text.replaceFirst(emptyLeadingCue, "")
-        return wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
+        val seconds = wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
+        val normalized = normalizeSrtTimes(seconds)
+        // libmpv may reject an SRT starting directly with a timestamp. Only repair that
+        // form, leaving numbered files, markup and the original source bytes untouched.
+        val lines = normalized.lineSequence().dropWhile { it.isBlank() }
+        val first = lines.firstOrNull() ?: return normalized
+        if (!srtTimingLine.matches(first.trim())) return normalized
+        return buildString(normalized.length) {
+            var number = 0
+            var afterBlank = true
+            var afterIndex = false
+            for (line in lines) {
+                if (isNotEmpty()) append('\n')
+                if ("-->" in line && srtTimingLine.matches(line.trim())) {
+                    number++
+                    if (!afterIndex) {
+                        if (!afterBlank) append('\n')
+                        append(number).append('\n')
+                    }
+                    append(line.trim())
+                } else {
+                    append(line)
+                }
+                // A number in the dialogue, even just before a timestamp, is still text.
+                afterIndex = afterBlank && line.trim().toIntOrNull() != null
+                afterBlank = line.isBlank()
+            }
+        }
     }
 
     /** Require subtitle cues before passing automatically discovered files to the player. */
