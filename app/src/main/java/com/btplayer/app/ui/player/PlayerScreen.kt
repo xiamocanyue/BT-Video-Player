@@ -57,6 +57,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -114,6 +115,7 @@ fun PlayerScreen(
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
     platformSubtitle: String?,
+    supportsSubtitleSync: Boolean,
     isPinnedToBookshelf: Boolean,
     isDownloadPausedWhileStreaming: Boolean,
     brightnessFraction: Float,
@@ -793,6 +795,7 @@ fun PlayerScreen(
     if (showSubtitleSheet) {
         ModalBottomSheet(
             onDismissRequest = { showSubtitleSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = palette.cardSurface,
         ) {
             Column(
@@ -883,24 +886,7 @@ fun PlayerScreen(
                 }
                 HorizontalDivider(color = palette.hairline)
 
-                // Delay +/- 0.5s
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "字幕延迟：${if (subtitleDelayMs >= 0) "+" else ""}${subtitleDelayMs / 1000.0}s",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = palette.inkPrimary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        FilterChipPill("-0.5s", selected = false, onClick = { onSubtitleDelayChange(subtitleDelayMs - 500L) })
-                        FilterChipPill("重置", selected = subtitleDelayMs == 0L, onClick = { onSubtitleDelayChange(0L) })
-                        FilterChipPill("+0.5s", selected = false, onClick = { onSubtitleDelayChange(subtitleDelayMs + 500L) })
-                    }
-                }
+                SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
 
                 // Scale slider
                 Column {

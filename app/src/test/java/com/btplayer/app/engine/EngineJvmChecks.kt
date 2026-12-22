@@ -59,6 +59,9 @@ import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPast
 import com.btplayer.app.ui.player.subtitleLabelsDisambiguateLanguageAndMissingMetadata
 import com.btplayer.app.ui.player.subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
+import com.btplayer.app.ui.player.preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds
+import com.btplayer.app.ui.player.platformSyncRequiresASelectedAppTimedTrack
+import com.btplayer.app.ui.player.subtitleNudgesPreservePrecisionAndStopAtBothLimits
 import java.io.File
 
 /** Standalone JVM suite so engine tests can run without changing the app's Gradle dependencies. */
@@ -225,6 +228,9 @@ object EngineJvmChecks {
             ::subtitleLabelsDisambiguateLanguageAndMissingMetadata,
             ::subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
+            ::preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds,
+            ::platformSyncRequiresASelectedAppTimedTrack,
+            ::subtitleNudgesPreservePrecisionAndStopAtBothLimits,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,
             HashNormalizerTest()::capsUniqueHintsAfterValidation,
