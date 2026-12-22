@@ -213,6 +213,32 @@ class PlaybackPieceWindowTest {
         check(deadlines.isEmpty())
     }
 
+    fun playbackTakesOverBeforePreviewRevocationRechecksDemand() {
+        val scheduler = PieceScheduler(MIB)
+        val deadlines = mutableSetOf<Int>()
+        fun apply() {
+            scheduler.apply(true, false, { false }, { _, _, _ -> }, { piece, delay ->
+                if (delay == null) deadlines.remove(piece) else deadlines.add(piece)
+            })
+        }
+        scheduler.registerPreview(1L, null, Long.MAX_VALUE)
+        scheduler.planPreview(1L, mapOf(90 to MIB))
+        apply()
+        check(scheduler.hasMissingDemand && 90 in deadlines)
+        var revocations = 0
+        scheduler.openPlayback(2L, 0, 100, emptyList()) {
+            revocations++
+            scheduler.closeRef(1L)
+            apply()
+            check(90 !in deadlines)
+            check(scheduler.hasPlaybackSession)
+        }
+        assertEquals(1, revocations)
+        scheduler.closeRef(2L)
+        apply()
+        check(!scheduler.hasPlaybackSession && !scheduler.hasMissingDemand)
+    }
+
     fun playbackIgnoresPreviewReadsAndRollingPlansUntilTheLastSessionCloses() {
         val scheduler = PieceScheduler(MIB)
         val deadlines = mutableMapOf<Int, Int>()
