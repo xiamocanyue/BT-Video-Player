@@ -60,8 +60,13 @@
 - **线一：番号磁力源（`R-SRC-07` + `R-BRW-05`）**
   - **内置聚合规则**：只保留对番号命中高且 OkHttp 实测能直接出结果的源（如 `U3C3`、`Sukebei`、`TorrentKitty` + 接入 `JavBus` 磁力接口 / `OneJAV` 等实测可用源）；
   - **浏览器直达 + 嗅探增强**：挂 Cloudflare 盾或靠详情页哈希的站（如 `BT4G`、`BTDig`、`JavDB`）**不硬塞 OkHttp 聚合**，放在内置浏览器直达，并给 `BrowserLinks.kt` 嗅探器补上 `/magnet/<40位十六进制哈希>` 与详情页裸哈希识别（解决 BT4G 搜出结果但嗅探 0 条的问题）。
-- **线二：番号资料源 `media`（`R-SRC-08`，合并原 `P2-27`）**
-  - 采用**多源级联兜底**（优先无强盾的 **`DMM / FANZA`、`Jav321`、`JavBus` 多镜像**，备选 **`JavDB` 镜像**），解决「搜出磁力但结果页顶部没有封面、标题、演员、发行日期」的问题。
+- **线二：番号资料源 `media` 与作品详情增强（`R-SRC-08` + `R-SRC-09`，合并原 `P2-27`）**
+  - **多源级联兜底（`R-SRC-08`）**：优先无强盾的 **`DMM / FANZA`、`Jav321`、`JavBus` 多镜像**，备选 **`JavDB` 镜像**，解决「搜出磁力但结果页顶部没有封面、标题、演员、发行日期」的问题。
+  - **资料字段与交互扩充（`R-SRC-09`）**：
+    - 在 `MediaDetail` 与 `MediaHeader` 中补齐：**片商 / 厂牌、系列、题材标签（Tags）、片长、官方剧照预览图（Sample Images）**；
+    - **官方剧照预览图**：从 DMM / JavBus / JavDB / Jav321 等资料站提取官方宣传截帧（通常 6–20 张），列表以横向缩略图条展示（复用 Coil 带代理/DoH/动态 `Referer` 客户端），点击弹窗看高清大图，无剧照作品（部分老片/FC2）自动隐藏该区块；与首页唯一 BT 预览入口互补；
+    - **字段可点击反查**：演员（带 `actorKey` 进演员作品页，纯文本 `actorNames` 点击直接触发搜索）、题材标签（默认折叠一行可展开）、片商、系列均支持点击反查同类作品；
+    - **搜索展示分流**：搜演员/关键词先展示轻量封面墙（`DiscoverFeedItem`：封面/标题/番号/来源），点进封面后拉完整 `MediaDetail`；直接搜具体番号一步直达详情页。
 - **开源实现参考**：
   - `ovnrain/javbus-api`：参考 JavBus 多镜像切换、`age=verified` Cookie 及 `ajax/uncledatoolsbyajax.php`（带 `gid`/`uc`/`img` 与 `Referer`）磁力请求构造；
   - `metatube-community/metatube-sdk-go`、`Yuukiy/JavSP`、`sqzw-x/mdcx`：参考 30+ 资料站选择器、番号规范化（普通番号/FC2/素人/无码）与防反爬 Header。
