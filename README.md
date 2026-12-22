@@ -2,15 +2,15 @@
 
 一款面向 Android 手机的**番号磁力搜索 + BT 下载 + 播放器（含 BT 边下边播）一体化应用**（无自建服务端依赖），基于 **Kotlin + Jetpack Compose (Material 3) + libtorrent4j + libmpv JNI** 构建。
 
-> 支持 Android 10 及以上的 arm64-v8a 手机。P2-32 下载调度与智能预览已完成编码打包并覆盖安装，待真机对照验收，详见 [PHASE2_WORK.md](PHASE2_WORK.md#p2-32) 与 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md)。
+> 支持 Android 10 及以上的 arm64-v8a 手机。当前任务进度与真机待办见 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md)。
 
 ## 核心功能
 
-- **磁力搜索与直达磁力站**　支持聚合搜索（内置 10 条规则，按哈希去重、分页、筛选与排序、按原文搜磁力）与**内置 17 个分类磁力网站直达搜索**（综合磁力 / 动漫影视 / 番号资料 / 通用网页），一键直开内置浏览器并自动嗅探磁力与 `.torrent` 链接，支持手动过盾、单条操作与多条并行批量解析。内置浏览器使用独立 WebView 会话，兼容常见 VPN Fake-IP（`198.18.0.0/15`）并严格拦截本地/内网 SSRF 地址。
+- **磁力搜索与直达磁力站**　支持聚合搜索（内置 10 条规则，按哈希去重、分页、筛选与排序、按原文搜磁力；Android 默认 VPN 环境下支持受限 Fake-IP 解析）与**内置 17 个分类磁力网站直达搜索**（综合磁力 / 动漫影视 / 番号资料 / 通用网页），搜索框输入网址/域名可直开，跳转内置浏览器时分离目标网址与原始关键词，自动嗅探磁力与 `.torrent` 链接，支持手动过盾、单条操作与多条并行批量解析。内置浏览器使用独立 WebView 会话，兼容常见 VPN Fake-IP（`198.18.0.0/15`）并严格拦截本地/内网 SSRF 地址。
 - **并行批量解析与下载**　支持磁力、裸哈希、名称+磁力混排文本与本地 `.torrent` 导入，多条磁力 4 路并行解析，逐项展示详情诊断与可选文件树；已完成文件可导出至 `Download/BTPlayer/`，图片可存到 `Pictures/BTPlayer/`。
-- **智能 10 帧预览（P2-32）**　基于容器真实关键帧索引（支持 MP4 双时间基与前置空编辑 `elst`、MKV/WebM 保守回退）规划下载分片，滚动维护少量缺图目标；采用每槽独立状态机按就绪顺序出图，缺片槽短时让行、到片后在固定十格原位自动补图，并实时持久化 `partial` 缓存清单。临时试看默认预算 32 MiB，已加入下载或主动放宽预算时不限。
-- **双轨边下边播与带宽协调（P2-32）**　同时维护视频（含前置关键帧）与当前音轨的独立时间窗口预读，互不挤占且不提权双轨之间的空隙片；普通缺片保持 `BUFFERING` 与当前 `SurfaceView`，禁止缺片降级系统播放器，数据到达后自动续播。支持按「磁盘可连续播放时长」动态协调其他运行中后台任务的单任务下载限速（设置页提供独立开关，暂停/退出后自动还原原限速）。
-- **播放体验与分片诊断**　支持 BT 边下边播与已完成文件本地直读、避开缺音频段的已缓存吸附进度条、手势快进、倍速、画面比例、内封与外挂字幕；缓冲时展示真实缺片轨道与等待秒数、磁盘可连续播放秒数以及统一 `MB/s` 两位小数速率，并提供分片级队列与节点可用性诊断报告。
+- **智能 10 帧预览（P2-32）**　基于容器真实关键帧索引（支持大体积 MP4 尾部 `moov`、双时间基与前置空编辑 `elst`、MKV/WebM 保守回退）规划下载分片，滚动维护少量缺图目标；采用每槽独立状态机按就绪顺序出图，单帧解码失败时保留其余已成功画面并仅重试失败位置，缺片槽短时让行、到片后在固定十格原位自动补图，并实时持久化 `partial` 缓存清单。临时试看默认预算 32 MiB，已加入下载或主动放宽预算时不限。
+- **双轨边下边播与带宽协调（P2-32）**　同时维护视频（含前置关键帧）与当前音轨的独立时间窗口预读，阻塞播放分片保留立即下载期限，互不挤占且不提权双轨之间的空隙片；普通缺片与快进缓冲保持 `BUFFERING`、播放意图与当前 `SurfaceView`，禁止缺片降级系统播放器，数据到达后自动续播。支持按「磁盘可连续播放时长」动态协调其他运行中后台任务的单任务下载限速（设置页提供独立开关，暂停/退出后自动还原原限速）。
+- **播放体验与分片诊断**　支持 BT 边下边播与已完成文件本地直读、避开缺音频段的已缓存吸附进度条、手势快进、倍速、固定适应（FIT）画面模式、内封与外挂字幕（字幕入口位于右下角倍速旁）；缓冲时展示真实缺片轨道与等待秒数、磁盘可连续播放秒数以及统一 `MB/s` 两位小数速率，并提供分片级队列与节点可用性诊断报告。
 - **管理**　首页、搜索、历史、设置四个入口。清理下载文件保留历史和恢复入口，历史可单独删除。支持深浅主题与强调色切换、隐私保护开关与脱敏诊断日志导出。
 
 ---
@@ -47,9 +47,12 @@ app/src/main/
 
 ## 项目文档
 
+> **协作同步要求**：每次开始开发、排查问题、修改文档或提交前，**若 Git 远端存在更新，必须先自动执行 `git pull` 同步最新代码**，再基于最新 `main` 工作，避免在过期分支上重复开发或产生合并冲突。
+
 - [架构、工程约束与协作规则](DESIGN.md)
-- Phase 1 已验收，保留[回归路径与暂缓项](PHASE1_PLAN.md)和[技术风险记录](PHASE1_WORK.md)。
-- Phase 2 的[计划与状态](PHASE2_PLAN.md)、[未结项与交接](PHASE2_WORK.md)和[P2-32 实施与验收说明](PHASE2_DOWNLOAD_PREVIEW_FIX.md)。
+- [全局待办看板（PLAN）](PLAN.md)
+- [当前活跃交接（HANDOFF）](HANDOFF.md)
+- [历史归档文档](docs/archive/)（Phase 1 / Phase 2 旧计划与记录、P2-32 专项详情、2026-12-22 原始需求分析）
 
 ---
 
@@ -75,7 +78,7 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 & "$env:ANDROID_HOME\build-tools\35.0.0\apksigner.bat" verify --verbose $apk
 ```
 
-离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [PHASE2_DOWNLOAD_PREVIEW_FIX.md](PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
+离线环境若存在 `build/p231-offline.gradle` 与 `D:\BtChecks1212`，可配合 `EngineJvmChecks` 执行全量 184 项 JVM 回归与 APK 规则资产一致性检查（详见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md#构建与交付)）。
 
 ## BT 同名字幕
 
@@ -144,7 +147,7 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 - [Subtitles.website](https://www.subtitles.website/docs/) 无需密钥，使用访客额度，每天 10 次 API 请求，按 UTC 零点重置。搜索和下载都会发送请求。
 - OpenSubtitles 需要 API Key。登录 [API Consumers](https://www.opensubtitles.com/en/consumers)，选择已注册的应用或注册应用，将 API Key 粘贴到应用内并保存。清除密钥即可停用。[官方说明](https://blog.opensubtitles.com/opensubtitles/how-to-build-a-movie-subtitle-finder-cli-with-python-and-the-opensubtitles-api)中免费接口的每个 IP 每秒 5 次请求和每日下载额度分别计算。本应用未登录字幕账号，使用匿名下载额度。
-- 可在「源规则与域名」中启用 [字幕订阅规则](PHASE2_WORK.md#在线字幕搜索与下载)。
+- 可在「源规则与域名」中启用 [字幕订阅规则](docs/archive/PHASE2_WORK.md#在线字幕搜索与下载)。
 
 支持 SRT、VTT、ASS、SSA 和 ZIP，系统播放器回退模式仅支持 SRT。下载体小于 8 MiB，单文件最多 4 MiB，ZIP 最多 128 项、解压总量最多 16 MiB。不支持 RAR、7z。
 

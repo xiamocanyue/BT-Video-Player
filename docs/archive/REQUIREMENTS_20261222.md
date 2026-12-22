@@ -64,6 +64,11 @@
 - **R-SUB-03（未搜到时展示实际搜索词与重搜兜底）**：
   - 搜索完成若无结果，**明确显示刚才搜索了什么关键词**，并提供输入框/备选建议词（如去分辨率/压制组/尾缀、番号标准与无横杠格式）让用户直接修改并重新搜索；
   - 给出简明的降级提示（检查网络/代理或配置 OpenSubtitles Key）。
+- **R-SUB-04（接入面向中文/番号的免 Key 字幕源）**：
+  - 现状：`Subtitles.website` 与 `OpenSubtitles` 偏电影/剧集，对番号字幕覆盖率极低；
+  - 方向：调研并评估参考开源方案（如 `Vector341/xunlei-subtitle`、`weaming/thunder-subtitle`、`drunkleee/Emby.Subtitle.ThunderCat`、`736368217/PotplayerJavChineseSubs_subtitlecat`），优先评估免 API Key 的**迅雷公开字幕接口**（`api-shoulei-ssl.xunlei.com/oracle/subtitle`）与 **SubtitleCat**（及伪射手等可选源）；
+  - **2026-12-22 实测**：迅雷字幕接口自 2018 年起已在 GitHub 开源项目中长期被调用，当前仍免 Key 可用；请求 `name=dass797` 返回 `HTTP 200`（`result=ok`），命中 `DASS-797-zh.srt`（网友上传，时长 `8334000 ms`），对应 CDN 直链 `subtitle.v.geilijiasu.com` 亦返回 `HTTP 200 OK`；
+  - 注意：非官方接口/网页源存在限流、变动与反爬风险（且部分结果 `languages` 为空数组，需结合文件名如 `-zh` 判断语言），需注意字幕下载直链跨域（`api-shoulei-ssl.xunlei.com` → `subtitle.v.geilijiasu.com`）与同源校验策略配合。
 
 ---
 

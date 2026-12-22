@@ -1,8 +1,10 @@
 # BT Player — 总体设计与改进计划
 
-> 本文保留产品决策、工程约束与协作规则。阶段进度见 [Phase 1](PHASE1_PLAN.md) 和 [Phase 2](PHASE2_PLAN.md)。
+> 本文保留产品决策、工程约束与协作规则。当前待办看板见 [PLAN.md](PLAN.md)，活跃交接见 [HANDOFF.md](HANDOFF.md)，历史文档见 [docs/archive/](docs/archive/)。
 >
-> 新会话或压缩上下文后，先读本文，再读当前阶段的计划、[工作记录](PHASE2_WORK.md)及[专项复测清单](PHASE2_DOWNLOAD_PREVIEW_FIX.md)。
+> 新会话或压缩上下文后，只需读 `DESIGN.md`、`PLAN.md`、`HANDOFF.md` 三份活文档。
+>
+> **强制 Git 同步规则（多人/多 Agent 必守）**：每次开始开发、排查问题、更新文档或提交代码前，**必须先检查 Git 远端状态；如果 `origin/main` 有更新，必须自动执行 `git pull` 同步最新代码**，基于最新提交开展工作。
 
 ---
 
@@ -14,7 +16,7 @@
 * **建议包名**：`com.btplayer.app`
 * **目标平台**：Android 手机（`minSdk = 29` / Android 10+，当前研发与侧载基线 `targetSdk = 35`；若后续上架 Google Play，发布路线单列 `targetSdk >= 36` 验收），竖屏为主、播放页支持横竖屏切换；暂不适配电视，平板留待后续。
 * **部署形态**：**零自建后端服务器、已下载内容完全离线可用**（BT 传输、规则订阅、番号 / 演员搜索、作品资料与在线字幕仍需联网）。
-* **核心定位**：“番号磁力搜索 + 书架式 BT 下载库 + 播放器（含 BT 边下边播）+ 磁力抽帧预览”一体化安卓端（用户 12-11 定位；不做网站在线播放、每日更新 / 榜单与关注演员，见 PHASE2_PLAN.md §0.1）。
+* **核心定位**：“番号磁力搜索 + 书架式 BT 下载库 + 播放器（含 BT 边下边播）+ 磁力抽帧预览”一体化安卓端（用户 12-11 定位；不做网站在线播放、每日更新 / 榜单与关注演员，详见 `docs/archive/PHASE2_PLAN.md` §0）。
 * **核心技术栈**：
   * UI：Kotlin + Jetpack Compose (Material 3) + Navigation Compose + Coil（封面/缩略图异步加载与磁盘缓存）
   * BT 核心：`org.libtorrent4j:libtorrent4j:2.1.0-39` + `arm64`/`x86_64` 原生包（单进程 `TorrentCoordinator` 统一所有权，运行于 `ForegroundService`）
@@ -67,8 +69,8 @@
 
 ### 5. 分阶段实施路线
 
-* **Phase 1** 已验收 BT 解析与下载、边下边播、渐进预览、存储清理与冷启动恢复。详见[核心回归路径](PHASE1_PLAN.md)。
-* **Phase 2** 当前批次与待验收项见 [Phase 2 计划](PHASE2_PLAN.md)。
+* **Phase 1** 已验收 BT 解析与下载、边下边播、渐进预览、存储清理与冷启动恢复。详见[核心回归路径](docs/archive/PHASE1_PLAN.md)。
+* **Phase 2** 当前活跃任务见 [PLAN.md](PLAN.md)，历史批次记录见 [docs/archive/PHASE2_PLAN.md](docs/archive/PHASE2_PLAN.md)。
 * **Phase 3（历史、分享生态与发布打磨）**
   * 观看历史（BT / 本地）续播打磨
   * 紧凑短磁力/口令二维码海报分享与多入口接收（`FileProvider` 只读分享、聊天压缩复扫验证、分享返回停留在原页）
@@ -179,7 +181,7 @@ flowchart TD
 * `org.libtorrent4j:libtorrent4j:2.1.0-39` + `libtorrent4j-android-arm64:2.1.0-39` + `libtorrent4j-android-x86_64:2.1.0-39`
 * 播放候选：`io.github.midasvo:libmpv:1.2.0`（其 `libmpv.so` 动态依赖同包内的 `libavcodec.so` / `libavformat.so` / `libavutil.so` / `libswscale.so` / `libc++_shared.so`；**注意**：该 AAR 未附头文件/Prefab，且发布方声明其原生制品为 **GPL-3.0-or-later**，分发前必须核对许可证兼容性）。
 
-> Day 1–3 的执行动作与硬性验收门禁见 [PHASE1_PLAN.md](PHASE1_PLAN.md) §2。
+> Day 1–3 的执行动作与硬性验收门禁见 [docs/archive/PHASE1_PLAN.md](docs/archive/PHASE1_PLAN.md) §2。
 
 **16 MiB Piece 读回缓冲池硬约束**：
 * 进程级 **最多 2 个不同 Piece 的读回槽，总应用自有缓冲池上限 32 MiB**（播放优先，预览最多占 1 槽）。
@@ -244,7 +246,7 @@ flowchart TD
 
 ### 1. 当前进度
 
-本轮由用户指定 Gemini 负责 [P2-32 下载调度与智能预览](PHASE2_DOWNLOAD_PREVIEW_FIX.md) 全部六项。状态见 [Phase 2 计划](PHASE2_PLAN.md)，实施断点见[工作记录](PHASE2_WORK.md#p2-32)。
+当前统一维护在根目录 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md)；历史 P2-32 实施详情见 [docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md](docs/archive/PHASE2_DOWNLOAD_PREVIEW_FIX.md)，旧阶段计划与工作记录已归档至 [docs/archive/](docs/archive/)。
 
 ### 2. 必须长期记住的用户偏好与硬性约定
 1. **分工方式**：**Codex (`gpt-6.2-sol`, `reasoningEffort=high`)** 负责后端引擎、原生 C/C++ 与底层存储/网络逻辑；**Antigravity** 负责前端 UI/ViewModel/Activity、进度调控、文档同步、资源处理与 APK 构建交付校验。**注意：当前用户 Codex 额度偏紧，每次下发 Codex 任务需精炼集中；若任一方额度耗尽，立刻暂停，把精确断点写在当前阶段 WORK 文件对应条目下，并更新当前阶段 PLAN 的「当前断点」（见本部分 §3 第 8 条）。**
@@ -271,19 +273,17 @@ flowchart TD
 
 ### 3. 三方协作与审查规则（各阶段通用）
 
-P2-32 的引擎、UI、测试与交付由 Gemini 统一执行。其他批次按各阶段计划分工。
-
-1. **文件分工**：每个阶段两份文件。`PHASEn_PLAN.md` 是条目的唯一事实来源（内容、负责人、依赖、状态、当前断点、验收标准）；`PHASEn_WORK.md` 放该阶段的全部三方往来（实现留言、审查意见、回复、断点、测速记录与日志分析），按条目分节，**三方审查只在各阶段的 WORK 文件里进行**。本文件只放跨阶段长期有效的设计、约定与路线。
-2. **角色**：Codex = 引擎/原生/存储/网络实现；Antigravity = UI/ViewModel/设置/文档/打包交付；Claude = 计划与代码审查（每批合入前审 diff），经用户同意后可分担小的引擎改动以节省 Codex 额度。
-3. **状态流转**：`待评审` → `已同意` → `进行中` → `待审查` → `待真机` → `完成`；决定不做的标 `搁置` 并写原因；需要用户决定的标 `待用户`。条目到「完成」后，从该阶段的 PLAN 和 WORK 里都删除（历史查 git）。
-4. **留言格式**：写在该阶段 WORK 文件对应条目的小节下，例如 `> [审查·Claude 12-09] …`、`> [回复·Antigravity 12-09] …`、`> [实现·Codex 12-09] 改了哪些文件 / 怎么验证 / 结果`。不删别人的留言；结论变了就追加一条；状态变化同步改 PLAN 里的状态列。
+1. **强制远端同步（自动 Pull）**：所有协作者与 AI Agent 在**每次开始新任务、排查 Bug、修改文档、构建或提交前，必须先检查 Git 远端更新；若 `origin/main` 有新提交，必须自动 `git pull` 拉取最新代码**，再基于最新基线开发，禁止在陈旧本地代码上直接改动或强推。
+2. **文件分工**：根目录只保留 4 份活文档——[README.md](README.md)（功能与构建）、[DESIGN.md](DESIGN.md)（长期架构与协作红线）、[PLAN.md](PLAN.md)（唯一待办看板，验收通过即删）、[HANDOFF.md](HANDOFF.md)（当前活跃交接与断点，覆盖更新）。历史阶段文件统一归档在 [docs/archive/](docs/archive/)，不再追加。
+3. **角色**：Codex = 引擎/原生/存储/网络实现；Antigravity = UI/ViewModel/设置/文档/打包交付；Claude = 计划与代码审查（每批合入前审 diff），经用户同意后可分担小的引擎改动以节省 Codex 额度。
+4. **状态流转**：`待开发/待排查` → `进行中` → `已合入 main · 待真机验收` → 真机验收后从 [PLAN.md](PLAN.md) 与 [HANDOFF.md](HANDOFF.md) 删除（历史查 git commit / PR）。决定不做的标 `搁置` 并写原因；需要用户决定的标 `待用户`。
 5. **硬规则**：只改 `app/` 正式源码，不碰 `build/m2-isolated-gfffrx8y/` 副本；每批结束必须编译通过并写明验证方式；标【待验证】的改动必须带开关或回退路径。
-6. **文件归属**　Phase 2 见 [PHASE2_PLAN.md](PHASE2_PLAN.md) §1.1。Phase 1 分工如下。
+6. **文件归属**：
    - Codex：`engine/**`、`app/src/main/cpp/**`、`Android.mk`。
    - Antigravity：`ui/**`、`PlayerActivity`、设置仓库（AppSettingsStore）、文档、gradle、打包。
-   - 共享契约（`domain/**`、`core/model/**`）：谁改谁在条目下留言写明新增了什么字段，另一方再接。
-7. **每批流程**：两边都标「待审查」后，用户叫 Claude 审 diff，意见写在 WORK 对应条目下；修完后 Antigravity 编译、打 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk`；用户真机验收 → 「完成」。
-8. **额度规则**：任一方额度耗尽，立刻停手，在 WORK 里正在做的条目下写明断点（改到哪个文件、哪一步、是否能编译），并更新该阶段 PLAN 的「当前断点」。
+   - 共享契约（`domain/**`、`core/model/**`）：谁改谁在 [HANDOFF.md](HANDOFF.md) 或 PR 描述中写明新增/变更字段，另一方再接。
+7. **每批流程**：改动合入 `main` 后，先拉取最新代码编译、打 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk`；用户真机验收通过后再清理看板条目。
+8. **额度规则**：任一方额度耗尽，立刻停手，在 [HANDOFF.md](HANDOFF.md) 写明精确断点（改到哪个文件、哪一步、是否能编译），并同步 [PLAN.md](PLAN.md) 状态。
 
 ### 4. 可续接的会话
 
@@ -293,5 +293,5 @@ P2-32 的引擎、UI、测试与交付由 Gemini 统一执行。其他批次按�
 ### 5. 跨阶段路线（v7 之后）与 v8 搁置
 1. v7 全部真机通过后：打最终 APK 到 `D:\Antifravity_download\BTPlayer-debug.apk` 并推送 GitHub。
 2. MP4 关键帧定位与音视频分片映射、MKV Cues 可用时的采样定位已纳入 P2-32。
-3. **Phase 2** 制作计划、分工与验收清单见 [PHASE2_PLAN.md](PHASE2_PLAN.md)。批次 1 包括规则引擎、搜索与下载预览改进。批次 2 为在线字幕（OpenSubtitles 官方 API + 规则型字幕源，压缩包只支持 zip，给本地与 BT 播放用）。批次 3 收尾（书架补封面可选等）。
+3. **Phase 2** 当前活跃项见 [PLAN.md](PLAN.md)，历史阶段明细见 [docs/archive/PHASE2_PLAN.md](docs/archive/PHASE2_PLAN.md)。
 4. **搁置到 v8**（收益低或需单独评估）：B7 本地服务端口恢复、B11 mpv closed 标志、B13 R8 keep 规则、M6 Tracker 列表更新器、M8 备用 DHT 引导节点、libmpv 预览解码 PoC、Android 14+ 用户发起的数据传输作业。
