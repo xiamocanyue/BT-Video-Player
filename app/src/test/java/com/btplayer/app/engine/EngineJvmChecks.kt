@@ -52,6 +52,7 @@ import com.btplayer.app.engine.preview.previewSlotYieldRetryCapIndependentAndFix
 import com.btplayer.app.engine.preview.previewDecoderFailuresRetryOnlyMissingSlots
 import com.btplayer.app.engine.preview.restoredSamplesSkipDownloadsAndDuplicateFrames
 import com.btplayer.app.engine.bt.TrackerTiersTest
+import com.btplayer.app.engine.bt.TorrentCardStateTest
 import com.btplayer.app.engine.preview.PreviewBlockCacheTest
 import com.btplayer.app.engine.preview.PreviewFrameCacheTest
 import com.btplayer.app.engine.preview.splitPreviewSamplingPreservesPreviousOutput
@@ -241,6 +242,8 @@ object EngineJvmChecks {
             PlaybackPieceWindowTest()::rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll,
             BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,
             BandwidthAndDiagnosticsTest()::diagnosticsNeverFabricatePeerAvailabilityAndKeepBackgroundIsolated,
+            TorrentCardStateTest()::publishesFirstRecordsBeforeSelectionsAreRestored,
+            TorrentCardStateTest()::retainsSelectedRecordsOnlyWhileTheyExist,
             PiecePoolTest()::recyclesOnlyEvictedMatchingIdleBuffer,
             SearchRuleExtensionTest()::postBodiesAndPagingAreBounded,
             SearchRuleExtensionTest()::xmlAndRssPreserveFieldStructure,
