@@ -241,6 +241,8 @@ object EngineJvmChecks {
             PlaybackPieceWindowTest()::dualTrackSampleBKeepsVideo336AndAudio477WithoutPromotingGap,
             PlaybackPieceWindowTest()::rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll,
             BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,
+            BandwidthAndDiagnosticsTest()::relaxingPlaybackRestoresIntermediateLimitsBeforeDroppingTheOverride,
+            BandwidthAndDiagnosticsTest()::resumeRequestKeepsTheOriginalLimitAcrossLateCallbacks,
             BandwidthAndDiagnosticsTest()::diagnosticsNeverFabricatePeerAvailabilityAndKeepBackgroundIsolated,
             PiecePoolTest()::recyclesOnlyEvictedMatchingIdleBuffer,
             SearchRuleExtensionTest()::postBodiesAndPagingAreBounded,

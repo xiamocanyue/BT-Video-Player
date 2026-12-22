@@ -2756,7 +2756,10 @@ class TorrentCoordinator internal constructor(
                 task.record.userRunIntent == UserRunIntent.RUN && !task.downloadFinished()
             ) runCatching { task.handle.sampleResumePeers() }.getOrDefault(emptyList()) else emptyList()
             task.peerSampleMs = if (peers.isEmpty()) 0L else time()
-            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush, peers)
+            native.saveResumeData(
+                task.handle, resumeStore.maxPayloadBytes(task.identity), flush, peers,
+                bandwidthCoordinator.activeOverride(task.record.torrentId),
+            )
             task.resumePending = true
             task.snapshotPendingBytes = task.fileProgress.sum()
             task.lastSnapshotRequestMs = SystemClock.elapsedRealtime()

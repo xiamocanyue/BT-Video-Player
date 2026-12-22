@@ -150,7 +150,12 @@ internal class NativeTorrentSession(
     private val manager = SessionManager()
     private val incomingConnectionCount = AtomicLong()
     private val pendingPieceFinished = ConcurrentHashMap.newKeySet<Long>()
-    private class ResumeRequest(val limit: Int, val peers: List<TcpEndpoint>)
+    private class ResumeRequest(
+        val limit: Int,
+        val peers: List<TcpEndpoint>,
+        val throttle: BandwidthCoordinator.TemporaryLimit?,
+    )
+
     private val resumeRequests = ConcurrentHashMap<Long, ResumeRequest>()
     // Private handles with 2+ trackers. Parallel tracker announces stay on unless this set is non-empty.
     private val sequentialAnnounceHandles = mutableSetOf<Long>()
@@ -196,6 +201,8 @@ internal class NativeTorrentSession(
                     if (!params.hasResumePieces()) return@runCatching null
                     // Replace libtorrent's unfiltered peer pool, including on private snapshots.
                     params.peers(request.peers)
+                    // Update only the snapshot. The live handle must stay throttled during playback.
+                    request.throttle?.let { params.downloadLimit = it.originalOrCurrent(params.downloadLimit) }
                     val buffer = libtorrent.write_resume_data_buf_ex(params.swig())
                     try {
                         if (buffer.size !in 1..limit) {
@@ -340,9 +347,15 @@ internal class NativeTorrentSession(
         }
     }
 
-    fun saveResumeData(handle: TorrentHandle, maxPayloadBytes: Int, flush: Boolean, peers: List<TcpEndpoint>) {
+    fun saveResumeData(
+        handle: TorrentHandle,
+        maxPayloadBytes: Int,
+        flush: Boolean,
+        peers: List<TcpEndpoint>,
+        throttle: BandwidthCoordinator.TemporaryLimit?,
+    ) {
         val id = handle.swig().id()
-        resumeRequests[id] = ResumeRequest(maxPayloadBytes, peers)
+        resumeRequests[id] = ResumeRequest(maxPayloadBytes, peers, throttle)
         try {
             if (flush) handle.saveResumeData(TorrentHandle.FLUSH_DISK_CACHE) else handle.saveResumeData()
         } catch (error: Exception) {
