@@ -45,19 +45,11 @@ internal class RuleEngine(
                 else field(document.root, selector).asBoolean() == true
             } ?: (endpoint.pageSize?.let { rows.size >= it } == true)
             when {
-                RuleKind.SUBTITLE in rule.kinds -> RuleListExtraction(
-                    FeedPage(emptyList(), hasMore = hasMore),
-                    subtitles = rows.mapNotNull { row ->
-                        fun value(name: String) = field(row, list.fields[name])
-                        val title = value("title")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-                        val path = value("downloadUrl") ?: return@mapNotNull null
-                        val target = resourceUrl(rule, url, path, sameSource = true)
-                            ?.takeIf { sameOrigin(it, url) } ?: return@mapNotNull null
-                        SubtitleCandidate(rule.sourceId, target.toString(), title.take(200),
-                            value("language")?.take(24), value("format")?.take(12),
-                            value("downloads")?.toLongOrNull()?.takeIf { it >= 0 })
-                    },
-                )
+                RuleKind.SUBTITLE in rule.kinds -> {
+                    val subtitles = rows.mapNotNull { subtitle(rule, list, it, url) }
+                    checkRule(rows.isEmpty() || subtitles.isNotEmpty(), "字幕列表中没有有效的标题和下载地址，请检查规则或更换字幕源")
+                    RuleListExtraction(FeedPage(emptyList(), hasMore = hasMore), subtitles = subtitles)
+                }
                 endpointName == "actorSearch" -> RuleListExtraction(
                     FeedPage(emptyList(), hasMore = hasMore, actors = rows.mapNotNull { actor(rule, list, it, url) }),
                 )
@@ -224,6 +216,17 @@ internal class RuleEngine(
 
     private fun primaryDocument(input: String, rule: RuleV1, url: HttpUrl): RuleDocument =
         RuleDocument.parse(input, url, rule.endpoints["detail"]?.format ?: RuleFormat.HTML)
+
+    private fun RuleReader.subtitle(rule: RuleV1, list: RuleList, node: RuleNode, url: HttpUrl): SubtitleCandidate? {
+        fun text(name: String) = field(node, list.fields[name], textOnly = true)
+        val title = text("title")?.takeIf { it.isNotBlank() } ?: return null
+        // A fragment alone points back to the listing. It also cannot distinguish two HTTP downloads.
+        val path = text("downloadUrl")?.substringBefore('#')?.takeIf { it.isNotBlank() } ?: return null
+        val target = resourceUrl(rule, url, path, sameSource = true)?.takeIf { sameOrigin(it, url) } ?: return null
+        return SubtitleCandidate(rule.sourceId, target.toString(), title.take(200),
+            text("language")?.take(24), text("format")?.take(12),
+            field(node, list.fields["downloads"])?.toLongOrNull()?.takeIf { it >= 0 })
+    }
 
     private fun RuleReader.mediaItem(rule: RuleV1, list: RuleList, node: RuleNode, url: HttpUrl): DiscoverFeedItem? {
         val rawId = field(node, list.fields["mediaId"]) ?: return null
