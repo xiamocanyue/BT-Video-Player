@@ -634,6 +634,13 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { container.settings.clearSourceSearchHistory() }
     }
 
+    internal fun clearDiscoverSearch() {
+        _discoverQuery.value = null
+        _literalKeywordSearch.value = false
+        discoverPager.clear()
+        keywordMagnets.start(null)
+    }
+
     fun refreshSearch() {
         discoverPager.refresh()
         val query = _discoverQuery.value

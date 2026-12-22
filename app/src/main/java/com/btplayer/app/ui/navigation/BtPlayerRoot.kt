@@ -146,11 +146,15 @@ fun BtPlayerRoot(
     }
 
     DisposableEffect(navController) {
-        var wasParsing = navController.currentDestination?.route == SecondaryRoutes.PARSE
+        var previousRoute = navController.currentDestination?.route
         val listener = NavController.OnDestinationChangedListener { _, destination, _ ->
-            val parsing = destination.route == SecondaryRoutes.PARSE
-            if (wasParsing && !parsing) viewModel.leaveParse()
-            wasParsing = parsing
+            val route = destination.route
+            if (previousRoute == SecondaryRoutes.PARSE && route != SecondaryRoutes.PARSE) viewModel.leaveParse()
+            // A tab change or Back to Home ends the search. A trip to details does not.
+            if (previousRoute == MainTab.SEARCH.route && route != previousRoute &&
+                MainTab.entries.any { it.route == route }
+            ) viewModel.clearDiscoverSearch()
+            previousRoute = route
         }
         navController.addOnDestinationChangedListener(listener)
         onDispose { navController.removeOnDestinationChangedListener(listener) }
@@ -214,7 +218,7 @@ fun BtPlayerRoot(
                 )
             }
 
-            composable(MainTab.SEARCH.route) {
+            composable(MainTab.SEARCH.route) { entry ->
                 val query by viewModel.discoverQuery.collectAsState()
                 val literalKeyword by viewModel.literalKeywordSearch.collectAsState()
                 val recent by viewModel.recentSourceSearches.collectAsState(initial = emptyList())
@@ -238,7 +242,8 @@ fun BtPlayerRoot(
                     literalKeywordSearch = literalKeyword,
                     onSearchLiteral = viewModel::searchLiteralKeyword,
                     sourceName = sourceName,
-                    onSearchSubmit = { input ->
+                    onSearchSubmit = submit@{ input ->
+                        if (navController.currentBackStackEntry != entry) return@submit
                         val text = input.trim()
                         when {
                             text.startsWith("https://", true) || text.startsWith("http://", true) ->
@@ -601,10 +606,12 @@ fun BtPlayerRoot(
         if (currentMainTab != null) {
             FloatingBottomBar(
                 currentTab = currentMainTab,
-                onSelect = { tab ->
+                onSelect = select@{ tab ->
+                    if (currentMainTab == MainTab.SEARCH && tab == currentMainTab) return@select
                     navController.navigate(tab.route) {
                         popUpTo(navController.graph.findStartDestination().id) {
-                            saveState = true
+                            // Do not restore a previous search draft or mode after switching tabs.
+                            saveState = currentMainTab != MainTab.SEARCH
                         }
                         launchSingleTop = true
                         restoreState = true

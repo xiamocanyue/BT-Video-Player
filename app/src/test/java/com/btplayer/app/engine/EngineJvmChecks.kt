@@ -315,6 +315,7 @@ object EngineJvmChecks {
             SourceReviewTest()::pagerKeepsPartialResultsAfterLinkageError,
             SourceReviewTest()::pagerStopsAutomaticPagingOnEmptyOrDuplicatePage,
             SourceReviewTest()::pagerRefreshCancelsOldRequest,
+            SourceReviewTest()::clearingSearchDropsPartialResultsAndStopsPagingUntilNextSearch,
             SourceReviewTest()::routeHandoffsAreBoundedAndConsumedOnce,
             SourceReviewTest()::recentSearchesKeepNewestAndDropDuplicates,
             SourceReviewTest()::numberResultSharesShortMagnetWithoutNeedingProfile,

@@ -144,6 +144,35 @@ class SourceReviewTest {
         check(pager.state.value.items.isEmpty() && !pager.state.value.interrupted)
     }
 
+    fun clearingSearchDropsPartialResultsAndStopsPagingUntilNextSearch() = runBlocking {
+        val pages = mutableListOf<Int>()
+        val cancelled = CompletableDeferred<Unit>()
+        val pager = DiscoverPager(this) { page ->
+            pages.add(page)
+            if (page == 1) flowOf(FeedPage(listOf(work), hasMore = true))
+            else flow {
+                emit(FeedPage(listOf(work.copy(stableMediaId = "2")), complete = false))
+                try { awaitCancellation() } finally { cancelled.complete(Unit) }
+            }
+        }
+        pager.refresh()
+        yield()
+        pager.loadMore()
+        yield()
+        check(pager.state.value.loading && pager.state.value.items.size == 2)
+        pager.clear()
+        assertEquals(DiscoverPageState(), pager.state.value)
+        cancelled.await()
+        pager.loadMore()
+        yield()
+        assertEquals(listOf(1, 2), pages)
+        assertEquals(DiscoverPageState(), pager.state.value)
+        pager.refresh()
+        yield()
+        assertEquals(listOf(1, 2, 1), pages)
+        assertEquals(listOf(work), pager.state.value.items)
+    }
+
     fun numberResultSharesShortMagnetWithoutNeedingProfile() {
         val hash = "a".repeat(40)
         val link = "magnet:?xt=urn:btih:$hash&tr=https%3A%2F%2Ftracker.example%2Fprivate&dn=title"
