@@ -33,6 +33,24 @@ class WorkCodeTest {
         assertEquals(null, normalizeWorkCode("ABC.123"))
     }
 
+    fun spacedMultipartSeparatorsPreserveSuffixes() {
+        val first = "1PONDO-123456_001"
+        val second = "1PONDO-123456_002"
+        assertEquals(first, normalizeWorkCode("1pondo-123456 - 001"))
+        assertEquals(second, normalizeWorkCode("１ＰＯＮＤＯ－１２３４５６　＿　００２"))
+        assertEquals(second, searchWorkCode("[1pondo.123456 . 002.720p].mkv"))
+        val both = "1pondo-123456 - 001.mkv 1pondo-123456 - 002.mkv"
+        assertEquals(setOf(first, second), extractWorkCodes(both))
+        assertEquals(null, searchWorkCode(both))
+        assertEquals(null, searchWorkCode("1pondo-123456 1pondo-123456 - 002"))
+        for (tail in listOf(" - 01", "_ 0012", " . 001x")) {
+            assertEquals(emptySet<String>(), extractWorkCodes("1pondo-123456$tail.mkv"))
+        }
+        for (tag in listOf("_720p", " - 1080i", ".4K", " 10bit", "_60fps")) {
+            assertEquals("1PONDO-123456", searchWorkCode("1pondo-123456$tag.mp4"))
+        }
+    }
+
     fun normalizesCommonNumberForms() {
         assertEquals("ABC-123", normalizeWorkCode("abc123"))
         assertEquals("ABC-00123", normalizeWorkCode(" ＡＢＣ　－　００１２３ "))

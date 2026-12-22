@@ -11,6 +11,10 @@ class CodeMagnetTest {
         check(!item.matchesWorkCode("1PONDO-123456_001"))
         check(!item.matchesWorkCode("1PONDO-123456"))
         check(item.copy(title = "1pondo.123456.002.mp4").matchesWorkCode("1PONDO-123456_002"))
+        val spaced = item.copy(title = "[1pondo-123456 - 002].mkv")
+        check(spaced.matchesWorkCode("1PONDO-123456_002"))
+        check(!spaced.matchesWorkCode("1PONDO-123456_001"))
+        check(!spaced.matchesWorkCode("1PONDO-123456"))
     }
 
     fun matchesAllTitleTokensAndMergesHashAliases() {

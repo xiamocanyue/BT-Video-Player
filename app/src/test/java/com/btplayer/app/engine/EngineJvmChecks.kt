@@ -389,6 +389,7 @@ object EngineJvmChecks {
             RuleImportTest()::cardigannUsesPinnedProwlarrDefaults,
             RuleImportTest()::conversionReportListsUnsupportedTemplatesWithoutOutput,
             RuleImportTest()::convertedRevisionIncludesRuleContent,
+            WorkCodeTest()::spacedMultipartSeparatorsPreserveSuffixes,
             WorkCodeTest()::normalizesCommonNumberForms,
             WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
