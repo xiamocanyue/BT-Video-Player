@@ -34,6 +34,7 @@ import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.ui.MagnetTextTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
+import com.btplayer.app.engine.source.JavBusMediaTest
 import com.btplayer.app.engine.source.RuleImportTest
 import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
@@ -394,6 +395,9 @@ object EngineJvmChecks {
             WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
             RuleImportTest()::torrentKittyExtractsExactWorkFromCapturedSearch,
+            JavBusMediaTest()::keywordPagesUseSameSiteDetailsAndClickableActors,
+            JavBusMediaTest()::exactProfileRejectsWrongOrMissingCodesAndHonorsDisabledSources,
+            JavBusMediaTest()::regeneratingMagnetRulesKeepsMediaAttribution,
             BuiltinRulesTest()::everyBuiltinFilePassesRuntimeValidation,
             BuiltinRulesTest()::emptyLookupsRetryAndMirrorChangesBypassTheOldCache,
             BuiltinRulesTest()::badBuiltinDoesNotPreventOtherRulesFromReachingCatalog,

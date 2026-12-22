@@ -218,8 +218,8 @@ internal class DiscoverService(
                         is SourceResult.Failure -> detail
                         is SourceResult.Success -> {
                             val extracted = detail.value.code?.let(::normalizeWorkCode)
-                            if (extracted != null && code != null && extracted != code) {
-                                SourceResult.Failure(SourceError.RuleBroken("详情番号与搜索结果不一致"))
+                            if (code != null && effective.detail?.code != null && extracted != code) {
+                                SourceResult.Failure(SourceError.RuleBroken("详情番号缺失或与搜索结果不一致"))
                             } else SourceResult.Success(detail.value.copy(
                                 code = code ?: detail.value.code, magnets = sortSourceMagnets(detail.value.magnets),
                             ))

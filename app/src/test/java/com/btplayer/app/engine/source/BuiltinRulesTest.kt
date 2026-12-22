@@ -163,7 +163,7 @@ class BuiltinRulesTest {
         withCatalog(builtinPack = { pack }) { catalog ->
             val all = catalog.availableRules().map { it.sourceId }
             check(all.toSet() == pack.rules.values.map { it.sourceId }.toSet())
-            assertEquals(listOf("jackett/sukebeinyaasi", "jackett/torrentkitty"), all)
+            assertEquals(listOf("jackett/sukebeinyaasi", "jackett/torrentkitty", "btplayer/javbus"), all)
             val visible = withTimeout(5_000) { catalog.sources.first { it.isNotEmpty() } }
             check(visible.map { it.rule.sourceId } == all)
             check(catalog.setEnabled(all.first(), false) is SourceResult.Success)
@@ -176,7 +176,9 @@ class BuiltinRulesTest {
     fun catalogUpgradeKeepsSubscriptionsAndDisabledSources() = runBlocking {
         val repository = SourceRuleRepository(TestSourceRuleDao()) { it() }
         val pack = readBuiltins(builtinFiles())
-        val old = readBuiltins(legacyFiles() + builtinFiles())
+        val old = readBuiltins(legacyFiles() + builtinFiles().filterKeys {
+            it == "jackett-sukebeinyaasi.json" || it == "jackett-torrentkitty.json"
+        })
         assertEquals(10, old.rules.size)
         repository.syncBuiltins(old.rules.values.associate { it.sourceId to (it.revision to RuleCodec.encode(it)) }, 1)
         val subscribed = old.rules.getValue("jackett-dmhy.json")
@@ -186,7 +188,7 @@ class BuiltinRulesTest {
         check(repository.selectOrigin(id, SourceOriginKind.BUILTIN, 3))
         check(repository.setEnabled("jackett/torrentkitty", false, 4))
         withCatalog(repository, { pack }) { catalog ->
-            assertEquals(listOf("jackett/sukebeinyaasi", id),
+            assertEquals(listOf("jackett/sukebeinyaasi", "btplayer/javbus", id),
                 catalog.availableRules().map { it.sourceId })
             val kept = checkNotNull(repository.find(id))
             check(kept.builtinRevision == null && kept.subscriptionRevision == subscribed.revision)

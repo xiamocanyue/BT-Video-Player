@@ -1,0 +1,49 @@
+{
+    "schema": 1,
+    "sourceId": "btplayer/javbus",
+    "name": "JavBus",
+    "revision": "media-1",
+    "kinds": ["media"],
+    "origin": {
+        "repo": "https://github.com/xiamocanyue/BT-Video-Player",
+        "commit": "d78771310654c4a6f1e787412a23104078273f971b9dd95df20e74deab01f262",
+        "license": "BT Player · 原创资料规则"
+    },
+    "domains": {
+        "candidates": ["https://www.javbus.com/"],
+        "signature": {"path": "/", "selector": "img[alt=JavBus]", "attr": "alt", "equals": "JavBus"}
+    },
+    "access": {"html": ["OKHTTP"], "cover": ["OKHTTP"]},
+    "headers": {"referer": "{origin}/"},
+    "endpoints": {
+        "search": {"path": "/search/{query}/{page}", "list": "works"},
+        "detail": {"path": "/", "fromMediaLink": true},
+        "actorWorks": {"path": "/star/{actorKey}/{page}", "list": "works"}
+    },
+    "lists": {
+        "works": {
+            "item": "a.movie-box[href]",
+            "fields": {
+                "mediaId": {"sel": "a.movie-box", "attr": "href"},
+                "title": {"sel": "img[title]", "attr": "title"},
+                "code": ".photo-info date:first-of-type",
+                "cover": {"sel": "img[src]", "attr": "src"}
+            },
+            "hasMore": "a#next[href]"
+        }
+    },
+    "detail": {
+        "title": {"sel": "a.bigImage img[title]", "attr": "title"},
+        "cover": {"sel": "a.bigImage[href]", "attr": "href"},
+        "code": ".info p span[style*=color]",
+        "date": {"sel": ".info p:has(span.header)", "regex": "([0-9]{4}-[0-9]{2}-[0-9]{2})$"},
+        "actorNames": {"sel": ".star-name", "all": true},
+        "actors": {
+            "item": ".star-name a[href]",
+            "fields": {
+                "name": "a",
+                "actorKey": {"sel": "a", "attr": "href", "regex": "^(?:https://[^/]+)?/star/([a-zA-Z0-9_-]{1,64})/?$"}
+            }
+        }
+    }
+}
