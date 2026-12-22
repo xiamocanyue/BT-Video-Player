@@ -2373,13 +2373,8 @@ class TorrentCoordinator internal constructor(
         if (allowed && scheduler.hasPlaybackSession) {
             withPieceSnapshot(task) { bits ->
                 val size = bits.size()
-                val allSet = size == task.pieceCount && bits.isAllSet
-                val lastMissing = when {
-                    allSet -> -1
-                    size == task.pieceCount -> bits.findLastClear()
-                    else -> Int.MAX_VALUE
-                }
-                schedule({ piece -> piece < size && bits.getBit(piece) }, lastMissing)
+                val scanEnd = playbackScanEnd(task.pieceCount, size, size > 0 && bits.isAllSet)
+                schedule({ piece -> piece < size && bits.getBit(piece) }, scanEnd)
             }
         } else schedule(task.handle::havePiece)
     }

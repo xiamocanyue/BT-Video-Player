@@ -66,6 +66,11 @@ internal fun playbackWindowPieces(pieceLength: Int, bitrateBitsPerSecond: Long?)
     return ((bounded + pieceLength - 1) / pieceLength).coerceAtLeast(3).toInt()
 }
 
+// libtorrent4j 2.1.0-39 can report findLastClear() == -31 for 32 missing pieces.
+// Only a complete, fully verified snapshot can rule out the tail without testing its bits.
+internal fun playbackScanEnd(pieceCount: Int, snapshotSize: Int, allSet: Boolean): Int =
+    if (snapshotSize == pieceCount && allSet) -1 else pieceCount - 1
+
 /** Cached bytes still occupy the window. Extend it only enough to find the first three gaps. */
 internal fun missingPlaybackPieces(
     head: Int, last: Int, windowPieces: Int, isVerified: (Int) -> Boolean,
