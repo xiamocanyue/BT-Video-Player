@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.flowOf
 
 class SourceMirrorsTest {
     fun probesSignatureAndFailsOverToVerifiedMirror() = runBlocking {
-        val asset = "src/main/assets/rules/builtin/jackett-thepiratebay.json"
+        val asset = "src/test/resources/legacy-rules/jackett-thepiratebay.json"
         val file = listOf(File("app/$asset"), File(asset)).first { it.isFile }
         val fixture = file.readText()
             .replace("\"https://apibay.org/\"", "\"https://primary.example/\", \"https://backup.example/\", \"https://invalid.example/\"")

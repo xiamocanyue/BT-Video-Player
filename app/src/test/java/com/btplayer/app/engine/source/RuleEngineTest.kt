@@ -160,7 +160,7 @@ class RuleEngineTest {
 
     fun rejectsApibayPlaceholderAndZeroInfoHashes() {
         val name = "jackett-thepiratebay.json"
-        val asset = listOf(File("app/src/main/assets/rules/builtin/$name"), File("src/main/assets/rules/builtin/$name"))
+        val asset = listOf(File("app/src/test/resources/legacy-rules/$name"), File("src/test/resources/legacy-rules/$name"))
             .first { it.isFile }
         val rule = RuleCodec.decode(asset.readBytes())
         val zero = "0".repeat(40)

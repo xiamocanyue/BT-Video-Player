@@ -36,7 +36,7 @@ internal fun importCardigann(
     val input = runCatching { Load(yamlSettings).loadFromString(bytes.toString(Charsets.UTF_8)).asMap() }.getOrNull()
         ?: return ImportResult(file, skipped = "安全 YAML 解析失败")
     val id = input["id"]?.toString().orEmpty()
-    if (id !in setOf("sukebeinyaasi", "onejav", "torrentkitty", "1337x", "thepiratebay", "xxxclub", "u3c3") ||
+    if (id !in publicIndexers ||
         input["type"] != "public") return ImportResult(file, skipped = "仅允许 U8 公开 Cardigann 源")
     val search = input["search"].asMap()
     val rawPaths = search["paths"] as? List<*> ?: return ImportResult(file, skipped = "搜索路径缺失")

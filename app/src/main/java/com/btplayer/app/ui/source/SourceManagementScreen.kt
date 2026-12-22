@@ -200,9 +200,9 @@ internal fun SourceManagementScreen(
             title = { Text("搜索源类型") },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("综合磁力适合按片名或关键词搜索。番号站适合按作品编号搜索，动漫站适合查找番剧和动画。")
-                    Text("BT4G 和 BTDig 是公开 DHT 搜索站点，在搜索页点站名直达，不参与内置规则的聚合搜索。")
-                    Text("这两个站点的公开搜索无需登录。频繁访问可能触发人机验证或 IP 限流，可稍后重试。")
+                    Text("番号站适合按作品编号搜索，综合磁力也可按片名或关键词搜索。")
+                    Text("BT4G 和 BTDig 是公开 DHT 搜索站点。这两个站点和 JavDB 可从搜索页直达，不参与内置聚合搜索。")
+                    Text("公开 DHT 搜索无需登录。频繁访问可能触发人机验证或 IP 限流，可稍后重试。")
                 }
             },
             confirmButton = { TextButton(onClick = dismiss) { Text("知道了") } },
@@ -480,9 +480,8 @@ internal fun sourceCategoryLabels(
         // A subscription can replace a builtin with the same ID and different content.
         val builtin = rule?.takeIf { it.originKind == SourceOriginKind.BUILTIN }?.sourceId
         add(when (builtin) {
-            "btplayer/knaben", "jackett/1337x", "jackett/thepiratebay", "jackett/torrentkitty" -> "综合磁力"
-            "jackett/sukebeinyaasi", "jackett/u3c3", "jackett/xxxclub" -> "番号"
-            "jackett/dmhy", "jackett/mikan", "jackett/nyaasi" -> "动漫"
+            "jackett/torrentkitty" -> "综合磁力"
+            "jackett/sukebeinyaasi" -> "番号"
             else -> "磁力站"
         })
     }

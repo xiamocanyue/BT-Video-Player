@@ -2,6 +2,7 @@ package com.btplayer.app.engine.source
 
 import com.btplayer.app.core.diagnostics.CrashLog
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.data.db.SourceRuleDao
@@ -34,7 +35,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 class BuiltinRulesTest {
     fun emptyLookupsRetryAndMirrorChangesBypassTheOldCache() = runBlocking {
         val ruleName = "jackett-thepiratebay.json"
-        val pack = readBuiltins(builtinFiles().filterKeys { it == ruleName })
+        val pack = readBuiltins(legacyFiles().filterKeys { it == ruleName })
         val rule = pack.rules.values.single()
         val queries = java.util.concurrent.CopyOnWriteArrayList<String>()
         val variants = workCodeQueries("ABC-123")
@@ -162,15 +163,35 @@ class BuiltinRulesTest {
         withCatalog(builtinPack = { pack }) { catalog ->
             val all = catalog.availableRules().map { it.sourceId }
             check(all.toSet() == pack.rules.values.map { it.sourceId }.toSet())
-            check(all.first() == "btplayer/knaben")
-            check(all.take(5).containsAll(listOf("jackett/torrentkitty", "jackett/u3c3", "jackett/sukebeinyaasi")))
-            check(all.takeLast(3).toSet() == setOf("jackett/dmhy", "jackett/mikan", "jackett/nyaasi"))
+            assertEquals(listOf("jackett/sukebeinyaasi", "jackett/torrentkitty"), all)
             val visible = withTimeout(5_000) { catalog.sources.first { it.isNotEmpty() } }
             check(visible.map { it.rule.sourceId } == all)
             check(catalog.setEnabled(all.first(), false) is SourceResult.Success)
             check(catalog.availableRules().map { it.sourceId } == all.drop(1))
             val active = withTimeout(5_000) { catalog.activeRules.first { it.size == all.size - 1 } }
             check(active.map { it.sourceId } == all.drop(1))
+        }
+    }
+
+    fun catalogUpgradeKeepsSubscriptionsAndDisabledSources() = runBlocking {
+        val repository = SourceRuleRepository(TestSourceRuleDao()) { it() }
+        val pack = readBuiltins(builtinFiles())
+        val old = readBuiltins(legacyFiles() + builtinFiles())
+        assertEquals(10, old.rules.size)
+        repository.syncBuiltins(old.rules.values.associate { it.sourceId to (it.revision to RuleCodec.encode(it)) }, 1)
+        val subscribed = old.rules.getValue("jackett-dmhy.json")
+        val id = subscribed.sourceId
+        check(repository.activateValidated(id, "https://fixture.example/index", null, subscribed.revision,
+            RuleCodec.encode(subscribed), 2))
+        check(repository.selectOrigin(id, SourceOriginKind.BUILTIN, 3))
+        check(repository.setEnabled("jackett/torrentkitty", false, 4))
+        withCatalog(repository, { pack }) { catalog ->
+            assertEquals(listOf("jackett/sukebeinyaasi", id),
+                catalog.availableRules().map { it.sourceId })
+            val kept = checkNotNull(repository.find(id))
+            check(kept.builtinRevision == null && kept.subscriptionRevision == subscribed.revision)
+            assertEquals(false, repository.find("jackett/torrentkitty")?.enabled)
+            assertEquals(pack.rules.values.map { it.sourceId }.toSet() + id, repository.all().map { it.sourceId }.toSet())
         }
     }
 
@@ -296,6 +317,11 @@ class BuiltinRulesTest {
 
 private fun sourceRulesDir(): File = listOf(File("app/src/main/assets/rules"), File("src/main/assets/rules"))
     .first { it.isDirectory }
+
+private fun legacyFiles(): Map<String, File> {
+    val dir = sourceRulesDir().resolve("../../../test/resources/legacy-rules").canonicalFile
+    return checkNotNull(dir.listFiles()).filter { it.extension == "json" }.associateBy { it.name }
+}
 
 private fun builtinFiles(): Map<String, File> = checkNotNull(File(sourceRulesDir(), "builtin").listFiles())
     .filter { it.isFile }.associateBy { it.name }.also { check(it.isNotEmpty()) }

@@ -1,4 +1,3 @@
 [
-  {"repo":"https://knaben.org/api/v2/","commit":"5a178d14e9311cfcd141fb56c3a64aa588624a3d554738f847596d03f9fd5cc4","license":"BT Player · 原创 API 规则","asset":"knaben-api.txt"},
   {"repo":"https://github.com/Jackett/Jackett","commit":"e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5","license":"GPL-2.0","asset":"jackett-gpl-2.0.txt"}
 ]

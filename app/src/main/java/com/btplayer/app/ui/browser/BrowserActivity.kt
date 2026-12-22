@@ -201,16 +201,17 @@ internal class BrowserLibrary(context: Context) {
     private fun loadTemplates(): List<SearchSiteTemplate> {
         if (!prefs.contains("templates")) return DEFAULT_BROWSER_TEMPLATES
         val saved = array("templates")
-        val loaded = (0 until saved.length()).mapNotNull { index ->
+        val legacy = !prefs.contains("templatesVersion")
+        // Before categories were introduced the only default was Bing.
+        if (legacy && saved.length() == 1) {
+            val only = saved.optJSONArray(0)
+            if (only != null && only.length() < 4 && !only.optBoolean(2) &&
+                only.optString(1) == "https://www.bing.com/search?q={keyword}") return DEFAULT_BROWSER_TEMPLATES
+        }
+        return (0 until saved.length()).mapNotNull { index ->
             val item = saved.optJSONArray(index) ?: return@mapNotNull null
-            val category = SiteCategory.entries.firstOrNull { it.name == item.optString(3) } ?: SiteCategory.GENERAL
-            SearchSiteTemplate(item.optString(0), item.optString(1), item.optBoolean(2), category)
+            savedBrowserSite(item.optString(0), item.optString(1), item.optBoolean(2), item.optString(3), legacy)
         }
-        // Upgrade users who only ever had the single legacy Bing entry.
-        if (loaded.size == 1 && loaded.single().path == "https://www.bing.com/search?q={keyword}") {
-            return DEFAULT_BROWSER_TEMPLATES
-        }
-        return loaded
     }
 
     fun restoreDefaults() {
@@ -258,6 +259,6 @@ internal class BrowserLibrary(context: Context) {
         templates.forEach {
             saved.put(JSONArray().put(it.name).put(it.path).put(it.external).put(it.category.name))
         }
-        prefs.edit().putString("templates", saved.toString()).apply()
+        prefs.edit().putString("templates", saved.toString()).putInt("templatesVersion", 2).apply()
     }
 }

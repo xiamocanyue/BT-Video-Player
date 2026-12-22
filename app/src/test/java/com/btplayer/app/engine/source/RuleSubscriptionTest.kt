@@ -125,7 +125,7 @@ class RuleSubscriptionTest {
     }
 
     private fun exampleRule(revision: String): String {
-        val asset = "src/main/assets/rules/builtin/jackett-thepiratebay.json"
+        val asset = "src/test/resources/legacy-rules/jackett-thepiratebay.json"
         val file = listOf(File("app/$asset"), File(asset)).first { it.isFile }
         val original = RuleCodec.decode(file.readBytes())
         return file.readText().replace(original.sourceId, "fixture/source").replace(original.revision, revision)
