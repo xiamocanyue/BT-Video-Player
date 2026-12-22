@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
@@ -26,7 +27,7 @@ internal suspend fun SubtitleSearchApi.searchAllSubtitles(
     val keyword = query.trim()
     require(keyword.length in 1..160)
     val permits = Semaphore(3)
-    val responses = sources.keys.map { id ->
+    val pending = sources.keys.associateWith { id ->
         async {
             permits.withPermit {
                 id to try {
@@ -38,7 +39,14 @@ internal suspend fun SubtitleSearchApi.searchAllSubtitles(
                 }
             }
         }
-    }.awaitAll()
+    }
+    val responses = pending.filterKeys { it != SUBTITLE_CAT }.values.awaitAll().toMutableList()
+    pending[SUBTITLE_CAT]?.let { supplement ->
+        // A slow HTML page must not hold up an already usable result for the whole site timeout.
+        val ready = responses.any { (_, result) -> result is SourceResult.Success && result.value.isNotEmpty() }
+        val extra = if (ready) withTimeoutOrNull(1_200L) { supplement.await() } else supplement.await()
+        if (extra == null) supplement.cancel() else responses.add(extra)
+    }
     val failures = mutableMapOf<String, SourceError>()
     val candidates = buildList {
         for ((id, response) in responses) when (response) {

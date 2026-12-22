@@ -39,6 +39,7 @@ internal class SubtitleService(
     override val providers = enabled.map { active ->
         buildMap {
             put(XUNLEI, "迅雷字幕")
+            put(SUBTITLE_CAT, "SubtitleCat")
             active.forEach { put(it.sourceId, it.name) }
         }
     }.distinctUntilChanged()
@@ -49,6 +50,7 @@ internal class SubtitleService(
         val startedMs = System.nanoTime() / 1_000_000L
         val results = when (query.sourceId) {
             XUNLEI -> searchXunlei(keyword, query.durationMs)
+            SUBTITLE_CAT -> network.searchSubtitleCat(keyword)
             else -> searchRule(query.sourceId, keyword)
         }
         val filtered = results.distinctBy { it.candidateId }.filter {
@@ -79,6 +81,7 @@ internal class SubtitleService(
             val startedMs = System.nanoTime() / 1_000_000L
             val response = when (candidate.sourceId) {
                 XUNLEI -> download(XUNLEI, xunleiFile(candidate.candidateId), xunleiFiles)
+                SUBTITLE_CAT -> download(SUBTITLE_CAT, subtitleCatFile(candidate.candidateId), subtitleCatPolicy)
                 else -> downloadRule(candidate)
             }
             val elapsedMs = (System.nanoTime() / 1_000_000L) - startedMs

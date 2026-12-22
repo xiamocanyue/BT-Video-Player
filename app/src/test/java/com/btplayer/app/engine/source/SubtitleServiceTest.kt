@@ -137,7 +137,7 @@ class SubtitleServiceTest {
                 else response.code(429).build()
             }
             val report = api.searchAllSubtitles("  Demo  ", api.providers.first())
-            check(report.keyword == "Demo" && requests.size == 2)
+            check(report.keyword == "Demo" && requests.size == 3)
             check(report.candidates.single() == sample)
             check(report.failures.keys.single() == rule.sourceId)
             check(requests.none { it.header("Api-Key") != null })
@@ -146,11 +146,93 @@ class SubtitleServiceTest {
 
     fun xunleiDoesNotSendCredentialsOrRetryOnRateLimit() = test { api ->
         respond = { _, response -> response.code(429).build() }
-        val report = api.searchAllSubtitles("ABC-123", api.providers.first())
+        val report = api.searchAllSubtitles("ABC-123", api.providers.first().filterKeys { it == XUNLEI })
         check(requests.single().url.host == "api-shoulei-ssl.xunlei.com")
         check(report.candidates.isEmpty() && report.failures[XUNLEI] is SourceError.RateLimited)
         check(runCatching { api.searchAllSubtitles("  ", api.providers.first()) }.isFailure)
         check(requests.size == 1)
+    }
+
+    private val catSearch = SubtitleQuery("Big & Small", sourceId = SUBTITLE_CAT)
+    private val catTable = """
+        <base href="https://untrusted.example/">
+        <a href="/subs/1/ad.html">Ad</a>
+        <table class="sub-table"><tr><td>
+        <a href="https://other.example/subs/1/external.html">External</a>
+        <a href="subs/1/Big%20Movie.html">First</a>
+        <a href="subs/1/Big%20Movie.html">Duplicate</a>
+        <a href="/subs/2/Second.html">Second</a>
+        <a href="/subs/3/Third.html">Third</a>
+        </td></tr></table>
+    """
+    private val catFiles = """
+        <button id="zh-TW">Translate</button>
+        <a id="download_en" href="/subs/12/Demo-en.srt">Download</a>
+        <a id="download_zh-CN" href="/subs/18/Big Movie-zh-CN.srt">Download</a>
+        <a id="download_zh-TW" href="https://untrusted.example/subs/1/bad.srt">Download</a>
+        <a id="download_ja" href="/subs/1/other.html">Translate</a>
+        <a href="/subs/1/advert.srt">Advertisement</a>
+    """
+
+    fun subtitleCatFollowsOnlyTwoResultPagesAndExistingFiles() = test { api ->
+        respond = { request, response ->
+            val body = when (request.url.encodedPath) {
+                "/index.php" -> catTable
+                "/subs/1/Big%20Movie.html", "/subs/2/Second.html" -> catFiles
+                "/subs/18/Big%20Movie-zh-CN.srt" -> cue
+                else -> error("unexpected request")
+            }
+            response.body(body.toResponseBody()).build()
+        }
+        val items = (api.search(catSearch) as SourceResult.Success).value
+        check(requests.size == 3 && requests.first().url.queryParameter("search") == catSearch.keyword)
+        check(items.map { it.languageCode } == listOf("zh-CN", "en"))
+        val first = items.first()
+        check(first.title == "First" && first.format == "srt")
+        val saved = (api.fetch(first, key) as SourceResult.Success).value
+        check(saved.readText() == cue && (api.fetch(first, key) as SourceResult.Success).value == saved)
+        check(requests.size == 4 && requests.all { it.url.host == "www.subtitlecat.com" && it.url.isHttps })
+    }
+
+    fun subtitleCatChallengesLeaveOtherResultsUsable() = test { api ->
+        val sources = api.providers.first()
+        check(SUBTITLE_CAT in sources)
+        for (status in listOf(403, 200)) {
+            respond = { request, response ->
+                if (request.url.host == "www.subtitlecat.com") {
+                    if (status == 200) response.header("cf-mitigated", "challenge")
+                    response.code(status).body(catTable.toResponseBody()).build()
+                } else response.body(listing.toResponseBody()).build()
+            }
+            val report = api.searchAllSubtitles("Demo", sources)
+            check(report.candidates.single() == sample && report.failures.isEmpty())
+        }
+        check(requests.size == 4)
+    }
+
+    fun subtitleCatStopsAfterDetailChallengeAndKeepsFirstPage() = test { api ->
+        respond = { request, response ->
+            when (request.url.encodedPath) {
+                "/index.php" -> response.body(catTable.toResponseBody()).build()
+                "/subs/1/Big%20Movie.html" -> response.body(catFiles.toResponseBody()).build()
+                else -> response.code(403).build()
+            }
+        }
+        val result = api.search(catSearch.copy(languageCodes = setOf("zh-CN"))) as SourceResult.Success
+        check(result.value.single().title == "First" && requests.size == 3)
+    }
+
+    fun subtitleCatValidatesFilesAgainBeforeDownload() = test { api ->
+        val origin = "https://www.subtitlecat.com"
+        for (url in listOf("$origin/subs/1/a.srt?redirect=1", "$origin/subs/1/a%2Fb.srt",
+            "$origin/subs/1/a.html", "$origin/subs/1/../a.srt", "$origin/other/1/a.srt",
+            "$origin.example/subs/1/a.srt", "http://www.subtitlecat.com/subs/1/a.srt")) {
+            check(api.fetch(SubtitleCandidate(SUBTITLE_CAT, url, "fake"), key) is SourceResult.Failure)
+        }
+        check(requests.isEmpty())
+        respond = { _, response -> response.code(302).header("Location", "https://other.example/subs/2/a.srt").build() }
+        check(api.fetch(SubtitleCandidate(SUBTITLE_CAT, "$origin/subs/1/a.srt", "fake"), key) is SourceResult.Failure)
+        check(requests.size == 1 && api.downloaded(key).isEmpty())
     }
 
     fun subtitleEmptyResultsOfferManualAlternatives() {
@@ -359,7 +441,7 @@ class SubtitleServiceTest {
             }
             response.body("""{"code":0,"data":[$rows]}""".toResponseBody()).build()
         }
-        val result = api.searchAllSubtitles("abc123", api.providers.first(), durationMs = 60000)
+        val result = api.searchAllSubtitles("abc123", api.providers.first().filterKeys { it == XUNLEI }, durationMs = 60000)
         check(result.failures.isEmpty() && requests.size == 2)
         check(requests.all { it.url.queryParameterNames == setOf("name") })
         check(result.candidates.map { it.languageCode } == listOf("zh", "zh-TW", "zh-CN", "en"))
