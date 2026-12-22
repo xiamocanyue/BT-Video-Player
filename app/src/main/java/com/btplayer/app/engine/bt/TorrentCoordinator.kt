@@ -1638,7 +1638,8 @@ class TorrentCoordinator internal constructor(
         val storedFiles = repo.files(id)
         val layout = layout(info)
         require(storedFiles.map { it.layout() } == layout.map { it.layout } && record.isPrivate == info.isPrivate)
-        val savedResume = resumeStore.read(record.storageIdentity(), dirs.meta)?.let(::restoreResume)
+        val snapshot = resumeStore.readSnapshot(record.storageIdentity(), dirs.meta)
+        val savedResume = snapshot?.bytes?.let(::restoreResume)
             ?.takeIf { it.infoHashes.aliases().toSet() == aliases.toSet() }
         val resume = savedResume?.takeUnless {
             val stale = !it.hasResumePieces() && hasPayloadData(dirs.payload)
@@ -1653,7 +1654,10 @@ class TorrentCoordinator internal constructor(
         } ?: params
         restored.urlSeeds = (params.urlSeeds + savedResume?.urlSeeds.orEmpty()).distinct()
         val selected = storedFiles.filter { it.selectedForDownload }.map { it.fileIndex }.toSet()
-        val task = addTask(record, restored, aliases, info.isPrivate, dirs, selected)
+        val peers = if (resume != null && selected.isNotEmpty() &&
+            canRestorePeers(info.isPrivate, record.userRunIntent, snapshot?.peerSampleMs ?: 0L, time())
+        ) runCatching { resume.recentPeers() }.getOrDefault(emptyList()) else emptyList()
+        val task = addTask(record, restored, aliases, info.isPrivate, dirs, selected, peers)
         installLayout(task, info, layout, selected)
         refreshFileProgress(task, trackCompletions = false)
         if (resume?.hasResumePieces() == true) task.snapshotSavedBytes = task.fileProgress.sum()
@@ -1698,6 +1702,7 @@ class TorrentCoordinator internal constructor(
         privateTorrent: Boolean?,
         existingDirs: TorrentDirectories? = null,
         selectedFiles: Set<Int> = emptySet(),
+        resumePeers: List<TcpEndpoint> = emptyList(),
     ): Task {
         ensureSession()
         val dirs = existingDirs ?: storage.prepareTorrent(record.storageIdentity())
@@ -1707,7 +1712,8 @@ class TorrentCoordinator internal constructor(
             .or_(TorrentFlags.DUPLICATE_IS_ERROR).or_(TorrentFlags.APPLY_IP_FILTER)
         if (privateTorrent == true) params.flags = params.flags.or_(privacyFlags)
         params.trackerTiers = trackerTiersFor(privateTorrent, params.trackers.size, params.trackerTiers)
-        params.peers(emptyList())
+        // Native handles start paused. Only the validated resume path supplies initial peers.
+        params.peers(if (privateTorrent == false) resumePeers else emptyList())
         val generation = sequence.incrementAndGet()
         params.swig().setUserdata(client_data_t(generation))
         params.piecePriorities(emptyArray())
@@ -2615,7 +2621,7 @@ class TorrentCoordinator internal constructor(
                 task.resumePending = false
                 try {
                     if (event.bytes != null && !task.deleteRequested && !task.removalPosted) {
-                        resumeStore.write(task.identity, task.dirs.meta, event.bytes)
+                        resumeStore.write(task.identity, task.dirs.meta, event.bytes, task.peerSampleMs)
                         task.snapshotSavedBytes = task.snapshotPendingBytes
                         DiagnosticLog.i("BtTorrent", "Resume saved verifiedBytes=${task.snapshotPendingBytes}")
                     }
@@ -2746,7 +2752,11 @@ class TorrentCoordinator internal constructor(
             }
         } else {
             task.queuedSnapshot = null
-            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush)
+            val peers = if (task.record.isPrivate == false && task.running && task.selected.isNotEmpty() &&
+                task.record.userRunIntent == UserRunIntent.RUN && !task.downloadFinished()
+            ) runCatching { task.handle.sampleResumePeers() }.getOrDefault(emptyList()) else emptyList()
+            task.peerSampleMs = if (peers.isEmpty()) 0L else time()
+            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush, peers)
             task.resumePending = true
             task.snapshotPendingBytes = task.fileProgress.sum()
             task.lastSnapshotRequestMs = SystemClock.elapsedRealtime()
@@ -3377,6 +3387,7 @@ class TorrentCoordinator internal constructor(
         var queuedSnapshot: SnapshotMode? = null
         var snapshotSavedBytes = 0L
         var snapshotPendingBytes = 0L
+        var peerSampleMs = 0L
         var lastSnapshotRequestMs = 0L
         var lastProgressRefreshMs = 0L
         var cachedRangesDirty = true

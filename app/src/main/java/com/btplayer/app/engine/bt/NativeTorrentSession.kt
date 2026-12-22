@@ -17,6 +17,7 @@ import org.libtorrent4j.SessionManager
 import org.libtorrent4j.SessionParams
 import org.libtorrent4j.SettingsPack
 import org.libtorrent4j.Sha256Hash
+import org.libtorrent4j.TcpEndpoint
 import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.Vectors
 import org.libtorrent4j.alerts.Alert
@@ -149,7 +150,8 @@ internal class NativeTorrentSession(
     private val manager = SessionManager()
     private val incomingConnectionCount = AtomicLong()
     private val pendingPieceFinished = ConcurrentHashMap.newKeySet<Long>()
-    private val resumeLimits = ConcurrentHashMap<Long, Int>()
+    private class ResumeRequest(val limit: Int, val peers: List<TcpEndpoint>)
+    private val resumeRequests = ConcurrentHashMap<Long, ResumeRequest>()
     // Private handles with 2+ trackers. Parallel tracker announces stay on unless this set is non-empty.
     private val sequentialAnnounceHandles = mutableSetOf<Long>()
     private var networkAllowed = false
@@ -188,9 +190,12 @@ internal class NativeTorrentSession(
                     NativeEvent.Read(id, piece, if (copied) length else 0)
                 }
                 is SaveResumeDataAlert -> NativeEvent.Resume(id, runCatching {
-                    val limit = resumeLimits.remove(id) ?: return@runCatching null
+                    val request = resumeRequests.remove(id) ?: return@runCatching null
+                    val limit = request.limit
                     val params = alert.params()
                     if (!params.hasResumePieces()) return@runCatching null
+                    // Replace libtorrent's unfiltered peer pool, including on private snapshots.
+                    params.peers(request.peers)
                     val buffer = libtorrent.write_resume_data_buf_ex(params.swig())
                     try {
                         if (buffer.size !in 1..limit) {
@@ -209,7 +214,7 @@ internal class NativeTorrentSession(
                 }.getOrNull())
                 else -> when (alert.type()) {
                     AlertType.SAVE_RESUME_DATA_FAILED -> {
-                        resumeLimits.remove(id)
+                        resumeRequests.remove(id)
                         NativeEvent.Resume(id, null)
                     }
                     AlertType.PIECE_FINISHED -> {
@@ -264,7 +269,7 @@ internal class NativeTorrentSession(
         manager.stop()
         manager.removeListener(listener)
         pendingPieceFinished.clear()
-        resumeLimits.clear()
+        resumeRequests.clear()
         sequentialAnnounceHandles.clear()
         incomingConnectionCount.set(0)
         networkAllowed = false
@@ -329,19 +334,19 @@ internal class NativeTorrentSession(
     fun remove(handle: TorrentHandle) {
         val id = handle.swig().id()
         manager.remove(handle)
-        resumeLimits.remove(id)
+        resumeRequests.remove(id)
         if (sequentialAnnounceHandles.remove(id) && sequentialAnnounceHandles.isEmpty() && networkAllowed) {
             setParallelTrackerAnnouncements(true)
         }
     }
 
-    fun saveResumeData(handle: TorrentHandle, maxPayloadBytes: Int, flush: Boolean) {
+    fun saveResumeData(handle: TorrentHandle, maxPayloadBytes: Int, flush: Boolean, peers: List<TcpEndpoint>) {
         val id = handle.swig().id()
-        resumeLimits[id] = maxPayloadBytes
+        resumeRequests[id] = ResumeRequest(maxPayloadBytes, peers)
         try {
             if (flush) handle.saveResumeData(TorrentHandle.FLUSH_DISK_CACHE) else handle.saveResumeData()
         } catch (error: Exception) {
-            resumeLimits.remove(id)
+            resumeRequests.remove(id)
             throw error
         }
     }
