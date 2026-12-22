@@ -242,7 +242,13 @@ internal class PieceScheduler(private val pieceLength: Int) {
         demands.add(waiter)
     }
 
-    fun remove(waiter: PieceWaiter) { demands.remove(waiter) }
+    fun remove(waiter: PieceWaiter) {
+        if (!demands.remove(waiter) || waiter.use != PieceUse.PLAYBACK) return
+        val window = playbackWindows[waiter.ref.probeBudgetId] ?: return
+        // Drop the GET hint even on disconnect or timeout. Other waiters still contribute
+        // deadline zero independently, and the dual-track plan keeps its own deadlines.
+        if (waiter.seekGeneration == window.generation) window.supplementalReads.remove(waiter.key.index)
+    }
 
     fun closeRef(id: Long) {
         playbackWindows.remove(id)

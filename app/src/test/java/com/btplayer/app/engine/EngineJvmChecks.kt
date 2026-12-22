@@ -237,6 +237,7 @@ object EngineJvmChecks {
             ::previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified,
             ::previewSlotYieldRetryCapIndependentAndFixedSlotMapping,
             ::previewDecoderFailuresRetryOnlyMissingSlots,
+            PlaybackPieceWindowTest()::cancelledDualTrackReadsReleaseOnlyTheirExtraDeadlines,
             PlaybackPieceWindowTest()::dualTrackSampleBKeepsVideo336AndAudio477WithoutPromotingGap,
             PlaybackPieceWindowTest()::rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll,
             BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,
