@@ -50,7 +50,10 @@ private fun literalAddress(host: String): InetAddress? {
     }
 }
 
-internal class PublicSourceDns(private val delegate: Dns) : Dns {
+internal class PublicSourceDns(
+    private val delegate: Dns,
+    private val boundToVpn: Boolean = false,
+) : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         val literal = try {
             literalAddress(hostname)
@@ -58,7 +61,7 @@ internal class PublicSourceDns(private val delegate: Dns) : Dns {
             throw UnknownHostException("Invalid source address")
         }
         val addresses = if (literal != null) listOf(literal) else delegate.lookup(hostname)
-        if (addresses.isEmpty() || addresses.any { !isPublicAddress(it) }) {
+        if (addresses.isEmpty() || addresses.any { !allowsSourceAddress(hostname, it, boundToVpn) }) {
             val fakeIp = addresses.any(::isFakeIpV4)
             val reason = when {
                 addresses.isEmpty() -> "empty"
@@ -71,6 +74,20 @@ internal class PublicSourceDns(private val delegate: Dns) : Dns {
         return addresses
     }
 }
+
+// An RFC 2544 address may represent a DNS name inside a VPN tunnel. Keep these
+// addresses non-public for URL literals, proxy tunnels and all other callers.
+internal fun allowsSourceAddress(host: String, address: InetAddress, boundToVpn: Boolean): Boolean {
+    if (isPublicAddress(address)) return true
+    if (!boundToVpn || !isFakeIpV4(address)) return false
+    val name = host.lowercase().removeSuffix(".")
+    val suffix = name.substringAfterLast('.', "")
+    return suffix.isNotEmpty() && suffix.first() in 'a'..'z' && suffix !in localSuffixes &&
+        name.split('.').all { label -> labelPattern.matches(label) }
+}
+
+private val localSuffixes = setOf("localhost", "local", "localdomain", "lan", "internal", "home", "arpa")
+private val labelPattern = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 
 private fun isFakeIpV4(address: InetAddress): Boolean {
     val bytes = address.address

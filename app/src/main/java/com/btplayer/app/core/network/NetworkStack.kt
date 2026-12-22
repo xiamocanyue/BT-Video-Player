@@ -1,5 +1,6 @@
 package com.btplayer.app.core.network
 
+import android.net.Network
 import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.SourceResult
 import java.io.IOException
@@ -31,6 +32,12 @@ internal data class SourceNetworkSettings(
     val dohUrl: String = "",
 ) {
     override fun toString() = "SourceNetworkSettings(proxy=$proxy, dohEnabled=$dohEnabled)"
+
+    // A redirect must qualify on its own. Arbitrary URLs (including subscription
+    // indexes) and user-selected proxy / DoH paths retain strict public DNS.
+    fun canUseSourceVpn(url: HttpUrl, policy: SourceNetworkPolicy): Boolean =
+        proxy == SourceProxy.DIRECT && !dohEnabled && url.isHttps && url.port == 443 &&
+            policy.allowedHosts?.contains(url.host) == true
 }
 
 internal class SourceHttpResponse(
@@ -76,14 +83,18 @@ internal class NetworkStack private constructor(
     private val settings: Flow<SourceNetworkSettings>,
     private val testClient: OkHttpClient?,
     private val diagnostics: (String) -> Unit,
+    private val activeVpn: () -> Network?,
 ) {
-    constructor(settings: Flow<SourceNetworkSettings>, diagnostics: (String) -> Unit = {}) :
-        this(settings, null, diagnostics)
+    constructor(
+        settings: Flow<SourceNetworkSettings>,
+        activeVpn: () -> Network? = { null },
+        diagnostics: (String) -> Unit = {},
+    ) : this(settings, null, diagnostics, activeVpn)
 
     companion object {
         @androidx.annotation.VisibleForTesting
         internal fun forTesting(settings: Flow<SourceNetworkSettings>, client: OkHttpClient) =
-            NetworkStack(settings, client, {})
+            NetworkStack(settings, client, {}, { null })
     }
     private val root = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
@@ -98,6 +109,7 @@ internal class NetworkStack private constructor(
     private val sessions = ConcurrentHashMap<String, SourceSession>()
     private val started = System.nanoTime()
     private var current: Pair<SourceNetworkSettings, OkHttpClient>? = null
+    private var vpnClient: Pair<Network, OkHttpClient>? = null
 
     private val loopbackClient = root.newBuilder()
         .connectionPool(ConnectionPool())
@@ -147,14 +159,15 @@ internal class NetworkStack private constructor(
                 var request = Request.Builder().url(origin).headers(sourceRequestHeaders(headers))
                     .removeHeader("Host").removeHeader("Proxy-Authorization")
                     .apply { if (body != null) post(body) }.build()
-                val noCookies = testClient ?: clientFor(settings.first())
-                val sourceClient = session.client(noCookies)
+                val config = settings.first()
                 var sentCrossOrigin = false
                 var hops = 0
                 while (true) {
                     val blockedFor = session.retryAt.get() - elapsedMillis()
                     if (blockedFor > 0) return@withPermit SourceResult.Failure(SourceError.RateLimited(blockedFor))
-                    val client = if (sentCrossOrigin) noCookies else sourceClient
+                    val vpn = if (config.canUseSourceVpn(request.url, policy)) activeVpn() else null
+                    val noCookies = testClient ?: clientFor(config, vpn)
+                    val client = if (sentCrossOrigin) noCookies else session.client(noCookies)
                     val requestedAt = elapsedMillis()
                     val response = execute(client, request, limitBytes)
                     diagnostics(sourceRequestDiagnostic(request, response.status, elapsedMillis() - requestedAt, origin))
@@ -190,15 +203,31 @@ internal class NetworkStack private constructor(
     }
 
     @Synchronized
-    private fun clientFor(config: SourceNetworkSettings): OkHttpClient {
-        current?.let { if (it.first == config) return it.second }
+    private fun clientFor(config: SourceNetworkSettings, vpn: Network?): OkHttpClient {
+        if (vpn == null) {
+            current?.let { if (it.first == config) return it.second }
+        } else {
+            vpnClient?.let { if (it.first == vpn) return it.second }
+        }
+        val dns = if (vpn == null) Dns.SYSTEM else object : Dns {
+            override fun lookup(hostname: String) = vpn.getAllByName(hostname).toList()
+        }
         val builder = root.newBuilder().connectionPool(ConnectionPool())
-            .dns(PublicSourceDns(Dns.SYSTEM))
+            .dns(PublicSourceDns(dns, boundToVpn = vpn != null))
             .addNetworkInterceptor { chain ->
                 val connectedTarget = chain.connection()?.route()?.socketAddress?.address
-                if (connectedTarget == null || !isPublicAddress(connectedTarget)) throw UnsafeSourceAddress()
+                if (connectedTarget == null ||
+                    !allowsSourceAddress(chain.request().url.host, connectedTarget, boundToVpn = vpn != null)
+                ) throw UnsafeSourceAddress()
                 chain.proceed(chain.request())
             }
+        if (vpn != null) {
+            // Resolve and connect on the same network, with no default-socket fallback on VPN loss.
+            val client = builder.socketFactory(vpn.socketFactory).build()
+            vpnClient?.second?.connectionPool?.evictAll()
+            vpnClient = vpn to client
+            return client
+        }
         if (config.proxy != SourceProxy.DIRECT) {
             require(config.proxyHost.isNotBlank() && config.proxyPort in 1..65535)
             builder.socketFactory(PinnedTunnelSocketFactory(config.proxy, config.proxyHost, config.proxyPort))
