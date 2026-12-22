@@ -999,7 +999,7 @@ class MpvPlayerController(
         if (item.ticket != null) throw streamUnsupported()
         withContext(NonCancellable) {
             backend = PlatformPlaybackBackend.open(app, item.input, window, audioAttributes, item.position) {
-                mutableSubtitleText.value = it
+                mutableSubtitleText.value = it?.let(::plainSubtitleText)
             }
         }
         item.preferredMode = PlaybackEngine.ANDROID_MEDIA_PLAYER

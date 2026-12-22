@@ -30,9 +30,17 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
+import com.btplayer.app.engine.player.plainSubtitleText
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private class EncodingPreview(val decoded: DecodedSubtitle) {
+    val text = subtitlePreview(decoded.text)
+    val canApply = decoded.text.isNotBlank()
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -87,18 +95,19 @@ internal fun SubtitleEncodingDialog(
     var selected by remember(draft) { mutableStateOf(draft.initialEncoding) }
     // Key the preview and the confirm action together, including while a new decode is in flight.
     val choice = selected
-    var decoded by remember(draft, choice) { mutableStateOf<DecodedSubtitle?>(null) }
+    var loaded by remember(draft, choice) { mutableStateOf<EncodingPreview?>(null) }
     var failed by remember(draft, choice) { mutableStateOf(false) }
     LaunchedEffect(draft, choice) {
         try {
-            decoded = draft.decode(choice)
+            loaded = withContext(Dispatchers.Default) { EncodingPreview(draft.decode(choice)) }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             failed = true
         }
     }
-    val preview = remember(decoded) { decoded?.let { subtitlePreview(it.text) } }
+    val result = loaded
+    val preview = result?.text
     AlertDialog(
         onDismissRequest = { if (!saving) onDismiss() },
         containerColor = palette.cardSurface,
@@ -121,7 +130,7 @@ internal fun SubtitleEncodingDialog(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
-                        decoded?.let { "预览 · " + it.charset.name() } ?: "预览",
+                        result?.let { "预览 · " + it.decoded.charset.name() } ?: "预览",
                         style = MaterialTheme.typography.labelMedium, color = palette.accent,
                     )
                     Text(
@@ -150,10 +159,9 @@ internal fun SubtitleEncodingDialog(
             }
         },
         confirmButton = {
-            val result = decoded
             TextButton(
-                enabled = !saving && result != null && result.text.isNotBlank(),
-                onClick = { if (result != null && selected == choice) onApply(choice, result) },
+                enabled = !saving && result?.canApply == true,
+                onClick = { if (result != null && selected == choice) onApply(choice, result.decoded) },
             ) {
                 Text(if (saving) "正在加载…" else if (draft.replacing != null) "应用编码" else "加载字幕")
             }
@@ -164,19 +172,92 @@ internal fun SubtitleEncodingDialog(
 
 /** Omit timing and layout markup without changing the text written to the player. */
 internal fun subtitlePreview(text: String): String {
-    val head = text.take(64 * 1024)
-    val ass = head.contains("[Events]", ignoreCase = true)
-    return head.lineSequence().map { it.trim() }.mapNotNull { line ->
-        when {
-            line.isBlank() || "-->" in line || line.toLongOrNull() != null -> null
-            line.startsWith("Dialogue:", ignoreCase = true) ->
-                line.split(',', limit = 10).getOrNull(9)?.replace("\\N", " ")
-            ass || line.startsWith("WEBVTT") || line.startsWith("NOTE ") -> null
-            else -> line
-        }
-    }.map { it.take(512).replace(subtitleMarkup, "").trim() }
+    // Long comments may precede the first cue. Read lazily until we have three lines of dialogue.
+    val source = text.removePrefix("\uFEFF").trimStart()
+    val lines = source.lineSequence().map { it.trim() }
+    val webVtt = source.startsWith("WEBVTT", ignoreCase = true)
+    val dialogue = when {
+        webVtt -> previewWebVtt(lines)
+        source.startsWith("Dialogue:", true) -> previewAss(lines)
+        // A literal [Events] in the body of a timed cue is dialogue, even on its own line.
+        lines.takeWhile { !isPreviewTiming(it) }.any { it.equals("[Events]", true) } ->
+            previewAss(lines.dropWhile { !it.equals("[Events]", true) }.drop(1))
+        else -> previewSrt(lines)
+    }
+    return dialogue.flatMap { line ->
+        val sample = line.take(512)
+        plainSubtitleText(if (webVtt) sample.replace(vttMarkup, "") else sample).lineSequence()
+    }.map { it.trim() }
         .filter { it.isNotEmpty() }.take(3).joinToString("\n")
 }
 
-// Android's ICU regex parser requires the literal closing brace to be escaped too.
-private val subtitleMarkup = Regex("""\{\\[^}]*\}|<[^>]+>""")
+private const val PREVIEW_TIME = """(?:\d{1,3}:[0-5]\d:[0-5]\d(?:[,.]\d{1,3})?|[0-5]\d:[0-5]\d[,.]\d{1,3})"""
+private val previewTiming = Regex("""$PREVIEW_TIME[ \t]*-->[ \t]*$PREVIEW_TIME(?:[ \t]+.*)?""")
+
+private fun isPreviewTiming(line: String) = "-->" in line && previewTiming.matches(line)
+
+private fun previewAss(events: Sequence<String>): Sequence<String> = sequence {
+    var textColumn = 9 // Default for ASS and SSA when there is no Format declaration.
+    for (line in events) {
+        if (line.startsWith('[') && line.endsWith(']')) break
+        if (line.startsWith("Format:", true)) {
+            textColumn = line.substringAfter(':').splitToSequence(',').indexOfFirst { it.trim().equals("Text", true) }
+        } else if (textColumn >= 0 && line.startsWith("Dialogue:", true)) {
+            // Text is the last field and may contain commas.
+            val text = line.substringAfter(':').splitToSequence(',', limit = textColumn + 1)
+                .elementAtOrNull(textColumn) ?: continue
+            yield(text.replace("\\N", " ").replace("\\n", " "))
+        }
+    }
+}
+
+private val vttBlock = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
+
+private fun previewWebVtt(lines: Sequence<String>): Sequence<String> = sequence {
+    var metadata = false
+    var inCue = false
+    for (line in lines) {
+        when {
+            line.isEmpty() -> {
+                metadata = false
+                inCue = false
+            }
+            metadata -> continue
+            !inCue && vttBlock.matches(line) -> metadata = true
+            isPreviewTiming(line) -> inCue = true
+            inCue -> yield(line)
+        }
+    }
+}
+
+private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
+    var inCue = false
+    var hasText = false
+    var index: Int? = null
+    var pending: String? = null
+    // Hold one line until we know whether a timestamp follows it. In SRTs without
+    // blank separators, only a consecutive number after dialogue starts a new cue.
+    for (line in lines + "") {
+        val timing = isPreviewTiming(line)
+        val number = if (timing) {
+            pending?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+                ?.takeIf { !inCue || (hasText && index == it - 1) }
+        } else null
+        if (pending != null && number == null) {
+            yield(pending)
+            hasText = true
+        }
+        if (timing || line.isEmpty()) {
+            inCue = timing
+            hasText = false
+            index = number
+            pending = null
+        } else {
+            pending = line
+        }
+    }
+}
+
+private val vttMarkup = Regex(
+    """</?(?:c|i|b|u|ruby|rt)(?:\.[^\s<>]+)?>|</?(?:v|lang)(?:[. \t][^<>]*)?>|<(?:\d+:)?\d\d:\d\d\.\d{3}>""",
+)

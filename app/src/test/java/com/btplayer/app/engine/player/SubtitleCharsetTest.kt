@@ -251,6 +251,98 @@ class SubtitleCharsetTest {
         assertThrows<IOException> { helper.decode(byteArrayOf(0, 1, 2), Charsets.UTF_8) }
     }
 
+    fun previewKeepsArrowsAndNumbersInUnnumberedCues() {
+        val text = "00:00:00 --> 00:00:20,900\r\n出口 --> 右侧\r\n42\r\n" +
+            "00:00:20.90 --> 00:00:35\r\n7\r\n00:00:36 --> 00:03:40.5\r\n8"
+        assertEquals("出口 --> 右侧\n42\n7", subtitlePreview(text))
+        assertEquals("42", subtitlePreview(cue("42")))
+    }
+
+    fun previewDistinguishesSrtIndicesFromNumericDialogue() {
+        val text = "\uFEFF17\n00:00:00,000 --> 00:00:20,000\n站台\n2026\n 018 \n" +
+            "00:00:21,000 --> 00:00:45,000 X1:20 X2:100\n<i>下一站</i>"
+        assertEquals("站台\n2026\n下一站", subtitlePreview(text))
+        assertEquals("2\n3", subtitlePreview(cue("2") + "9\n00:00:03,000 --> 00:00:04,000\n3"))
+        val noSeparator = "1\n00:00:01,000 --> 00:00:02,000\n2\n00:00:02,000 --> 00:00:03,000\n3"
+        assertEquals("2\n3", subtitlePreview(noSeparator))
+    }
+
+    fun previewKeepsDialogueInWebVttAndAssWithoutCueMetadata() {
+        val vtt = "WEBVTT\n\nNOTE editor\nhidden\n\nintro\n00:01.000 --> 00:03.000 align:start\n" +
+            "<b>出口 --> 右侧</b>\n\n2\n00:03.000 --> 00:04.000\n42"
+        assertEquals("出口 --> 右侧\n42", subtitlePreview(vtt))
+        val ass = "[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\b1}出口 --> 右侧\\N42"
+        assertEquals("出口 --> 右侧 42", subtitlePreview(ass))
+    }
+
+    fun previewTreatsEventsInsideTimedCuesAsDialogue() {
+        val srt = cue("请打开 [Events] 选项\n[Events]\n返回")
+        assertEquals("请打开 [Events] 选项\n[Events]\n返回", subtitlePreview(srt))
+        val vtt = "WEBVTT\n\n00:00.000 --> 00:02.000\n[Events]\n\n00:02.000 --> 00:03.000\n继续"
+        assertEquals("[Events]\n继续", subtitlePreview(vtt))
+    }
+
+    fun previewSkipsEntireWebVttMetadataBlocks() {
+        val timing = "00:01.000 --> 00:03.000"
+        val header = "\uFEFFWEBVTT\n\nNOTE\t编辑\n$timing\n注释\n\nSTYLE\n$timing\n样式\n\n" +
+            "REGION\n$timing\n区域\n\nNOTE\n$timing\n忽略\n\n"
+        assertEquals("", subtitlePreview(header))
+        val text = header + "chapter\n$timing align:start\nNOTE 1\nSTYLE\nREGION"
+        assertEquals("NOTE 1\nSTYLE\nREGION", subtitlePreview(text.replace("\n", "\r\n")))
+    }
+
+    fun previewReadsAssTextFromTheDeclaredEventsFormat() {
+        val text = "[Script Info]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,标题\n" +
+            "[V4+ Styles]\nFormat: Name, Fontname\n[Events]\nFormat: Start, End, Text\n" +
+            "Comment: 0:00:01.00,0:00:02.00,注释\nDialogue: 0:00:01.00,0:00:02.00,{\\b1}你好,世界\\N再见\n" +
+            "Format: Layer, Start, End, TEXT\nDialogue: 0,0:00:02.00,0:00:03.00,第二行\n" +
+            "[Fonts]\nDialogue: 0,0:00:03.00,0:00:04.00,Default,,0,0,0,,忽略"
+        assertEquals("你好,世界 再见\n第二行", subtitlePreview(text))
+        val ssa = "Dialogue: Marked=0,0:00:01.00,0:00:03.00,Default,,0,0,0,,默认,格式"
+        assertEquals("默认,格式", subtitlePreview(ssa))
+    }
+
+    fun previewFindsAssDialogueAfterLongHeadersAndComments() {
+        val header = "[Script Info]\n" + "; production notes\n".repeat(4_000) +
+            "[Events]\nFormat: Start, End, Text\n" +
+            "Comment: 0:00:00.00,0:00:02.00,注释\n".repeat(2_000)
+        assertEquals("", subtitlePreview(header))
+        val dialogue = "Dialogue: 0:00:02.00,0:00:03.00,{\\i1}你好,世界\\N再见"
+        assertEquals("你好,世界 再见", subtitlePreview(header + dialogue))
+    }
+
+    fun previewSkipsLongVttNotesWithoutLosingTheFirstCue() {
+        val timing = "00:01.000 --> 00:03.000"
+        val header = "WEBVTT\n\nNOTE\n" + "Production note\n".repeat(9_000) + "$timing\n注释\n\n"
+        assertEquals("", subtitlePreview(header))
+        assertEquals("甲\n乙\n丙", subtitlePreview(header + "$timing\n<v 旁白>甲<br>乙\n丙\n丁"))
+    }
+
+    fun previewKeepsComparisonsAndLiteralBrackets() {
+        val text = "2 < 3 且 5 > 4\nA --> B\n<未知> <b>结束</b>"
+        assertEquals("2 < 3 且 5 > 4\nA --> B\n<未知> 结束", subtitlePreview(cue(text)))
+        assertEquals("a<b && c>d", subtitlePreview(cue("a<b && c>d")))
+    }
+
+    fun previewShowsOnlyThreeLinesAfterSubtitleBreaks() {
+        val text = "{\\an8}<I>开门</I><br />请下车<BR><font color=\"#ff6600\">出口 &amp; 入口</font>\n结束"
+        assertEquals("开门\n请下车\n出口 & 入口", subtitlePreview(cue(text)))
+    }
+
+    fun previewDecodesEntitiesOnceAndSkipsVttCueTags() {
+        val text = "WEBVTT\n\n00:01.000 --> 00:04.000\n<v 主持人><c.red>1</c><00:02.000> &lt;i&gt; " +
+            "&#x4E2D;&#25991; &amp;lt; &unknown; AT&T</v>"
+        assertEquals("1 <i> 中文 &lt; &unknown; AT&T", subtitlePreview(text))
+    }
+
+    fun platformTextKeepsLineBreaksAndUnrecognizedMarkup() {
+        assertEquals("下一站\n终点", plainSubtitleText("<i>下一站</i>\n<B>终点</B>"))
+        assertEquals("开门\n请下车", plainSubtitleText("{\\an8}开门<br>请下车"))
+        val literal = "2 < 3 且 5 > 4\nA --> B\n<未知> &copy &oops; <b\n> 42"
+        assertEquals(literal, plainSubtitleText(literal))
+        assertEquals("<b> &lt; & 中文", plainSubtitleText("&lt;b&gt; &amp;lt; &amp; &#x4e2d;&#25991;"))
+    }
+
     fun zipPreviewPreservesEntryAndChecksRemainder() {
         val first = cue("等等").toByteArray(charset("Big5"))
         val second = cue("片尾").toByteArray(charset("GBK"))
