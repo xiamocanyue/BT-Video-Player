@@ -173,6 +173,39 @@ class SubtitleServiceTest {
         check(requests.size == 7)
     }
 
+    fun invalidSizedDownloadsStayRemovableAndAreNeverReused() = test { api ->
+        respond = { request, response ->
+            val body = if (request.url.encodedPath == "/strapi/uploads/demo.srt") cue
+                else """{"download_url":"/uploads/demo.srt"}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val file = (api.fetch(sample, key) as SourceResult.Success).value
+        val original = api.downloaded(key).single()
+        val maxFile = SubtitleCharsetHelper.MAX_FILE.toLong()
+        val maxZip = MAX_SUBTITLE_DOWNLOAD_BYTES.toLong()
+        val zip = original.copy(file = File(file.parentFile, "demo.zip"))
+        check(original.copy(sizeBytes = maxFile).hasSupportedSize)
+        check(!original.copy(sizeBytes = maxFile + 1).hasSupportedSize)
+        check(zip.copy(sizeBytes = maxZip).hasSupportedSize && !zip.copy(sizeBytes = maxZip + 1).hasSupportedSize)
+
+        file.writeBytes(byteArrayOf())
+        val empty = api.downloaded(key).single()
+        check(empty.sizeBytes == 0L && !empty.hasSupportedSize)
+        check(!api.removeDownload(key, original) && !api.removeDownload("LOCAL:other", empty))
+        check(requests.size == 2 && file.exists())
+        check((api.fetch(sample, key) as SourceResult.Success).value == file && requests.size == 4)
+        check(!api.removeDownload(key, empty) && file.readText() == cue)
+
+        java.io.RandomAccessFile(file, "rw").use { it.setLength(maxFile + 1) }
+        val oversized = api.downloaded(key).single()
+        check(!oversized.hasSupportedSize && api.removeDownload(key, oversized))
+        check(api.downloaded(key).isEmpty() && !file.exists())
+        check((api.fetch(sample, key) as SourceResult.Success).value == file)
+        file.writeBytes(byteArrayOf())
+        check(api.removeDownload(key, api.downloaded(key).single()))
+        check(!file.exists() && requests.size == 6)
+    }
+
     fun explicitDownloadRepairsDamagedSubtitlesOnlyAfterValidation() = test { api ->
         var content = cue
         respond = { request, response ->

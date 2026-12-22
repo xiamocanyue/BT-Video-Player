@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.domain.*
 import com.btplayer.app.engine.source.WEBSITE
+import com.btplayer.app.engine.source.hasSupportedSize
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
 import com.btplayer.app.ui.components.formatRelativeTime
@@ -202,14 +203,20 @@ internal fun OnlineSubtitleSheet(
                         if (error == null) item { Hint("正在读取已下载字幕…") }
                     } else {
                         item {
+                            val invalid = downloads.count { !it.hasSupportedSize }
+                            val statusText = if (invalid == 0) "可离线加载" else "$invalid 份大小异常"
                             Hint(if (downloads.isEmpty()) "当前视频还没有下载过字幕" else
-                                "本视频共 " + downloads.size + " 份 · " + formatBytes(downloads.sumOf { it.sizeBytes }) + " · 可离线加载")
+                                "本视频共 " + downloads.size + " 份 · " + formatBytes(downloads.sumOf { it.sizeBytes }) + " · " + statusText)
                         }
                         items(downloads, key = { it.file.name }) { entry ->
-                            val detail = listOf(entry.file.extension.uppercase(), formatBytes(entry.sizeBytes),
-                                formatRelativeTime(entry.modifiedMs)).joinToString(" · ")
+                            val note = when {
+                                entry.sizeBytes == 0L -> "空文件，请重新下载"
+                                !entry.hasSupportedSize -> "文件过大，请换一份字幕"
+                                else -> formatRelativeTime(entry.modifiedMs)
+                            }
+                            val detail = listOf(entry.file.extension.uppercase(), formatBytes(entry.sizeBytes), note).joinToString(" · ")
                             SubtitleRow(entry.displayName.substringBeforeLast('.'), detail, "加载", idle,
-                                remove = { pendingRemoval = entry }) {
+                                remove = { pendingRemoval = entry }, actionEnabled = entry.hasSupportedSize) {
                                 runRequest("正在加载…") { loadFile(entry.file) }
                             }
                         }
@@ -272,14 +279,15 @@ private fun Hint(text: String) {
 
 @Composable
 private fun SubtitleRow(
-    title: String, detail: String, action: String, enabled: Boolean, remove: (() -> Unit)? = null, click: () -> Unit,
+    title: String, detail: String, action: String, enabled: Boolean, remove: (() -> Unit)? = null,
+    actionEnabled: Boolean = true, click: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Hint(detail)
         }
-        TextButton(enabled = enabled, onClick = click) { Text(action) }
+        TextButton(enabled = enabled && actionEnabled, onClick = click) { Text(action) }
         if (remove != null) {
             IconButton(enabled = enabled, onClick = remove) {
                 Icon(Icons.Outlined.DeleteOutline, "删除下载的字幕 $title", tint = LocalBtPalette.current.inkSecondary)
