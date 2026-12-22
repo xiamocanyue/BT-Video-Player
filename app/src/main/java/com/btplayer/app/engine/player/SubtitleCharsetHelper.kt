@@ -6,8 +6,12 @@ import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.Charset
+import java.nio.charset.CharsetDecoder
+import java.nio.charset.CharsetEncoder
+import java.nio.charset.CoderResult
 import java.nio.charset.CodingErrorAction
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -152,9 +156,13 @@ class SubtitleCharsetHelper {
     private fun scanZip(input: InputStream, consume: (String, ByteArray) -> Unit) {
         val paths = mutableSetOf<java.nio.file.Path>()
         var total = 0
-        ZipInputStream(CompressedLimit(input)).use { zip ->
+        ZipInputStream(CompressedLimit(input), ZipNameCharset).use { zip ->
             while (true) {
-                val entry = zip.nextEntry ?: break
+                val entry = try {
+                    zip.nextEntry
+                } catch (invalid: IllegalArgumentException) {
+                    throw IOException("Invalid subtitle archive entry", invalid)
+                } ?: break
                 if (paths.size >= MAX_ENTRIES) throw IOException("Too many subtitle archive entries")
                 val name = entry.name.removeSuffix("/")
                 if (name.isEmpty() || name.length > 512 || name.any { it in "\\:\u0000" } ||
@@ -330,6 +338,26 @@ class SubtitleCharsetHelper {
             if (read < 0) return output.toByteArray()
             if (read > max - output.size()) throw IOException("Subtitle data exceeds size limit")
             output.write(buffer, 0, read)
+        }
+    }
+
+    // ZipInputStream handles entries flagged as UTF-8 itself. For unflagged names it passes
+    // one complete name at a time, so we can retry just that name without reopening the stream.
+    private object ZipNameCharset : Charset("x-btplayer-zip-name", emptyArray()) {
+        override fun contains(cs: Charset) = cs == this || Charsets.UTF_8.contains(cs)
+        override fun canEncode() = false
+        override fun newEncoder(): CharsetEncoder = throw UnsupportedOperationException()
+
+        override fun newDecoder(): CharsetDecoder = object : CharsetDecoder(this, 1f, 1f) {
+            override fun decodeLoop(input: ByteBuffer, output: CharBuffer): CoderResult {
+                val start = input.position()
+                val written = output.position()
+                val result = Charsets.UTF_8.newDecoder().decode(input, output, true)
+                if (!result.isError || !Charset.isSupported("GBK")) return result
+                input.position(start)
+                output.position(written)
+                return Charset.forName("GBK").newDecoder().decode(input, output, true)
+            }
         }
     }
 

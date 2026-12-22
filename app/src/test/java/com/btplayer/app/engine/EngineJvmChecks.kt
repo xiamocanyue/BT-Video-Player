@@ -148,6 +148,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::longSubtitleHeadersSurviveDownloadAndOfflineReuse,
             SubtitleCharsetTest()::unicodeSubtitlesRespectBomAndStrictDecoding,
             SubtitleCharsetTest()::zipPreviewPreservesEntryAndChecksRemainder,
+            SubtitleCharsetTest()::zipNamesPreferUtf8AndSupportLegacyChineseWithoutChangingContents,
+            SubtitleCharsetTest()::zipNamesRejectInvalidUtf8FlagsAndUnsafeTrailingEntries,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
             SubtitleCharsetTest()::archiveEntriesReuseOnlyTheirOwnTrackAndEncoding,
             SubtitleCharsetTest()::editingAnotherZipEntryDetectsItsOwnEncoding,
