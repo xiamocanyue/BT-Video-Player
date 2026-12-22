@@ -40,6 +40,7 @@ import com.btplayer.app.core.storage.HashNormalizerTest
 import com.btplayer.app.engine.bt.BandwidthAndDiagnosticsTest
 import com.btplayer.app.engine.bt.PiecePoolTest
 import com.btplayer.app.engine.bt.cancelledReadLogsDebugAndTimeoutLogsWarning
+import com.btplayer.app.engine.bt.aboutDiagnosticsIncludeEachDownloadWithoutRawIds
 import com.btplayer.app.engine.bt.periodicDownloadSamplesAreRateLimitedAndReportIsNumeric
 import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
@@ -260,6 +261,7 @@ object EngineJvmChecks {
             WorkCodeTest()::pastedMultipartFilenamesKeepDistinctParts,
             HashNormalizerTest()::brokenDisplayNameDoesNotDiscardTrackersOrWeakenHashChecks,
             ::cancelledReadLogsDebugAndTimeoutLogsWarning,
+            ::aboutDiagnosticsIncludeEachDownloadWithoutRawIds,
             ::periodicDownloadSamplesAreRateLimitedAndReportIsNumeric,
             ::tailMoovSchedulesHeadAndActualIndexTogether,
             ::splitPreviewSamplingPreservesPreviousOutput,
