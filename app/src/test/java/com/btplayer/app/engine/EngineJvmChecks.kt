@@ -67,6 +67,7 @@ import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
 import com.btplayer.app.ui.player.preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds
 import com.btplayer.app.ui.player.platformSyncRequiresASelectedAppTimedTrack
 import com.btplayer.app.ui.player.subtitleNudgesPreservePrecisionAndStopAtBothLimits
+import com.btplayer.app.ui.player.queuedSubtitleStepsUseThePreviousResult
 import java.io.File
 
 /** Standalone JVM suite so engine tests can run without changing the app's Gradle dependencies. */
@@ -287,6 +288,7 @@ object EngineJvmChecks {
             ::preciseSubtitleTimingAcceptsOnlyBoundedMilliseconds,
             ::platformSyncRequiresASelectedAppTimedTrack,
             ::subtitleNudgesPreservePrecisionAndStopAtBothLimits,
+            ::queuedSubtitleStepsUseThePreviousResult,
             HashNormalizerTest()::decodesAndDeduplicatesHttpWebSeeds,
             HashNormalizerTest()::acceptsEncodedHostsAndIpv6AndRejectsInvalidPeers,
             HashNormalizerTest()::capsUniqueHintsAfterValidation,

@@ -528,8 +528,14 @@ class MpvPlayerController(
         applyOptions()
     }
 
-    suspend fun setSubtitleDelayMs(delayMs: Long) = operation {
-        updateSubtitleSettings(subtitleSettings.value.copy(delayMs = delayMs.coerceIn(-60_000L, 60_000L)))
+    suspend fun setSubtitleDelayMs(delayMs: Long) = updateSubtitleDelayMs(null) { delayMs }
+
+    internal suspend fun updateSubtitleDelayMs(host: Any?, change: (Long) -> Long) = operation {
+        if (host != null && host !== activeHost) return@operation
+        // Several taps can queue before the UI receives the first new value.
+        val current = subtitleSettings.value
+        val next = change(current.delayMs).coerceIn(-60_000L, 60_000L)
+        updateSubtitleSettings(current.copy(delayMs = next))
         applyOptions()
     }
 

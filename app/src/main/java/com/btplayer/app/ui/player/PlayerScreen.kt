@@ -157,7 +157,7 @@ internal fun PlayerScreen(
     onResetSubtitleSettings: () -> Unit,
     onPickLocalSubtitle: () -> Unit,
     onChangeSubtitleEncoding: (Long) -> Unit,
-    onSubtitleDelayChange: (Long) -> Unit,
+    onSubtitleDelayChange: (SubtitleDelayChange) -> Unit,
     onSubtitleScaleChange: (Float) -> Unit,
     onSearchOnlineSubtitles: (String) -> Unit,
     modifier: Modifier = Modifier,

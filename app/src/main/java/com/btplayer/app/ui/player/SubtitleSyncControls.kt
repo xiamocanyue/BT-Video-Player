@@ -41,6 +41,8 @@ import kotlin.math.abs
 
 private const val MAX_DELAY_MS = 60_000L
 
+internal typealias SubtitleDelayChange = (Long) -> Long
+
 internal fun supportsSubtitleSync(platformPlayer: Boolean, tracks: List<SubtitleTrackInfo>): Boolean =
     !platformPlayer || tracks.any { it.isSelected && it.isPlatformSrt }
 
@@ -53,6 +55,10 @@ internal fun parseSubtitleDelayMs(text: String, early: Boolean): Long? {
 internal fun nudgeSubtitleDelayMs(delayMs: Long, stepMs: Int): Long =
     (delayMs.coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS) + stepMs).coerceIn(-MAX_DELAY_MS, MAX_DELAY_MS)
 
+internal fun subtitleDelayStep(stepMs: Int): SubtitleDelayChange = { current ->
+    if (stepMs == 0) 0L else nudgeSubtitleDelayMs(current, stepMs)
+}
+
 private fun delayLabel(ms: Long) = when {
     ms < 0 -> "提前 " + abs(ms) + " 毫秒"
     ms > 0 -> "延后 $ms 毫秒"
@@ -60,7 +66,7 @@ private fun delayLabel(ms: Long) = when {
 }
 
 @Composable
-internal fun SubtitleSyncControls(delayMs: Long, supported: Boolean, onChange: (Long) -> Unit) {
+internal fun SubtitleSyncControls(delayMs: Long, supported: Boolean, onChange: (SubtitleDelayChange) -> Unit) {
     val palette = LocalBtPalette.current
     if (!supported) {
         Text("当前没有可调整时间的字幕轨道", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
@@ -75,11 +81,11 @@ internal fun SubtitleSyncControls(delayMs: Long, supported: Boolean, onChange: (
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             for (step in listOf(-500, -100, 0, 100, 500)) {
-                val next = if (step == 0) 0L else nudgeSubtitleDelayMs(delayMs, step)
+                val change = subtitleDelayStep(step)
                 val description = if (step == 0) "重置字幕时间" else "字幕" + delayLabel(step.toLong())
                 OutlinedButton(
-                    enabled = next != delayMs,
-                    onClick = { onChange(next) },
+                    enabled = change(delayMs) != delayMs,
+                    onClick = { onChange(change) },
                     modifier = Modifier.weight(1f).semantics { contentDescription = description },
                     contentPadding = PaddingValues(horizontal = 2.dp),
                 ) {
@@ -93,8 +99,8 @@ internal fun SubtitleSyncControls(delayMs: Long, supported: Boolean, onChange: (
         }
     }
     if (editing) {
-        SubtitleSyncDialog(delayMs, onDismiss = { editing = false }) {
-            onChange(it)
+        SubtitleSyncDialog(delayMs, onDismiss = { editing = false }) { exact ->
+            onChange { exact }
             editing = false
         }
     }
