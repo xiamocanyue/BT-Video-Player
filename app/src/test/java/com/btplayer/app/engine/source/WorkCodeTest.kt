@@ -15,6 +15,20 @@ class WorkCodeTest {
         assertEquals(emptySet<String>(), extractWorkCodes("1pondo-123456_0012"))
     }
 
+    fun mediaLabelsDoNotBecomeCodesInsideTitles() {
+        for (tag in listOf("HDR10", "hdr10+", "ＣＤ０２", "Disc 02", "disk_01")) {
+            assertEquals(null, searchWorkCode("Movie.[$tag].mp4"))
+            assertEquals("ABC-123", searchWorkCode("abc123.[$tag].mkv"))
+            assertEquals(null, searchWorkCode("ABC-123 [$tag] DEF456"))
+        }
+        assertEquals("1PONDO-123456_001", searchWorkCode("1pondo-123456_001 [CD02].mkv"))
+        assertEquals("CD-02", searchWorkCode(" CD02 "))
+        assertEquals("HDR-10", normalizeWorkCode("hdr10"))
+        assertEquals("HDR-10", searchWorkCode("[HDR-10] title"))
+        assertEquals("CD-123", searchWorkCode("title CD123"))
+        assertEquals(null, searchWorkCode("ABC-123 CD-02"))
+    }
+
     fun pastedMultipartFilenamesKeepDistinctParts() {
         val first = "1PONDO-123456_001"
         val second = "1PONDO-123456_002"

@@ -31,9 +31,16 @@ internal fun workCodeQueries(code: String): List<String> {
     }.distinct()
 }
 
+// Keep explicit codes like CD-02 and direct input like CD02. Only suppress labels in a title.
+private val embeddedMediaLabel = Regex("""HDR10|(?:CD|DISC|DISK)[ \t_]*[0-9]{2}""")
+
 /** Walk all complete tokens so matching is independent of which code a rule extracts first. */
-internal fun extractWorkCodes(title: String): Set<String> =
-    codeToken.findAll(codeText(title)).map { it.normalizedCode() }.toCollection(linkedSetOf())
+internal fun extractWorkCodes(title: String): Set<String> {
+    val text = codeText(title).trim()
+    return codeToken.findAll(text)
+        .filterNot { it.value.length < text.length && embeddedMediaLabel.matches(it.value) }
+        .mapTo(linkedSetOf()) { it.normalizedCode() }
+}
 
 private fun codeText(input: String): String =
     Normalizer.normalize(input, Normalizer.Form.NFKC).uppercase(Locale.ROOT).replace(unicodeDash, "-")

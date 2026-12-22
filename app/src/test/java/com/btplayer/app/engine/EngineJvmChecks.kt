@@ -269,6 +269,7 @@ object EngineJvmChecks {
             ::restoredSamplesSkipDownloadsAndDuplicateFrames,
             SourceNetworkTest()::wifiOnlyRequiresAnUnambiguousDefaultTransport,
             WorkCodeTest()::searchAcceptsOneUniqueCodeAndKeepsMultipartNumbers,
+            WorkCodeTest()::mediaLabelsDoNotBecomeCodesInsideTitles,
             WorkCodeTest()::pastedMultipartFilenamesKeepDistinctParts,
             HashNormalizerTest()::brokenDisplayNameDoesNotDiscardTrackersOrWeakenHashChecks,
             ::cancelledReadLogsDebugAndTimeoutLogsWarning,
