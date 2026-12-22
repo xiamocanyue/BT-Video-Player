@@ -604,18 +604,19 @@ internal fun PlayerScreen(
                                 horizontalArrangement = Arrangement.End,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
+                                FlowRow(
                                     modifier = Modifier
-                                        .clip(CircleShape)
+                                        .clip(RoundedCornerShape(20.dp))
                                         .background(Color.Black.copy(alpha = 0.72f))
                                         .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                 ) {
                                     listOf(0.75f, 1.0f, 1.25f, 1.5f, 2.0f).forEach { speedOption ->
                                         val selected = abs(speedOption - playbackSpeed) < 0.05f
                                         Text(
                                             text = "${speedOption}x",
+                                            maxLines = 1,
                                             color = if (selected) Color.White else Color.White.copy(alpha = 0.78f),
                                             fontSize = 12.sp,
                                             fontFamily = FontFamily.Monospace,
@@ -734,15 +735,9 @@ internal fun PlayerScreen(
                             )
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
+                        PlayerActionRow(
+                            spacing = 2.dp,
+                            leading = {
                                 IconButton(onClick = { quickJump(-QUICK_JUMP_STEP_MS) }) {
                                     Icon(
                                         imageVector = Icons.Outlined.Replay10,
@@ -768,11 +763,8 @@ internal fun PlayerScreen(
                                         modifier = Modifier.size(24.dp),
                                     )
                                 }
-                            }
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
+                            },
+                            actions = {
                                 val primary = subtitleTracks.firstOrNull { it.isSelected }
                                 IconButton(onClick = {
                                     showSpeedPicker = false
@@ -809,8 +801,8 @@ internal fun PlayerScreen(
                                         .clickable { showSpeedPicker = !showSpeedPicker }
                                         .padding(horizontal = 6.dp, vertical = 5.dp),
                                 )
-                            }
-                        }
+                            },
+                        )
                     }
                 }
 
@@ -847,6 +839,7 @@ internal fun PlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .statusBarsPadding()
                     .navigationBarsPadding()
                     .verticalScroll(scroll)
                     .padding(horizontal = 16.dp, vertical = 16.dp),
@@ -854,12 +847,13 @@ internal fun PlayerScreen(
             ) {
                 if (adjusting) {
                     val external = subtitleTracks.firstOrNull { it.isSelected && it.isExternal }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    PlayerActionRow(leading = {
                         IconButton(onClick = { adjusting = false }) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回字幕选择", tint = palette.inkPrimary)
                         }
-                        Text("字幕调节", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                        Text("字幕调节", style = MaterialTheme.typography.titleMedium,
                             color = palette.inkPrimary)
+                    }) {
                         CompactPillButton("重置本片字幕", onClick = {
                             lastPrimary = null
                             onResetSubtitleSettings()
@@ -868,17 +862,18 @@ internal fun PlayerScreen(
                     SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
                     SubtitleScaleControls(subtitleScale, onSubtitleScaleChange)
                     if (external != null) {
-                        CompactPillButton("字幕乱码？更改外挂字幕编码", onClick = {
+                        TextButton(onClick = {
                             showSubtitleSheet = false
                             onChangeSubtitleEncoding(external.trackId)
-                        })
+                        }) { Text("字幕乱码？更改外挂字幕编码") }
                     }
                     return@Column
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("字幕下载", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                PlayerActionRow(leading = {
+                    Text("字幕下载", style = MaterialTheme.typography.titleMedium,
                         color = palette.inkPrimary)
+                }) {
                     CompactPillButton("已下载", onClick = {
                         showSubtitleSheet = false
                         onOpenSubtitleTab(title, SubtitleTab.DOWNLOADS)
@@ -891,9 +886,10 @@ internal fun PlayerScreen(
                 Text("在线搜索会将片名或番号发送给所有已启用的字幕源。",
                     style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
 
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("字幕选择", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                PlayerActionRow(leading = {
+                    Text("字幕选择", style = MaterialTheme.typography.titleMedium,
                         color = palette.inkPrimary)
+                }) {
                     CompactPillButton("本地外挂", icon = Icons.Outlined.FolderOpen, onClick = {
                         showSubtitleSheet = false
                         onPickLocalSubtitle()
@@ -913,6 +909,7 @@ internal fun PlayerScreen(
                         FilterChipPill(
                             label = if (track.isBtCompanion) "BT · $label" else label,
                             selected = track.isSelected,
+                            maxLines = 2,
                             onClick = { onSelectSubtitleTrack(track.trackId) },
                         )
                     }

@@ -2,10 +2,12 @@ package com.btplayer.app.ui.player
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -74,26 +76,34 @@ internal fun SubtitleSyncControls(delayMs: Long, supported: Boolean, onChange: (
     }
     var editing by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("字幕同步 · " + delayLabel(delayMs), modifier = Modifier.weight(1f),
+        PlayerActionRow(leading = {
+            Text("字幕同步 · " + delayLabel(delayMs),
                 style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+        }) {
             TextButton(onClick = { editing = true }) { Text("精确设置") }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (step in listOf(-500, -100, 0, 100, 500)) {
-                val change = subtitleDelayStep(step)
-                val description = if (step == 0) "重置字幕时间" else "字幕" + delayLabel(step.toLong())
-                OutlinedButton(
-                    enabled = change(delayMs) != delayMs,
-                    onClick = { onChange(change) },
-                    modifier = Modifier.weight(1f).semantics { contentDescription = description },
-                    contentPadding = PaddingValues(horizontal = 2.dp),
-                ) {
-                    Text(when {
-                        step == 0 -> "重置"
-                        step > 0 -> "+$step"
-                        else -> step.toString()
-                    }, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+        // Keep the two steps for each direction together when a large font needs a second line.
+        val spacing = Arrangement.spacedBy(6.dp)
+        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = spacing) {
+            for (group in listOf(listOf(-500, -100), listOf(0), listOf(100, 500))) {
+                Row(Modifier.weight(group.size.toFloat()), horizontalArrangement = spacing) {
+                    for (step in group) {
+                        val change = subtitleDelayStep(step)
+                        val description = if (step == 0) "重置字幕时间" else "字幕" + delayLabel(step.toLong())
+                        OutlinedButton(
+                            enabled = change(delayMs) != delayMs,
+                            onClick = { onChange(change) },
+                            modifier = Modifier.weight(1f).widthIn(min = 48.dp)
+                                .semantics { contentDescription = description },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                        ) {
+                            Text(when {
+                                step == 0 -> "重置"
+                                step > 0 -> "+$step"
+                                else -> step.toString()
+                            }, maxLines = 1, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
                 }
             }
         }

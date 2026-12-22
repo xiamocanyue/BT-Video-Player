@@ -6,12 +6,10 @@ import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.engine.player.secondaryChoices
 import com.btplayer.app.ui.theme.LocalBtPalette
@@ -23,10 +21,10 @@ internal fun SecondarySubtitlePicker(tracks: List<SubtitleTrackInfo>, onSelect: 
     val choices = tracks.secondaryChoices()
     val second = choices.firstOrNull { it.isSecondary }
     var expanded by remember(tracks) { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    PlayerActionRow(leading = {
         Text("双语字幕", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-        Spacer(Modifier.width(12.dp))
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+    }) {
+        Box {
             if (choices.isEmpty()) {
                 Text("请先选择主字幕", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
             } else {
