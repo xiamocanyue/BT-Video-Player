@@ -38,10 +38,16 @@ internal class DiscoverPager(
     private var nextPage = 1
     private var job: Job? = null
 
-    fun refresh() {
+    fun clear() {
         job?.cancel()
+        job = null
         nextPage = 1
         previous = DiscoverPageState()
+        mutableState.value = previous
+    }
+
+    fun refresh() {
+        clear()
         load()
     }
 
