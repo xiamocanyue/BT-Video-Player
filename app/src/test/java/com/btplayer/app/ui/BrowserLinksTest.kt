@@ -4,6 +4,29 @@ import com.btplayer.app.ui.browser.*
 import java.net.InetAddress
 
 class BrowserLinksTest {
+    fun snifferUsesLocalTitleAndOneUnambiguousSize() {
+        val url = "https://example.org/files/42.torrent?token=private"
+        val file = checkNotNull(browserLink(url, "下载", "示例影片 第 2 集\n1.25 GiB\n种子文件"))
+        check(file.isTorrent && file.title == "示例影片 第 2 集" && file.sizeHint == "1.25 GiB")
+        check(file.link == url)
+        val named = checkNotNull(browserLink(url, "Download\nEpisode 3", "Other Name\n900 MB"))
+        check(named.title == "Episode 3" && named.sizeHint == "900 MB")
+        val magnet = "magnet:?xt=urn:btih:" + "ab".repeat(20)
+        val link = checkNotNull(browserLink("$magnet&dn=Original", "Magnet", "Other Name\n700MiB"))
+        check(link.link == magnet && link.title == "Original" && link.sizeHint == "700MiB")
+        check(browserLink(magnet, "磁力链接", "Example\n800 MB")?.title == "Example")
+    }
+
+    fun snifferDropsAmbiguousSizesAndUnsafeLabels() {
+        val url = "https://example.org/files/sample.torrent"
+        val item = checkNotNull(browserLink(url, "种子文件", "https://host.example/?token=secret\n1 GB\n2 GB"))
+        check(item.title == "sample.torrent" && item.sizeHint == null)
+        check(browserLink(url, "Download", "3 MB/s")?.sizeHint == null)
+        check(browserLink(url, "abc\u202Ename", "magnet:?xt=secret")?.title == "sample.torrent")
+        check(browserLink(url, "a".repeat(500))?.title?.length == 120)
+        check(browserLink("https://127.0.0.1/private.torrent", "Safe", "1 GB") == null)
+    }
+
     fun browserRejectsUnsafeRoutesAndEncodesTemplateQueries() {
         listOf("file:///sdcard/file", "http://example.org/", "intent://example.org/",
             "https://localhost/", "https://10.0.0.1/", "https://127.1/", "https://0x7f000001/",

@@ -516,6 +516,7 @@ internal fun BrowserScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(item.title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+                    item.sizeHint?.let { Text("网页标注 $it", color = palette.inkMuted, style = MaterialTheme.typography.bodySmall) }
                     Text(
                         text = if (item.isTorrent) "将从 ${browserUrl(item.link)?.host} 下载种子（≤ 8 MiB）并解析" else item.link,
                         style = MaterialTheme.typography.bodySmall,
@@ -701,7 +702,10 @@ private fun LinkChooserSheet(
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(item.title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    text = if (item.isTorrent) "种子文件 · ${browserUrl(item.link)?.host}" else "磁力 · …${item.link.takeLast(14)}",
+                                    text = buildString {
+                                        item.sizeHint?.let { append("网页标注 $it · ") }
+                                        append(if (item.isTorrent) "种子文件 · ${browserUrl(item.link)?.host}" else "磁力 · …${item.link.takeLast(14)}")
+                                    },
                                     fontSize = 11.sp,
                                     fontFamily = FontFamily.Monospace,
                                     color = palette.inkMuted,
