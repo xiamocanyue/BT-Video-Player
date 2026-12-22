@@ -1,5 +1,8 @@
 package com.btplayer.app.ui.player
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +28,8 @@ import com.btplayer.app.engine.player.IncompleteSubtitleZip
 import com.btplayer.app.engine.source.SubtitleSearchReport
 import com.btplayer.app.engine.source.hasSupportedSize
 import com.btplayer.app.engine.source.searchAllSubtitles
+import com.btplayer.app.engine.source.subtitleCatSelection
+import com.btplayer.app.ui.browser.BrowserActivity
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
 import com.btplayer.app.ui.components.formatRelativeTime
@@ -115,6 +121,16 @@ internal fun OnlineSubtitleSheet(
         when (val result = api.fetch(item, mediaKey)) {
             is SourceResult.Success -> loadFile(result.value)
             is SourceResult.Failure -> error = result.error.subtitleMessage()
+        }
+    }
+    val context = LocalContext.current
+    var pendingMedia by remember { mutableStateOf<String?>(null) }
+    val browser = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val expected = pendingMedia
+        pendingMedia = null
+        if (result.resultCode == Activity.RESULT_OK && expected == mediaKey && !offline) {
+            val file = result.data?.getStringExtra(BrowserActivity.SUBTITLE_FILE)?.let(::subtitleCatSelection)
+            if (file == null) error = "字幕链接无效，请重新选择" else download(file)
         }
     }
     suspend fun refreshDownloads() {
@@ -240,6 +256,16 @@ internal fun OnlineSubtitleSheet(
                                 }
                             },
                         )
+                    }
+                    item {
+                        TextButton(
+                            enabled = idle && pendingMedia == null && query.isNotBlank(),
+                            onClick = {
+                                focus.clearFocus()
+                                pendingMedia = mediaKey
+                                browser.launch(BrowserActivity.subtitleIntent(context, query))
+                            },
+                        ) { Text("浏览器搜 SubtitleCat") }
                     }
                     val response = report
                     if (response == null && idle && error == null) {

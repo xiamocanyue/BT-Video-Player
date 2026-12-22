@@ -95,6 +95,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::subtitleCatFollowsOnlyTwoResultPagesAndExistingFiles,
             SubtitleServiceTest()::subtitleCatChallengesLeaveOtherResultsUsable,
             SubtitleServiceTest()::subtitleCatStopsAfterDetailChallengeAndKeepsFirstPage,
+            SubtitleServiceTest()::subtitleCatBrowserSelectionIsBoundToTheSite,
+            SubtitleServiceTest()::subtitleCatBrowserZipUsesExistingArchiveChecksAndCache,
             SubtitleServiceTest()::subtitleCatValidatesFilesAgainBeforeDownload,
             SubtitleServiceTest()::subtitleEmptyResultsOfferManualAlternatives,
             SubtitleServiceTest()::xunleiMergesVariantsAndRanksChineseByDuration,

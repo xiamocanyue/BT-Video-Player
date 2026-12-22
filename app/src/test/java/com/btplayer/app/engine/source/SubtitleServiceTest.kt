@@ -222,6 +222,34 @@ class SubtitleServiceTest {
         check(result.value.single().title == "First" && requests.size == 3)
     }
 
+    fun subtitleCatBrowserSelectionIsBoundToTheSite() {
+        val keyword = "测试 + A&B#1"
+        val page = subtitleCatSearchUrl(keyword)
+        check(isSubtitleCatPage(page) && page.queryParameter("search") == keyword && page.querySize == 1)
+        check(!isSubtitleCatPage(page.newBuilder().port(8443).build()))
+        check(!isSubtitleCatPage(page.newBuilder().host("other.example").build()))
+        val base = "https://www.subtitlecat.com/subs/23/"
+        val selected = checkNotNull(subtitleCatSelection(base + "A%20B-zh.SRT"))
+        check(selected.title == "A B-zh" && selected.format == "srt" && selected.sourceId == SUBTITLE_CAT)
+        check(subtitleCatSelection(page.toString()) == null)
+        listOf("ad.html", "secret.srt?token=x", "sub.srt#link", "a%2Fb.srt", "a%5Cb.srt",
+            "a%00.srt", ".srt", "../bad.zip", "a.rar", "x".repeat(512) + ".srt").forEach {
+            check(subtitleCatSelection(base + it) == null)
+        }
+    }
+
+    fun subtitleCatBrowserZipUsesExistingArchiveChecksAndCache() = test { api ->
+        val file = checkNotNull(subtitleCatSelection("https://www.subtitlecat.com/subs/12/Series.zip"))
+        val (broken, complete) = episodePack()
+        serveFile { broken }
+        check(api.fetch(file, key) is SourceResult.Failure && api.downloaded(key).isEmpty())
+        serveFile { complete }
+        val saved = (api.fetch(file, key) as SourceResult.Success).value
+        check(saved.extension == "zip" && saved.readBytes().contentEquals(complete))
+        check((api.fetch(file, key) as SourceResult.Success).value == saved && requests.size == 2)
+        check(requests.all { it.header("Cookie") == null && it.header("Authorization") == null })
+    }
+
     fun subtitleCatValidatesFilesAgainBeforeDownload() = test { api ->
         val origin = "https://www.subtitlecat.com"
         for (url in listOf("$origin/subs/1/a.srt?redirect=1", "$origin/subs/1/a%2Fb.srt",
