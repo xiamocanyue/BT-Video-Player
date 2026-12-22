@@ -151,7 +151,7 @@ fun ParseTorrentScreen(
                 if (parseState is TorrentParseState.Ready) {
                     val selectable = parseState.files.count { !it.isPadding }
                     Text(
-                        text = "共 $selectable 个文件 · 同种子内视频与图片统一保存",
+                        text = "共 $selectable 个文件",
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.inkMuted,
                         maxLines = 1,
@@ -233,7 +233,6 @@ fun ParseTorrentScreen(
                     EmptyStatePanel(
                         icon = Icons.Outlined.Search,
                         title = "等待输入磁力或种子文件",
-                        subtitle = "粘贴磁力链后点击「开始解析」，输入框会自动收起并在全屏展示文件树，滑动无冲突",
                     )
                 }
             }

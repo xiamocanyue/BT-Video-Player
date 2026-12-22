@@ -304,7 +304,7 @@ fun TorrentDetailScreen(
                         ) {
                             Icon(Icons.Outlined.FolderOpen, contentDescription = null, tint = palette.inkMuted, modifier = Modifier.size(14.dp))
                             Text(
-                                text = "私有隔离保存：$storageDirHint · 点「导出到手机」可复制到 Download/BTPlayer/ 供系统文件管理器查看",
+                                text = "私有目录 $storageDirHint · 导出位置 Download/BTPlayer/",
                                 fontSize = 10.sp,
                                 color = palette.inkMuted,
                                 maxLines = 2,
@@ -414,7 +414,7 @@ fun TorrentDetailScreen(
             if (images.isNotEmpty()) {
                 item {
                     Text(
-                        text = "图片 (${images.size}) · 点击放大 · 右上角可移出下载",
+                        text = "图片 (${images.size}) · 右上角可移出下载",
                         style = MaterialTheme.typography.titleSmall,
                         color = palette.inkPrimary,
                     )
@@ -571,7 +571,7 @@ fun TorrentDetailScreen(
                                     color = palette.inkSecondary,
                                 )
                                 Text(
-                                    text = "已忽略不下载 · 展开后可单独补选加入下载",
+                                    text = "展开可补选下载",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted,
                                 )

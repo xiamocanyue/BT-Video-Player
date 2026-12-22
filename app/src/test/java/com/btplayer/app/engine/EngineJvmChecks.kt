@@ -243,6 +243,7 @@ object EngineJvmChecks {
             SearchRuleExtensionTest()::xmlAndRssPreserveFieldStructure,
             SearchRuleExtensionTest()::lazyDetailsStayOnOrigin,
             SearchRuleExtensionTest()::newSearchSourcesExtractExpectedFields,
+            AggregateSearchTest()::searchHeaderShowsOnlyRelevantSourceNotices,
             AggregateSearchTest()::pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts,
             AggregateSearchTest()::magnetEmptyStatesSeparateFilteredRowsFromFailedSearches,
             AggregateSearchTest()::retriesPreserveUnrelatedPageCursors,

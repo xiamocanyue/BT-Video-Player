@@ -308,7 +308,6 @@ fun SettingsScreen(
                 HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 12.dp))
                 SettingsSwitchRow(
                     title = "沉浸式播放（隐藏系统导航键）",
-                    subtitle = "关闭时播放界面始终保留手机系统导航栏，开启后自动全屏隐藏",
                     checked = settings.immersivePlaybackEnabled,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(immersivePlaybackEnabled = checked) }
@@ -326,7 +325,7 @@ fun SettingsScreen(
             ) {
                 SettingsSwitchRow(
                     title = "仅 Wi-Fi 下载与流播",
-                    subtitle = "仅在默认网络明确使用 Wi-Fi 时取片。蜂窝网络或 VPN 传输方式不明时暂停",
+                    subtitle = "使用蜂窝网络或无法确认 VPN 底层网络时暂停",
                     checked = settings.wifiOnlyDownload,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(wifiOnlyDownload = checked) } },
                 )
@@ -334,7 +333,6 @@ fun SettingsScreen(
 
                 SettingsSwitchRow(
                     title = "下载完成后自动停止做种",
-                    subtitle = "降低手机发热与电量消耗",
                     checked = settings.stopSeedingOnComplete,
                     onCheckedChange = { checked -> onUpdateSettings { it.copy(stopSeedingOnComplete = checked) } },
                 )
@@ -352,7 +350,7 @@ fun SettingsScreen(
 
                 SettingsSwitchRow(
                     title = "播放时自动协调后台任务带宽",
-                    subtitle = "边下边播缓冲紧张时临时限制其他运行任务的下载速率，暂停或退出播放后自动恢复",
+                    subtitle = "缓冲不足时限制其他任务的下载速度，暂停或退出播放后恢复",
                     checked = settings.enablePlaybackBandwidthCoordination,
                     onCheckedChange = { checked ->
                         onUpdateSettings { it.copy(enablePlaybackBandwidthCoordination = checked) }
@@ -706,7 +704,7 @@ private fun ShortcutCard(
 @Composable
 private fun SettingsSwitchRow(
     title: String,
-    subtitle: String,
+    subtitle: String? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
@@ -721,7 +719,9 @@ private fun SettingsSwitchRow(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.inkPrimary)
-            Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+            if (!subtitle.isNullOrBlank()) {
+                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+            }
         }
         Switch(
             checked = checked,

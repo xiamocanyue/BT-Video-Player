@@ -54,6 +54,14 @@ import kotlinx.coroutines.flow.first
 
 private enum class SearchViewMode { AGGREGATE, WEB_DIRECT, MEDIA }
 
+// With no active sources the results panel already explains loading and recovery.
+internal fun searchHeaderHint(loading: Boolean, activeSources: Int, showingSites: Boolean): String? = when {
+    !showingSites && activeSources == 0 -> null
+    loading -> "正在加载内置搜索源…"
+    activeSources == 0 -> "未启用聚合源，可直接搜索网站"
+    else -> null
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SearchRankScreen(
@@ -130,14 +138,9 @@ internal fun SearchRankScreen(
                     fontWeight = FontWeight.Bold,
                     color = palette.inkPrimary,
                 )
-                Text(
-                    text = if (loadingSources) "正在加载内置搜索源…"
-                    else "聚合 $activeSourceCount 个源 · 支持 17 个直达磁力站嗅探",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                searchHeaderHint(loadingSources, activeSourceCount, showWebDirect)?.let { hint ->
+                    Text(hint, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                }
             }
             CompactPillButton(
                 label = "源管理",
@@ -297,8 +300,6 @@ internal fun SearchRankScreen(
             } else {
                 BtSectionCard {
                     Text("当前没有启用的聚合搜索源", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                    Spacer(Modifier.height(4.dp))
-                    Text("可以前往源管理启用内置源，或直接切换「直达网站搜索」使用内置浏览器找磁力。", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CompactPillButton("直达网站搜索", icon = Icons.Outlined.Language, primary = true, onClick = { viewMode = SearchViewMode.WEB_DIRECT })
@@ -439,20 +440,14 @@ private fun DirectMagnetSitesPanel(
                 ) {
                     Icon(Icons.Outlined.Explore, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
                 }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = if (query.isNotEmpty()) "直达站点搜索「$query」" else "直达常用磁力网站",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = palette.inkPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "内置浏览器直开网页（兼容代理与手动验证），自动嗅探磁力并一键播放或批量解析",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.inkMuted,
-                    )
-                }
+                Text(
+                    text = if (query.isNotEmpty()) "直达站点搜索「$query」" else "直达常用磁力网站",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = palette.inkPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
 
@@ -512,10 +507,8 @@ private fun DirectMagnetSitesPanel(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Icon(Icons.Outlined.AddCircleOutline, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("管理书签、添加自定义网站或输入网址", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                    Text("打开内置浏览器主页，可自定义任意 HTTPS 磁力搜索模板", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
-                }
+                Text("管理书签与自定义网站", Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
                 Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = palette.inkMuted, modifier = Modifier.size(18.dp))
             }
         }

@@ -88,11 +88,9 @@ fun HistoryScreen(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = "观看历史", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
-                Text(
-                    text = "长按单条记录可删除 · 删除任务后历史仍保留，点击可重新添加续播",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.inkMuted,
-                )
+                if (items.isNotEmpty()) {
+                    Text("长按可删除单条记录", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                }
             }
             if (items.isNotEmpty()) {
                 CompactPillButton(
@@ -109,7 +107,6 @@ fun HistoryScreen(
             EmptyStatePanel(
                 icon = Icons.Outlined.History,
                 title = "暂无观看历史",
-                subtitle = "播放本地、BT 边下边播或在线流视频后，会自动记录断点进度",
             )
         } else {
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

@@ -334,14 +334,8 @@ internal fun BrowserScreen(
                     // Privacy & History Controls
                     BtSectionCard(padding = PaddingValues(12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("记录最近访问的站点", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-                                Text(
-                                    text = "使用系统 WebView 直接访问，可手动过盾；打开页面后会自动嗅探磁力与种子链接。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.inkMuted,
-                                )
-                            }
+                            Text("记录最近访问的站点", Modifier.weight(1f),
+                                style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
                             Switch(checked = library.record, onCheckedChange = library::setRecording)
                         }
                         if (library.history.isNotEmpty()) {
@@ -661,7 +655,7 @@ private fun LinkChooserSheet(
             }
             if (links.isEmpty()) {
                 Text(
-                    text = "当前页暂未发现公开磁力或 .torrent 链接。点进详情页或等网页加载完成后点右上角刷新即可重新嗅探。",
+                    text = "未发现磁力或种子链接。可打开详情页后重新嗅探。",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted,
                     modifier = Modifier.padding(vertical = 16.dp),
