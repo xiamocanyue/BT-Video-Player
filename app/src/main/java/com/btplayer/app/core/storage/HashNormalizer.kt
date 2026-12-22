@@ -45,11 +45,7 @@ object HashNormalizer {
                     val previous = aliases.put(alias.hashKind, alias)
                     require(previous == null || previous == alias) { "Conflicting magnet hashes" }
                 }
-                "dn" -> if (displayName == null) displayName = try {
-                    decode(value, spacesForPlus = true).takeIf { it.isNotBlank() }
-                } catch (_: IllegalArgumentException) {
-                    null // A broken optional name must not discard the swarm or its trackers.
-                }
+                "dn" -> if (displayName == null) displayName = parseDisplayName(value)
                 "tr" -> decode(value).takeIf { it.isNotBlank() }?.let(trackers::add)
                 "ws" -> if (webSeeds.size < MAX_WEB_SEEDS) parseWebSeed(value)?.let(webSeeds::add)
                 "x.pe" -> if (peerHints.size < MAX_PEER_HINTS) parsePeer(value)?.let(peerHints::add)
@@ -59,6 +55,17 @@ object HashNormalizer {
         return ParsedMagnet(
             aliases.values.sortedBy { it.hashKind }, displayName, trackers.toList(), webSeeds.toList(), peerHints.toList(),
         )
+    }
+
+    private fun parseDisplayName(value: String): String? = try {
+        // URLDecoder substitutes U+FFFD for malformed UTF-8 even when all percent escapes are valid.
+        val name = decode(value, spacesForPlus = true)
+        name.takeIf {
+            it.none { c -> c == '\uFFFD' || c.isISOControl() } &&
+                it.any { c -> !c.isWhitespace() && c.category != CharCategory.FORMAT }
+        }
+    } catch (_: IllegalArgumentException) {
+        null // A broken optional name must not discard the swarm or its trackers.
     }
 
     private fun parseWebSeed(value: String): String? = try {
