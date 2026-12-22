@@ -126,6 +126,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::forgetDuringTransferRejectsLateSubtitleWithoutBlockingCleanup,
             SubtitleServiceTest()::subtitleKeywordKeepsMovieNamesAndDropsPrivatePaths,
             SubtitleServiceTest()::subtitleKeywordKeepsMultipartCodesDistinct,
+            SubtitleServiceTest()::numberedShowKeepsItsTitleForLocalAndTorrentSubtitleSearch,
+            SubtitleServiceTest()::numberedShowDetectionKeepsExplicitAndStandaloneWorkCodes,
             SubtitleServiceTest()::torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId,
             SubtitleServiceTest()::torrentSearchCombinesBareEpisodesWithTheCollectionTitle,
             SubtitleServiceTest()::subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels,

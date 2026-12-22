@@ -34,10 +34,13 @@ internal fun torrentSubtitleKeyword(
         if (suffix != null && !suffix.groupValues[1].equals(episode, ignoreCase = true)) continue
         // Compose after cleaning: parsing "Sample Show 02" as a work code would drop "Sample".
         val show = name.substring(0, suffix?.range?.first ?: name.length).trimEnd()
-        if (show.isNotBlank()) return show.take(MAX_KEYWORD_LENGTH - episode.length - 1).trimEnd() + " " + episode
+        if (show.isNotBlank()) return episodeKeyword(show, episode)
     }
     return subtitleKeyword(file)
 }
+
+private fun episodeKeyword(show: String, episode: String) =
+    show.take(MAX_KEYWORD_LENGTH - episode.length - 1).trimEnd() + " " + episode
 
 private fun subtitleBase(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
@@ -53,13 +56,30 @@ internal fun subtitleKeyword(title: String): String {
         // "Episode 12" can look like a code. Keep the title when it also names the show.
         it.matches(yearOrResolution) || (it.substringBefore('-') in installmentLabels && normalizeWorkCode(base) == null)
     }
-    return (code ?: base.replace('_', ' ').trim()).take(MAX_KEYWORD_LENGTH)
+    if (code != null) return numberedShowKeyword(base, code) ?: code
+    return base.replace('_', ' ').trim().take(MAX_KEYWORD_LENGTH)
 }
 
 private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
 
+private val spaces = Regex("""\s+""")
+private fun withoutReleaseTags(value: String) = releaseTags.replace(value, " ").trim().replace(spaces, " ")
+
+// "Sample Show 02" contains SHOW-02 only because the last word sits next to the episode.
+// Require a preceding title and a separate number, keeping standalone and explicit codes intact.
+private val numberedShow = Regex(
+    """(.+ ([A-Za-z]{2,12})) (?:- )?([0-9]{2,3})(?: (?i:HEVC|AVC|AV1|10bit)\b.*)?""",
+)
+
+private fun numberedShowKeyword(base: String, code: String): String? {
+    val clean = withoutReleaseTags(base.replace('_', ' '))
+    val (show, lastWord, number) = numberedShow.matchEntire(clean)?.destructured ?: return null
+    if (!code.equals("$lastWord-$number", ignoreCase = true)) return null
+    return episodeKeyword(show, number)
+}
+
 internal fun subtitleRetryKeywords(keyword: String): List<String> {
-    val clean = releaseTags.replace(keyword, " ").trim().replace(Regex("""\s+"""), " ")
+    val clean = withoutReleaseTags(keyword)
     val base = subtitleBase(clean)
     val code = normalizeWorkCode(base)
     val show = if (code == null) base.replace(episodeSuffix, "").trim() else ""
