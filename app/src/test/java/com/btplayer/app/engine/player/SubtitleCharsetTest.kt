@@ -114,6 +114,42 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun appleDoubleEntriesDoNotHideSubtitlesOrGetExtracted() = runBlocking {
+        val metadata = byteArrayOf(0, 5, 22, 7, 0, 2, 0, 0)
+        val sidecar = "__MACOSX/字幕/._电影.srt"
+        val real = "字幕/电影.srt"
+        val bytes = cue("片尾").toByteArray(charset("GBK"))
+        val zip = archive(sidecar to metadata, real to bytes, "._notes.ass" to metadata)
+        for (srtOnly in listOf(false, true)) {
+            val selected = helper.readSource(zip.inputStream(), "movie.zip", srtOnly)
+            assertEquals(real, selected.name)
+            check(bytes.contentEquals(selected.bytes))
+            assertThrows<IOException> { helper.readSource(zip.inputStream(), "movie.zip", srtOnly, sidecar) }
+        }
+        val dir = Files.createTempDirectory("appledouble").toFile()
+        try {
+            val file = helper.extractZip(zip.inputStream(), dir, charset("GBK")).single()
+            assertEquals("电影.srt", file.name)
+            assertEquals(cue("片尾"), file.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun appleDoubleFilteringKeepsRealDotFilesAndArchiveChecks() {
+        val text = cue("你好").encodeToByteArray()
+        val metadata = byteArrayOf(0, 5, 22, 7, 0, 2, 0, 0)
+        val name = "__MACOSX/._真实字幕.srt"
+        val real = archive(name to text)
+        assertEquals(name, helper.readSource(real.inputStream(), "real.zip", false).name)
+        val only = archive(name to metadata)
+        assertThrows<IOException> { helper.readSource(only.inputStream(), "only.zip", false) }
+        val unsafe = archive("ok.srt" to text, "../._bad.srt" to metadata)
+        assertThrows<IOException> { helper.readSource(unsafe.inputStream(), "bad.zip", false) }
+        val many = archive("ok.srt" to text, *Array(128) { "._$it.srt" to metadata })
+        assertThrows<IOException> { helper.readSource(many.inputStream(), "many.zip", false) }
+    }
+
     fun previewShowsDialogueAndKeepsTimingAndMarkupOnDisk() = runBlocking {
         val text = "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n" +
             "Dialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,{\\b1}你好,世界\\N再见"
