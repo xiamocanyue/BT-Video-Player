@@ -65,6 +65,8 @@ import com.btplayer.app.engine.player.readsContainerKeyframePositions
 import com.btplayer.app.engine.player.samplingKeepsBothAxesStrictlyMonotonic
 import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
+import com.btplayer.app.engine.stream.completedReadsAreNotCutDuringASeekRecheck
+import com.btplayer.app.engine.stream.verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
 import com.btplayer.app.ui.player.subtitleLabelsDisambiguateLanguageAndMissingMetadata
 import com.btplayer.app.ui.player.subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay
@@ -314,6 +316,8 @@ object EngineJvmChecks {
             ::snapSegmentsTrimPieceAndUseKeyframe,
             ::offsetAtInvertsTimeInterpolation,
             ::staleBlockedReadCancelsOnlyWhenWaitingPastGrace,
+            ::verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery,
+            ::completedReadsAreNotCutDuringASeekRecheck,
             ::committedReadRecoveryRequiresAllConditions,
             ::staleReconnectRequiresSameOffsetWithinWindow,
             ::reopensAtMostOncePerSeek,
