@@ -19,6 +19,7 @@ import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.engine.bt.CompletedPayload
 import com.btplayer.app.engine.bt.PREVIEW_TIMEOUT_MS
 import com.btplayer.app.engine.bt.PieceFailure
+import com.btplayer.app.engine.bt.PreviewBlockedByPlayback
 import com.btplayer.app.engine.bt.PieceUnavailable
 import com.btplayer.app.engine.bt.PreviewBufferState
 import com.btplayer.app.engine.bt.TorrentCoordinator
@@ -515,6 +516,7 @@ class FramePreviewEngine(
             (!currentCoroutineContext().isActive && error !is TimeoutCancellationException)
         when {
             work.timeoutHint != null -> run.reason = PreviewEndReason.DEADLINE
+            error is PreviewBlockedByPlayback -> run.reason = PreviewEndReason.PLAYBACK_ACTIVE
             isReadCancellation(error, closing) -> {
                 run.reason = PreviewEndReason.CANCELLED
                 DiagnosticLog.d("BtPreview", "Preview cancelled stage=${run.stage}")

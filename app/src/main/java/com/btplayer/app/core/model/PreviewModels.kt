@@ -41,7 +41,7 @@ data class PreviewSlotTelemetry(
 )
 
 enum class PreviewEndReason {
-    COMPLETE, BYTE_BUDGET, DEADLINE, PIECE_UNAVAILABLE, CANCELLED, ERROR;
+    COMPLETE, BYTE_BUDGET, DEADLINE, PIECE_UNAVAILABLE, CANCELLED, ERROR, PLAYBACK_ACTIVE;
 
     companion object {
         val BUDGET_EXHAUSTED: PreviewEndReason = BYTE_BUDGET

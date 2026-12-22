@@ -266,6 +266,7 @@ object EngineJvmChecks {
             PlaybackPieceWindowTest()::playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces,
             PlaybackPieceWindowTest()::realRangeClearsTheSeekHintAndIgnoresOlderGenerations,
             PlaybackPieceWindowTest()::blockedPlaybackReadsRetainImmediateDeadlinesAcrossFallbackWindows,
+            PlaybackPieceWindowTest()::playbackIgnoresPreviewReadsAndRollingPlansUntilTheLastSessionCloses,
             PlaybackPieceWindowTest()::cachedRunStillPrefetchesPastTheBoundaryAndLimitsTimedPieces,
             PiecePriorityPlanTest()::pinnedFocusUsesLowAndRestoresBookendsAndDefaultPriorities,
             PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,

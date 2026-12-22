@@ -544,6 +544,7 @@ private fun statusText(state: PreviewState, count: Int, target: Int): String = w
         ?: "正在渐进抽帧 ($count/$target)…"
     is PreviewState.Failed -> "预览失败：${state.error.message ?: state.error.code}"
     is PreviewState.Finished -> when (state.job.endReason) {
+        PreviewEndReason.PLAYBACK_ACTIVE -> "$count/$target · BT 流式播放中，请在播放结束后重试预览"
         PreviewEndReason.COMPLETE -> "$count/$target · 预览完成"
         PreviewEndReason.BYTE_BUDGET -> "$count/$target · 已达预览流量上限（可放宽预算或直接播放）"
         PreviewEndReason.DEADLINE,

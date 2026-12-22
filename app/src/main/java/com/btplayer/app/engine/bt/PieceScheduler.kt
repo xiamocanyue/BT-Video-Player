@@ -203,6 +203,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
     }
 
     fun demand(waiter: PieceWaiter, pieceSize: Int, havePiece: Boolean) {
+        if (waiter.use == PieceUse.PREVIEW && !havePiece && hasPlaybackSession) throw PreviewBlockedByPlayback()
         val piece = waiter.key.index
         val budget = when (waiter.use) {
             PieceUse.PLAYBACK, PieceUse.VERIFIED_ONLY -> null
@@ -385,7 +386,10 @@ internal class PieceScheduler(private val pieceLength: Int) {
                     }
                 }
             }
-
+        }
+        // A preview read also requests deadline zero. Never merge it into a live playback window,
+        // even while cancellation of the previous preview is draining.
+        if (allowNetwork && !hasPlaybackSession) {
             for ((id, budget) in previewJobs) {
                 applyPreviewJob(id, budget, nowNs, ::missing, ::add)
             }

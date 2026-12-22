@@ -120,6 +120,8 @@ data class DownloadActivity(
 internal const val PREVIEW_TIMEOUT_MS = 300_000L
 internal class BatchResumeFailure(count: Int) : IOException("有 $count 个任务未能恢复，请检查任务状态")
 
+internal class PreviewBlockedByPlayback : PieceUnavailable("BT 流式播放中，请在播放结束后重试预览。")
+
 internal data class CompletedPayload(val file: File, val ref: TorrentReadRef, val pieceLengthBytes: Long)
 internal data class FilePieceSnapshot(
     val fileOffset: Long,
@@ -1243,7 +1245,10 @@ class TorrentCoordinator internal constructor(
         try {
             return call {
                 ensureInitialized()
-                if (preview != null && refs.values.any { it.preview }) throw PieceUnavailable("Preview already active")
+                if (preview != null) {
+                    if (tasks.values.any { it.scheduler?.hasPlaybackSession == true }) throw PreviewBlockedByPlayback()
+                    if (refs.values.any { it.preview && it.ref.lifetime.isActive }) throw PieceUnavailable("Preview already active")
+                }
                 if (session != null && (!session.lifetime.isActive || session.id !in refs)) {
                     throw PieceUnavailable("Playback ticket expired", PieceFailure.CANCELLED)
                 }
@@ -1262,6 +1267,7 @@ class TorrentCoordinator internal constructor(
                     startIndexProbe(task, task.files[file.fileIndex], ref, PieceUse.PREVIEW)
                 }
                 if (playback && layout.sizeBytes > 0) {
+                    revokeNetworkPreviews()
                     pinOnPlayback(task, file.fileIndex)
                     val nativeFile = task.files[file.fileIndex]
                     task.scheduler?.openPlayback(
@@ -1277,6 +1283,30 @@ class TorrentCoordinator internal constructor(
             releaseRef(id)
             throw error
         }
+    }
+
+    // Run in the same mailbox turn as opening the playback window. Preview HTTP responses inherit
+    // the owner's deadline and budget ID. Completed payloads have neither a deadline nor a network plan.
+    private fun revokeNetworkPreviews() {
+        val readers = refs.values.filter { it.ref.previewDeadlineNs != null }
+        if (readers.isEmpty()) return
+        val budgets = readers.mapTo(mutableSetOf()) { it.ref.probeBudgetId }
+        for (owner in readers) {
+            val ref = owner.ref
+            if (owner.preview) {
+                owner.previewPlanWait = null
+                tasks[ref.file.torrentId]?.scheduler?.closeRef(ref.id)
+            }
+            if (ref.lifetime.isActive) {
+                ref.lifetime.cancel()
+                runCatching { owner.revoke() }
+            }
+        }
+        pending.filter { it.ref.probeBudgetId in budgets }.forEach {
+            abortWaiter(it, "Preview yielded to playback", PieceFailure.CANCELLED)
+        }
+        // Do not wait for decoder shutdown or asynchronous releaseRef before withdrawing deadlines.
+        readers.map { it.ref.file.torrentId }.distinct().forEach { id -> tasks[id]?.let(::applyTask) }
     }
 
     private fun registerRef(task: Task, ref: TorrentReadRef, preview: Boolean, onRevoke: () -> Unit, playback: Boolean = false) {
