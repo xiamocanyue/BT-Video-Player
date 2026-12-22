@@ -40,7 +40,6 @@ import com.btplayer.app.engine.player.PlaybackEngine
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.ui.player.OnlineSubtitleSheet
-import com.btplayer.app.ui.player.PlayerAspectMode
 import com.btplayer.app.ui.player.PlayerScreen
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
 import com.btplayer.app.ui.player.subtitleKeyword
@@ -114,7 +113,6 @@ class PlayerActivity : ComponentActivity() {
                 mutableFloatStateOf(curVol.toFloat() / maxVol.toFloat())
             }
             var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-            var aspectMode by remember { mutableStateOf(PlayerAspectMode.FIT) }
             val subtitleSettings by container.playerController.subtitleSettings.collectAsState()
             var fallbackCachedRanges by remember {
                 mutableStateOf(
@@ -260,7 +258,6 @@ class PlayerActivity : ComponentActivity() {
                     brightnessFraction = brightnessFraction,
                     volumeFraction = volumeFraction,
                     playbackSpeed = playbackSpeed,
-                    aspectMode = aspectMode,
                     subtitleDelayMs = subtitleSettings.delayMs,
                     subtitleScale = subtitleSettings.scale,
                     surfaceEpoch = surfaceEpoch,
@@ -281,7 +278,7 @@ class PlayerActivity : ComponentActivity() {
                         scope.launch {
                             container.playerController.openForHost(playbackHost, target, playbackState.positionMs, paused = false)
                             container.playerController.setSpeed(playbackSpeed)
-                            container.playerController.setAspectMode(aspectMode.toEngineMode())
+                            container.playerController.setAspectMode(AspectMode.FIT)
                         }
                     },
                     onTogglePause = {
@@ -295,12 +292,6 @@ class PlayerActivity : ComponentActivity() {
                     onSpeedChange = { nextSpeed ->
                         playbackSpeed = nextSpeed
                         scope.launch { container.playerController.setSpeed(nextSpeed) }
-                    },
-                    onAspectModeCycle = {
-                        val values = PlayerAspectMode.entries
-                        val next = values[(values.indexOf(aspectMode) + 1) % values.size]
-                        aspectMode = next
-                        scope.launch { container.playerController.setAspectMode(next.toEngineMode()) }
                     },
                     onToggleOrientation = {
                         val isLandscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -428,12 +419,6 @@ class PlayerActivity : ComponentActivity() {
     }
 
     companion object {
-        private fun PlayerAspectMode.toEngineMode() = when (this) {
-            PlayerAspectMode.FIT -> AspectMode.FIT
-            PlayerAspectMode.CROP -> AspectMode.FILL
-            PlayerAspectMode.STRETCH -> AspectMode.STRETCH
-        }
-
         private const val EXTRA_KIND = "btplayer.kind"
         private const val EXTRA_TORRENT_ID = "btplayer.torrentId"
         private const val EXTRA_FILE_INDEX = "btplayer.fileIndex"

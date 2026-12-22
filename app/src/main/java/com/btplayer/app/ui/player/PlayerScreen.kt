@@ -34,7 +34,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.outlined.AspectRatio
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FastForward
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -110,8 +109,6 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
-enum class PlayerAspectMode(val label: String) { FIT("适应"), CROP("裁剪铺满"), STRETCH("拉伸铺满") }
-
 private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -130,7 +127,6 @@ internal fun PlayerScreen(
     brightnessFraction: Float,
     volumeFraction: Float,
     playbackSpeed: Float,
-    aspectMode: PlayerAspectMode,
     subtitleDelayMs: Long,
     subtitleScale: Float,
     surfaceEpoch: Long,
@@ -145,7 +141,6 @@ internal fun PlayerScreen(
     onTogglePause: () -> Unit,
     onSeekCommit: (Long) -> Unit,
     onSpeedChange: (Float) -> Unit,
-    onAspectModeCycle: () -> Unit,
     onToggleOrientation: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
@@ -211,13 +206,6 @@ internal fun PlayerScreen(
     val latestOnBrightnessChange by rememberUpdatedState(onBrightnessChange)
     val latestOnVolumeChange by rememberUpdatedState(onVolumeChange)
 
-    val triggerAspectCycle: () -> Unit = {
-        val values = PlayerAspectMode.entries
-        val next = values[(values.indexOf(aspectMode) + 1) % values.size]
-        hudOverlayHint = "画面：${next.label}"
-        onAspectModeCycle()
-    }
-
     val quickJump: (Long) -> Unit = { deltaMs ->
         if (durationMs > 0L) {
             // V7-38: same snapping as scrubbing, limited to the button's direction and one step from the raw target.
@@ -235,8 +223,9 @@ internal fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(hudVisible, state.phase, isLocked, draggingSlider, showSpeedPicker) {
-        if (hudVisible && state.phase == PlaybackPhase.PLAYING && !isLocked && !draggingSlider && !showSpeedPicker) {
+    val controlPanelOpen = showSpeedPicker || showSubtitleSheet
+    LaunchedEffect(hudVisible, state.phase, isLocked, draggingSlider, controlPanelOpen) {
+        if (hudVisible && state.phase == PlaybackPhase.PLAYING && !isLocked && !draggingSlider && !controlPanelOpen) {
             delay(4_500L)
             hudVisible = false
         }
@@ -587,12 +576,6 @@ internal fun PlayerScreen(
                             )
                             Spacer(Modifier.width(4.dp))
                         }
-                        IconButton(onClick = { showSubtitleSheet = true }) {
-                            Icon(Icons.Outlined.Subtitles, contentDescription = "字幕", tint = Color.White)
-                        }
-                        IconButton(onClick = triggerAspectCycle) {
-                            Icon(Icons.Outlined.AspectRatio, contentDescription = aspectMode.label, tint = Color.White)
-                        }
                         IconButton(onClick = onToggleOrientation) {
                             Icon(Icons.Outlined.ScreenRotation, contentDescription = "横竖屏切换", tint = Color.White)
                         }
@@ -790,18 +773,15 @@ internal fun PlayerScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = aspectMode.label,
-                                    color = Color.White.copy(alpha = 0.9f),
-                                    fontSize = 12.sp,
-                                    modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable(onClick = triggerAspectCycle)
-                                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                                )
+                                IconButton(onClick = {
+                                    showSpeedPicker = false
+                                    showSubtitleSheet = true
+                                }) {
+                                    Icon(Icons.Outlined.Subtitles, contentDescription = "字幕", tint = Color.White)
+                                }
                                 Text(
                                     text = "${playbackSpeed}x",
+                                    maxLines = 1,
                                     color = if (showSpeedPicker) Color.White else palette.accent,
                                     fontSize = 12.sp,
                                     fontFamily = FontFamily.Monospace,
