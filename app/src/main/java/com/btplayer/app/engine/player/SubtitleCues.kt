@@ -1,7 +1,7 @@
 package com.btplayer.app.engine.player
 
 private val cueTime = Regex("""(?:([0-9]{1,3}):)?([0-5][0-9]):([0-5][0-9])(?:[.,]([0-9]{1,3}))?""")
-private val cueRange = Regex("""([0-9:.,]+)[ \t]*-->[ \t]*([0-9:.,]+)(?:[ \t]+.*)?""")
+private val cueRange = Regex("""([0-9:.,]+)[ \t]*-->[ \t]*([0-9:.,]+)([ \t]+.*)?""")
 private val vttMetadata = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 
 private fun timestampMs(value: String): Long? {
@@ -39,6 +39,48 @@ internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
         } else if (timed) return true
     }
     return false
+}
+
+private fun webVttTime(value: String): String {
+    val time = value.replace(',', '.')
+    return time.substringBefore('.') + "." + time.substringAfter('.', "").padEnd(3, '0')
+}
+
+// libmpv probes the signature at byte zero and can silently skip cues with no
+// fractional seconds, comma decimals, or a missing blank line after the header.
+internal fun playbackWebVtt(text: String): String {
+    val lines = text.trimStart().lineSequence().iterator()
+    val signature = lines.next()
+    if (!signature.startsWith("WEBVTT", ignoreCase = true) ||
+        (signature.length > 6 && signature[6] !in " \t")
+    ) return text
+
+    return buildString(text.length) {
+        append("WEBVTT").append(signature.substring(6))
+        var inHeader = true
+        var skipBlock = false
+        for (raw in lines) {
+            append('\n')
+            // A non-breaking space on its own line is still part of the caption.
+            if (raw.isEmpty()) {
+                inHeader = false
+                skipBlock = false
+                continue
+            }
+            val line = raw.trim()
+            // Only repair the timing line. Preserve cue IDs, metadata and dialogue verbatim.
+            if (!skipBlock && vttMetadata.matches(line)) skipBlock = true
+            val range = if (!skipBlock && "-->" in line) cueRange.matchEntire(line) else null
+            if (range == null || !increasing(range.groupValues[1], range.groupValues[2])) {
+                append(raw)
+                continue
+            }
+            if (inHeader) append('\n')
+            val (start, end, settings) = range.destructured
+            append(webVttTime(start)).append(" --> ").append(webVttTime(end)).append(settings)
+            skipBlock = true
+        }
+    }
 }
 
 internal fun hasAssDialogue(text: String): Boolean {

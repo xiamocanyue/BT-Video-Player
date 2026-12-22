@@ -74,7 +74,12 @@ class SubtitleCharsetHelper {
         require(ext in extensions) { "Unsupported subtitle type" }
         val output = Files.createTempFile(prepareDirectory(directory).toPath(), "subtitle-", ".$ext").toFile()
         try {
-            output.writeText(if (ext == "srt") playbackSrt(text) else text, Charsets.UTF_8)
+            val playback = when (ext) {
+                "srt" -> playbackSrt(text)
+                "vtt" -> playbackWebVtt(text)
+                else -> text
+            }
+            output.writeText(playback, Charsets.UTF_8)
             return output
         } catch (failure: Exception) {
             Files.deleteIfExists(output.toPath())
