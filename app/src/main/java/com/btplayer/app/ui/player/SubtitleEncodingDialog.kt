@@ -206,10 +206,28 @@ private fun previewAss(events: Sequence<String>): Sequence<String> = sequence {
             // Text is the last field and may contain commas.
             val text = line.substringAfter(':').splitToSequence(',', limit = textColumn + 1)
                 .elementAtOrNull(textColumn) ?: continue
-            yield(text.replace("\\N", " ").replace("\\n", " "))
+            yield(assPreviewText(text))
         }
     }
 }
+
+private val assOverrides = Regex("""\{[ \t]*\\[^{}]*\}""")
+private val assDrawingMode = Regex("""\\p[ \t]*([0-9]+)""")
+
+// Each Dialogue starts in text mode. A drawing may span several override blocks,
+// and its closing \p0 may be well beyond the preview's character limit.
+private fun assPreviewText(text: String): String = buildString {
+    var drawing = false
+    var start = 0
+    for (block in assOverrides.findAll(text)) {
+        if (!drawing) append(text, start, block.range.first)
+        for (mode in assDrawingMode.findAll(block.value)) {
+            drawing = mode.groupValues[1].any { it != '0' }
+        }
+        start = block.range.last + 1
+    }
+    if (!drawing) append(text, start, text.length)
+}.replace("\\N", " ").replace("\\n", " ").replace("\\h", " ")
 
 private val vttBlock = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 

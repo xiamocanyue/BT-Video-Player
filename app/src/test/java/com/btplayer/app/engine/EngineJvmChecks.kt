@@ -192,6 +192,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::previewTreatsEventsInsideTimedCuesAsDialogue,
             SubtitleCharsetTest()::previewSkipsEntireWebVttMetadataBlocks,
             SubtitleCharsetTest()::previewReadsAssTextFromTheDeclaredEventsFormat,
+            SubtitleCharsetTest()::assPreviewSkipsDrawingsWithoutLosingTheNextDialogue,
+            SubtitleCharsetTest()::assPreviewKeepsTextAroundLongInlineDrawings,
             SubtitleCharsetTest()::previewFindsAssDialogueAfterLongHeadersAndComments,
             SubtitleCharsetTest()::previewSkipsLongVttNotesWithoutLosingTheFirstCue,
             SubtitleCharsetTest()::previewKeepsComparisonsAndLiteralBrackets,

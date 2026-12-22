@@ -302,6 +302,27 @@ class SubtitleCharsetTest {
         assertEquals("默认,格式", subtitlePreview(ssa))
     }
 
+    fun assPreviewSkipsDrawingsWithoutLosingTheNextDialogue() {
+        val header = "[Events]\nFormat: Start, End, Text\n"
+        val event = "Dialogue: 0:00:01.00,0:00:02.00,"
+        val artwork = event + "{\\an7\\pos(30,40)\\p2}m 0 0 l 10 0{\\c&HFF&} 10 20 0 20\n"
+        assertEquals("", subtitlePreview(header + artwork))
+        val line = event + "{\\pos(1,2)\\pbo5}站台\\hA\\N请上车\n"
+        val text = header + artwork.repeat(4) + line + event + "第二行\n" + event + "第三行\n" + event + "第四行"
+        assertEquals("站台 A 请上车\n第二行\n第三行", subtitlePreview(text))
+    }
+
+    fun assPreviewKeepsTextAroundLongInlineDrawings() {
+        val drawing = "{\\p1}m 0 0 " + "l 10 20 ".repeat(500) + "{\\bord2\\p0}"
+        val ssa = "Dialogue: Marked=0,0:00:01.00,0:00:03.00,Default,,0,0,0,,"
+        val text = ssa + "请从" + drawing + "左侧{\\p3}m 1 2 l 3 4{\\p0\\b1}上车,谢谢"
+        assertEquals("请从左侧上车,谢谢", subtitlePreview(text))
+        assertEquals("请从左侧上车,谢谢", subtitlePreview(ssa + "{\\clip(" + "m 0 0 l 1 2 ".repeat(80) +
+            ")}请从左侧上车,谢谢"))
+        assertEquals("m 0 0 l 5 5", subtitlePreview(cue("m 0 0 l 5 5")))
+        assertEquals("m 0 0 l 5 5", subtitlePreview(ssa + "m 0 0 l 5 5"))
+    }
+
     fun previewFindsAssDialogueAfterLongHeadersAndComments() {
         val header = "[Script Info]\n" + "; production notes\n".repeat(4_000) +
             "[Events]\nFormat: Start, End, Text\n" +

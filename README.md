@@ -142,6 +142,8 @@ $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 
 ## ASS 中文字幕
 
+预览 ASS 或 SSA 外挂字幕的编码时，预览框会跳过矢量绘图指令和坐标，展示前三行台词。加载后仍会按原字幕渲染图形和文字。
+
 内封和外挂 ASS 字幕会自动使用可用的中文字体。字幕指定的字体缺失时，播放器优先使用系统 Noto Sans CJK SC，无法读取时使用内置的 [BT Subtitle Han 字体子集](app/src/main/assets/subtitle-fonts/NOTICE.txt)。无需联网或手动设置。部分生僻字和扩展区汉字仍依赖设备或视频自带的字体。
 
 如果预览里已经是乱码，可先更改外挂字幕编码。预览正确、播放时却显示方块，通常是字体缺字。
