@@ -2281,13 +2281,6 @@ class TorrentCoordinator internal constructor(
             task.selected.isNotEmpty() && task.record.coverPath == null && task.verifiedBytes(it) < it.sizeBytes
         }
 
-    private fun baselinePriority(file: TorrentFileLayout): Priority = when {
-        file.isPadding -> Priority.IGNORE
-        extension(file) in videoExtensions -> Priority.DEFAULT
-        extension(file) in companionExtensions || file.sizeBytes <= 2L * 1024 * 1024 -> Priority.TOP_PRIORITY
-        else -> Priority.DEFAULT
-    }
-
     private fun applyTask(task: Task) {
         if (task.removalPosted || !task.handle.isValid) return
         val allowed = blockReason(task.record.torrentId) == null && !task.deleteRequested
