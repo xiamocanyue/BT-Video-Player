@@ -86,4 +86,20 @@ class BrowserLinksTest {
             check(isForbiddenBrowserAddress(InetAddress.getByName(ip))) { "Should block local/LAN IP: $ip" }
         }
     }
+
+    fun browserLayoutFollowsTheSessionWithoutRestartingNavigation() {
+        val session = BrowserSession({}, { error(it) })
+        val url = checkNotNull(browserUrl("https://example.org/list"))
+        session.navigate(url)
+        val item = checkNotNull(browserLink("https://example.org/file.torrent"))
+        session.links = listOf(item)
+        check(!session.wideLayout)
+        session.togglePageLayout()
+        check(session.wideLayout && session.current == url && session.links.single() === item)
+        session.navigate(checkNotNull(browserUrl("https://example.org/detail")))
+        check(session.wideLayout && session.links.isEmpty())
+        check(!BrowserSession({}, {}).wideLayout)
+        session.togglePageLayout()
+        check(!session.wideLayout)
+    }
 }
