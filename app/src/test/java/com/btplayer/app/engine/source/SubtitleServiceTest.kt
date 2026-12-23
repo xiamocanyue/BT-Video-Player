@@ -807,6 +807,32 @@ class SubtitleServiceTest {
         check(!query.toString().contains(query.keyword))
     }
 
+    fun numberedShowKeepsItsTitleForLocalAndTorrentSubtitleSearch() {
+        val id = "private-task"
+        val expected = torrentSubtitleKeyword("02.mkv", id, id, "Sample Show")
+        check(expected == "Sample Show 02")
+        for (name in listOf(
+            "/private/Sample.Show.02.mkv", "Sample_Show_02.1080p.mp4", "Sample Show - 02.HEVC.mkv",
+            "[Group] Sample Show 02 [1080p].mkv",
+        )) {
+            check(subtitleKeyword(name) == expected)
+            check(torrentSubtitleKeyword(name, id, id, "Other Show") == expected)
+        }
+        check(subtitleRetryKeywords(expected) == listOf("Sample Show"))
+        check(subtitleKeyword("Sample.Show.103.mkv") == "Sample Show 103")
+        check(subtitleKeyword("剧".repeat(180) + " Show 02.mp4") == "剧".repeat(157) + " 02")
+    }
+
+    fun numberedShowDetectionKeepsExplicitAndStandaloneWorkCodes() {
+        check(subtitleKeyword("ABC 123.mp4") == "ABC-123")
+        check(subtitleKeyword("[Group] ABC_123.mp4") == "ABC-123")
+        check(subtitleKeyword("Example.ABC-123.mp4") == "ABC-123")
+        check(subtitleKeyword("Example.ABC123.mp4") == "ABC-123")
+        check(subtitleKeyword("Example.FC2.PPV.123.mp4") == "FC2-PPV-123")
+        check(subtitleKeyword("Example.1pondo-123456_001.mkv") == "1PONDO-123456_001")
+        check(subtitleKeyword("Example.ABC-123.02.mkv") == "ABC-123")
+    }
+
     fun torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId() {
         val id = "ad5d3327-2144-480b-8136-b6dddc0fd3bd"
         fun keyword(file: String?, title: String) = torrentSubtitleKeyword(file, title, id, null)
