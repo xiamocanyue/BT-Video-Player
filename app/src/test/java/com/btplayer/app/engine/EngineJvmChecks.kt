@@ -43,6 +43,7 @@ import com.btplayer.app.engine.source.RuleImportTest
 import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
 import com.btplayer.app.engine.bt.BandwidthAndDiagnosticsTest
+import com.btplayer.app.engine.bt.FilePrioritySelectionTest
 import com.btplayer.app.engine.bt.PiecePoolTest
 import com.btplayer.app.engine.bt.PlaybackBlockRetryTest
 import com.btplayer.app.engine.bt.cancelledReadLogsDebugAndTimeoutLogsWarning
@@ -334,6 +335,9 @@ object EngineJvmChecks {
             ::cancelledReadLogsDebugAndTimeoutLogsWarning,
             ::aboutDiagnosticsIncludeEachDownloadWithoutRawIds,
             ::periodicDownloadSamplesAreRateLimitedAndReportIsNumeric,
+            FilePrioritySelectionTest()::playingAnAlreadySelectedFileOnlyChangesThePieceWindow,
+            FilePrioritySelectionTest()::pausingKeepsOnlyThePlayingFileAndDisablesBackgroundPieces,
+            FilePrioritySelectionTest()::addingPlaybackSubtitlesOrCoverStillUpdatesNativeFiles,
             ::tailMoovSchedulesHeadAndActualIndexTogether,
             ::splitPreviewSamplingPreservesPreviousOutput,
             PlaybackPieceWindowTest()::missingTailAndBlockedReadsStayUrgentAcrossBitfieldBoundaries,

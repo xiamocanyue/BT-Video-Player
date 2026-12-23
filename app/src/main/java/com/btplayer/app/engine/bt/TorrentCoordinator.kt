@@ -2259,30 +2259,27 @@ class TorrentCoordinator internal constructor(
             it.playback && it.ref.generation == task.generation && it.ref.lifetime.isActive
         }.mapTo(mutableSetOf()) { it.ref.file.fileIndex }
         val coverFile = automaticCoverFile(task)
-        val wanted = if (downloading) task.selected + playing + listOfNotNull(coverFile?.fileIndex)
-            else emptySet()
+        val selection = FilePrioritySelection(task.selected, playing, downloading, coverFile?.fileIndex)
+        val change = selection.changeFrom(task.fileSelection, force)
+        if (change == FilePrioritySelection.Change.NONE) return
         // V7-34: same-stem subtitles pinned for playback and the automatic cover image must not be capped below playback pieces.
         val companionFiles = mutableSetOf<Int>()
         if (downloading) {
             playing.forEach { companionFiles.addAll(sameStemCompanions(task, it)) }
             coverFile?.let { companionFiles.add(it.fileIndex) }
         }
-        if (!force && task.baseline == wanted && task.priorityPlayback == playing) return
-        task.baseline = wanted
-        task.priorityPlayback = playing
         val baseline = Array(task.pieceCount) { Priority.IGNORE }
         val fileBaseline = Array(task.pieceCount) { Priority.IGNORE }
         val bookends = mutableSetOf<Int>()
         val playbackPieces = mutableSetOf<Int>()
         val companionPieces = mutableSetOf<Int>()
-        val storageWanted = wanted + playing
-        for (index in storageWanted) {
+        for (index in selection.storage) {
             val file = task.files[index]
             if (file.layout.sizeBytes == 0L || file.layout.isPadding) continue
             val priority = baselinePriority(file.layout)
             val pieces = pieceAt(task, file, 0)..pieceAt(task, file, file.layout.sizeBytes - 1)
             fileBaseline.raiseFilePieces(pieces, priority)
-            if (index !in wanted) continue
+            if (index !in selection.wanted) continue
             baseline.raiseFilePieces(pieces, priority)
             if (index in playing) {
                 playbackPieces.addAll(pieces)
@@ -2296,9 +2293,13 @@ class TorrentCoordinator internal constructor(
         task.priorityPlan = PiecePriorityPlan(
             baseline, bookends, playbackPieces, fileBaseline, task.priorityPlan, companionPieces,
         )
-        task.handle.prioritizeFiles(Array(task.files.size) {
-            if (it in storageWanted) baselinePriority(task.files[it].layout) else Priority.IGNORE
-        })
+        // A native file update resets piece priorities and requires another replay on FILE_PRIO.
+        if (change == FilePrioritySelection.Change.FILES_AND_PIECES) {
+            task.handle.prioritizeFiles(Array(task.files.size) {
+                if (it in selection.storage) baselinePriority(task.files[it].layout) else Priority.IGNORE
+            })
+        }
+        task.fileSelection = selection
         applyWindow(task, true)
     }
 
@@ -3494,8 +3495,7 @@ class TorrentCoordinator internal constructor(
         var pieceCount = 0
         var totalEngineBytes = 0L
         var selected = emptySet<Int>()
-        var baseline: Set<Int>? = null
-        var priorityPlayback = emptySet<Int>()
+        var fileSelection: FilePrioritySelection? = null
         var priorityPlan: PiecePriorityPlan? = null
         var scheduler: PieceScheduler? = null
         var status: TorrentStatus? = null
