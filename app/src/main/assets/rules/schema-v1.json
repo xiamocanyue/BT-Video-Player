@@ -60,7 +60,7 @@
             "type": "object", "maxProperties": 32,
             "propertyNames": {"pattern": "^[A-Za-z][A-Za-z0-9_-]{0,63}$"},
             "additionalProperties": {"type": ["string", "number", "boolean"], "maxLength": 1024},
-            "description": "Flat search fields. A whole value can be {query}, {page}, {offset} or {limit}. Numeric pagination stays numeric in JSON."
+            "description": "Search fields support {query}, {page}, {offset} and {limit}. Numeric pagination stays numeric in JSON. A standalone HTTPS media detail POST_FORM must declare a code selector and a single {query} field, populated only with the normalized work code."
           },
           "pageSize": {"type": "integer", "minimum": 1, "maximum": 500, "description": "Enables {offset} from a 1-based page and {limit}."},
           "magnetLink": {"$ref": "#/$defs/selector", "description": "HTML selector for a single same-origin detailUrl, loaded only on user action."}

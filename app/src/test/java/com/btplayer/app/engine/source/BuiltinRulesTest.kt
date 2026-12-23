@@ -163,7 +163,7 @@ class BuiltinRulesTest {
         withCatalog(builtinPack = { pack }) { catalog ->
             val all = catalog.availableRules().map { it.sourceId }
             check(all.toSet() == pack.rules.values.map { it.sourceId }.toSet())
-            assertEquals(listOf("jackett/sukebeinyaasi", "jackett/torrentkitty", "btplayer/javbus"), all)
+            assertEquals(listOf("jackett/sukebeinyaasi", "jackett/torrentkitty", "btplayer/jav321", "btplayer/javbus"), all)
             val visible = withTimeout(5_000) { catalog.sources.first { it.isNotEmpty() } }
             check(visible.map { it.rule.sourceId } == all)
             check(catalog.setEnabled(all.first(), false) is SourceResult.Success)
@@ -188,7 +188,7 @@ class BuiltinRulesTest {
         check(repository.selectOrigin(id, SourceOriginKind.BUILTIN, 3))
         check(repository.setEnabled("jackett/torrentkitty", false, 4))
         withCatalog(repository, { pack }) { catalog ->
-            assertEquals(listOf("jackett/sukebeinyaasi", "btplayer/javbus", id),
+            assertEquals(listOf("jackett/sukebeinyaasi", "btplayer/jav321", "btplayer/javbus", id),
                 catalog.availableRules().map { it.sourceId })
             val kept = checkNotNull(repository.find(id))
             check(kept.builtinRevision == null && kept.subscriptionRevision == subscribed.revision)
