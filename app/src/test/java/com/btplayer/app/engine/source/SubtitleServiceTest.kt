@@ -482,6 +482,38 @@ class SubtitleServiceTest {
         check(xunleiQueries("1PONDO-123456_001").all { it.queryParameter("name")!!.endsWith("_001") })
     }
 
+    fun xunleiLanguageMetadataTakesPriorityOverTheTitle() = test { api ->
+        val rows = """
+            {"name":"剧情简介.srt","languages":["繁体中文"],"url":"${cdn('A')}"},
+            {"name":"繁星.srt","languages":["英文"],"url":"${cdn('B')}"},
+            {"name":"简单的生活.srt","languages":["日语"],"url":"${cdn('C')}"},
+            {"name":"Show.chs.srt","languages":["英语","zho_Hant_CN"],"url":"${cdn('D')}"},
+            {"name":"Show.cht.srt","languages":["zh-SG"],"url":"${cdn('E')}"},
+            {"name":"日英双语.srt","languages":["en"],"url":"${cdn('F')}"}
+        """
+        respond = { _, response -> response.body("""{"code":0,"data":[$rows]}""".toResponseBody()).build() }
+        val results = (api.search(query) as SourceResult.Success).value
+        check(results.map { it.languageCode } == listOf("zh-TW", "zh-TW", "zh-CN", "en", "ja", "en"))
+        val english = (api.search(query.copy(languageCodes = setOf("en"))) as SourceResult.Success).value
+        check(english.map { it.title } == listOf("繁星.srt", "日英双语.srt"))
+    }
+
+    fun xunleiUsesFilenameHintsOnlyWhenLanguageIsMissingOrGeneric() = test { api ->
+        val rows = """
+            {"name":"电影.[简].srt","languages":["中文"],"url":"${cdn('A')}"},
+            {"name":"电影.chi-MO.srt","languages":["und"],"url":"${cdn('B')}"},
+            {"name":"繁星.srt","languages":["zh"],"url":"${cdn('C')}"},
+            {"name":"简介.srt","url":"${cdn('D')}"},
+            {"name":"电影.繁英雙語.srt","url":"${cdn('E')}"},
+            {"name":"双语.srt","url":"${cdn('F')}"},
+            {"name":"中日交流.srt","url":"${cdn('1')}"},
+            {"name":"片名中英双语.srt","url":"${cdn('2')}"}
+        """
+        respond = { _, response -> response.body("""{"code":0,"data":[$rows]}""".toResponseBody()).build() }
+        val results = (api.search(query) as SourceResult.Success).value
+        check(results.map { it.languageCode } == listOf("zh-CN", "zh-TW", "zh", "zh-TW", "zh", null, null, null))
+    }
+
     fun xunleiKeepsUsableMatchesWhenOneVariantFails() = test { api ->
         respond = { request, response ->
             if (request.url.queryParameter("name") == "ABC-123") response.code(500).build()

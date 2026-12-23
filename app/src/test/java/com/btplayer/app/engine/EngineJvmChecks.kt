@@ -101,6 +101,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::subtitleCatValidatesFilesAgainBeforeDownload,
             SubtitleServiceTest()::subtitleEmptyResultsOfferManualAlternatives,
             SubtitleServiceTest()::xunleiMergesVariantsAndRanksChineseByDuration,
+            SubtitleServiceTest()::xunleiLanguageMetadataTakesPriorityOverTheTitle,
+            SubtitleServiceTest()::xunleiUsesFilenameHintsOnlyWhenLanguageIsMissingOrGeneric,
             SubtitleServiceTest()::xunleiKeepsUsableMatchesWhenOneVariantFails,
             SubtitleServiceTest()::xunleiDistinguishesInvalidRowsFromEmptyResults,
             SubtitleServiceTest()::xunleiRestrictsDownloadsAndRedirects,
