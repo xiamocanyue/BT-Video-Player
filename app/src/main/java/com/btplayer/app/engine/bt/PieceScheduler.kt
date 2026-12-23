@@ -441,63 +441,37 @@ internal class PieceScheduler(private val pieceLength: Int) {
         val videoUrgent = videoMissing.filter { it.urgent }
         val audioUrgent = audioMissing.filter { it.urgent }
 
-        // Guarantee urgent deadline quota for BOTH tracks whenever both have gaps.
-        val maxTimed = MAX_TIMED_DUAL_PIECES
-        val (videoQuota, audioQuota) = when {
-            videoUrgent.isNotEmpty() && audioUrgent.isNotEmpty() -> {
-                val half = maxTimed / 2
-                val vNeed = minOf(videoUrgent.size, half)
-                val aNeed = minOf(audioUrgent.size, half)
-                val rem = maxTimed - vNeed - aNeed
-                val vExtra = minOf(videoUrgent.size - vNeed, rem)
-                val aExtra = minOf(audioUrgent.size - aNeed, rem - vExtra)
-                (vNeed + vExtra) to (aNeed + aExtra)
+        // Interleaved audio and video often share a piece. Alternate tracks, counting
+        // each missing piece once, and still merge earlier deadlines after the cap.
+        val planned = mutableSetOf<Int>()
+        fun scheduleUrgent(need: TrackPieceNeed) {
+            if (planned.size < MAX_TIMED_DUAL_PIECES || need.piece in planned) {
+                planned.add(need.piece)
+                add(need.piece, quantizeDeadline(need.neededInMs), PieceUse.PLAYBACK, need.role)
             }
-            videoUrgent.isNotEmpty() -> minOf(videoUrgent.size, maxTimed) to 0
-            audioUrgent.isNotEmpty() -> 0 to minOf(audioUrgent.size, maxTimed)
-            else -> 0 to 0
+        }
+        for (i in 0 until maxOf(videoUrgent.size, audioUrgent.size)) {
+            videoUrgent.getOrNull(i)?.let(::scheduleUrgent)
+            audioUrgent.getOrNull(i)?.let(::scheduleUrgent)
         }
 
+        if (plan.paused) return
         val maxPrefetchPieces = maxOf(4, (DUAL_MAX_PREFETCH_BYTES / pieceLength).toInt())
-        var prefetchedCount = 0
-
-        videoUrgent.forEachIndexed { idx, need ->
-            val dl = quantizeDeadline(need.neededInMs)
-            if (idx < videoQuota) {
-                add(need.piece, dl, PieceUse.PLAYBACK, PieceTrackRole.VIDEO)
-                prefetchedCount++
-            } else if (!plan.paused && prefetchedCount < maxPrefetchPieces) {
-                prefer(need.piece, PieceTrackRole.VIDEO)
-                prefetchedCount++
+        fun prefetch(need: TrackPieceNeed) {
+            if (planned.size < maxPrefetchPieces && planned.add(need.piece)) {
+                prefer(need.piece, need.role)
             }
         }
-        audioUrgent.forEachIndexed { idx, need ->
-            val dl = quantizeDeadline(need.neededInMs)
-            if (idx < audioQuota) {
-                add(need.piece, dl, PieceUse.PLAYBACK, PieceTrackRole.AUDIO)
-                prefetchedCount++
-            } else if (!plan.paused && prefetchedCount < maxPrefetchPieces) {
-                prefer(need.piece, PieceTrackRole.AUDIO)
-                prefetchedCount++
-            }
-        }
-
-        // Tier 3 (10..30s prefetch): stopped while paused.
-        if (!plan.paused) {
-            val videoPrefetch = videoMissing.filterNot { it.urgent }
-            val audioPrefetch = audioMissing.filterNot { it.urgent }
-            var vi = 0
-            var ai = 0
-            while (prefetchedCount < maxPrefetchPieces && (vi < videoPrefetch.size || ai < audioPrefetch.size)) {
-                if (ai < audioPrefetch.size) {
-                    prefer(audioPrefetch[ai++].piece, PieceTrackRole.AUDIO)
-                    prefetchedCount++
-                }
-                if (prefetchedCount < maxPrefetchPieces && vi < videoPrefetch.size) {
-                    prefer(videoPrefetch[vi++].piece, PieceTrackRole.VIDEO)
-                    prefetchedCount++
-                }
-            }
+        // Keep untimed urgent pieces ahead of the 10..30 s prefetch window.
+        videoUrgent.forEach(::prefetch)
+        audioUrgent.forEach(::prefetch)
+        if (planned.size >= maxPrefetchPieces) return
+        val videoPrefetch = videoMissing.filterNot { it.urgent }
+        val audioPrefetch = audioMissing.filterNot { it.urgent }
+        for (i in 0 until maxOf(videoPrefetch.size, audioPrefetch.size)) {
+            audioPrefetch.getOrNull(i)?.let(::prefetch)
+            videoPrefetch.getOrNull(i)?.let(::prefetch)
+            if (planned.size >= maxPrefetchPieces) break
         }
     }
 
