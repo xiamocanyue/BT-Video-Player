@@ -1267,12 +1267,12 @@ class TorrentCoordinator internal constructor(
                     startIndexProbe(task, task.files[file.fileIndex], ref, PieceUse.PREVIEW)
                 }
                 if (playback && layout.sizeBytes > 0) {
-                    revokeNetworkPreviews()
                     pinOnPlayback(task, file.fileIndex)
                     val nativeFile = task.files[file.fileIndex]
-                    task.scheduler?.openPlayback(
+                    checkNotNull(task.scheduler).openPlayback(
                         id, pieceAt(task, nativeFile, 0), pieceAt(task, nativeFile, layout.sizeBytes - 1),
                         videoBookends(nativeFile.offset, layout.sizeBytes, task.pieceLength),
+                        revokePreviews = ::revokeNetworkPreviews,
                     )
                     startIndexProbe(task, nativeFile, ref, PieceUse.PLAYBACK)
                     applyTask(task)

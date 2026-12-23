@@ -119,8 +119,12 @@ internal class PieceScheduler(private val pieceLength: Int) {
 
     val hasPlaybackSession: Boolean get() = playbackWindows.isNotEmpty()
 
-    fun openPlayback(ref: Long, first: Int, last: Int, bookends: List<IntRange>) {
+    fun openPlayback(
+        ref: Long, first: Int, last: Int, bookends: List<IntRange>, revokePreviews: () -> Unit = {},
+    ) {
+        // Revocation immediately re-evaluates whether the native handle should stay running.
         playbackWindows[ref] = PlaybackWindow(first, last, bookends)
+        revokePreviews()
     }
 
     fun updatePlaybackStartup(ref: Long, ranges: List<IntRange>) {
