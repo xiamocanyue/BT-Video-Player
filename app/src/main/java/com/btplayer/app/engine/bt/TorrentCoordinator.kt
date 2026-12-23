@@ -176,7 +176,9 @@ class TorrentCoordinator internal constructor(
     private val downloadLog = DownloadLogSampler()
     private val bandwidthCoordinator = BandwidthCoordinator()
     private val mediaIndexCache = java.util.concurrent.ConcurrentHashMap<MediaIndexCacheKey, ContainerMediaIndex>()
-    private val native by lazy { NativeTorrentSession(pool) { event -> post { receive(event) } } }
+    private val native by lazy {
+        NativeTorrentSession(pool, ::snapshotLimit) { event -> post { receive(event) } }
+    }
     private val tasks = mutableMapOf<String, Task>()
     private val refs = mutableMapOf<Long, Reference>()
     private val pending = mutableSetOf<PieceWaiter>()
@@ -2859,6 +2861,11 @@ class TorrentCoordinator internal constructor(
         } catch (_: Exception) {
             failParse(task, "INVALID_METADATA", "无法验证或保存种子元数据")
         }
+    }
+
+    private fun snapshotLimit(handleId: Long): BandwidthCoordinator.TemporaryLimit? {
+        val task = tasks.values.firstOrNull { it.nativeId == handleId } ?: return null
+        return bandwidthCoordinator.activeOverride(task.record.torrentId)
     }
 
     private fun requestSnapshot(task: Task, coalesce: Boolean = true, flush: Boolean = false) {

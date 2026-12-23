@@ -125,6 +125,60 @@ class BandwidthAndDiagnosticsTest {
         assertEquals(0, limits["bg1"])
     }
 
+    fun relaxingPlaybackRestoresIntermediateLimitsBeforeDroppingTheOverride() {
+        val coordinator = BandwidthCoordinator(minAdjustIntervalMs = 0L)
+        val initial = mapOf("unlimited" to 0, "low" to 32, "equal" to 64, "mid" to 128, "moderate" to 256)
+            .mapValues { it.value * 1024 }
+        val limits = initial.toMutableMap()
+        val tasks = initial.keys.map { id ->
+            BandwidthCoordinator.TaskLimitAccessor(id, true, { limits.getValue(id) }, { limits[id] = it })
+        }
+        fun evaluate(now: Long, buffer: Long) = coordinator.evaluate(
+            true, now, listOf(BandwidthCoordinator.PlaybackDemandSnapshot("play", true, false, buffer, false)), tasks,
+        )
+
+        val tight = evaluate(0, 1_000)
+        assertEquals(setOf("unlimited", "mid", "moderate"), tight.throttledTaskLimits.keys)
+        assertEquals(64 * 1024, limits["mid"])
+        assertEquals(32 * 1024, limits["low"])
+        val moderate = evaluate(1, 15_000)
+        assertEquals(mapOf("unlimited" to 256 * 1024), moderate.throttledTaskLimits)
+        assertEquals(128 * 1024, limits["mid"])
+        assertEquals(256 * 1024, limits["moderate"])
+        assertEquals(null, coordinator.activeOverride("mid"))
+        evaluate(2, 15_000)
+        coordinator.evaluate(true, 3, emptyList(), tasks)
+        assertEquals(initial, limits)
+    }
+
+    fun resumeRequestKeepsTheOriginalLimitAcrossLateCallbacks() {
+        val coordinator = BandwidthCoordinator(minAdjustIntervalMs = 0L)
+        var limit = -1
+        val task = BandwidthCoordinator.TaskLimitAccessor("bg", true, { limit }, { limit = it })
+        fun evaluate(now: Long, buffer: Long) = coordinator.evaluate(
+            true, now, listOf(BandwidthCoordinator.PlaybackDemandSnapshot("play", true, false, buffer, false)),
+            listOf(task),
+        )
+
+        evaluate(0, 1_000)
+        val tight = requireNotNull(coordinator.activeOverride("bg"))
+        evaluate(1, 15_000)
+        val moderate = requireNotNull(coordinator.activeOverride("bg"))
+        assertEquals(256 * 1024, limit)
+        limit = 400_000 // External change while the temporary cap is active.
+        evaluate(2, 1_000)
+        val changed = requireNotNull(coordinator.activeOverride("bg"))
+        coordinator.onTaskRemoved("bg")
+        assertEquals(null, coordinator.activeOverride("bg"))
+
+        // Native snapshots can complete after a transition or removal. Never read live policy here.
+        assertEquals(0, tight.originalOrCurrent(64 * 1024))
+        assertEquals(0, moderate.originalOrCurrent(256 * 1024))
+        assertEquals(400_000, changed.originalOrCurrent(64 * 1024))
+        assertEquals(90_000, changed.originalOrCurrent(90_000))
+        assertEquals(64 * 1024, limit)
+    }
+
     fun diagnosticsNeverFabricatePeerAvailabilityAndKeepBackgroundIsolated() {
         val unknownAvailPiece = TargetPieceDiagnostics(
             piece = 477,

@@ -43,10 +43,14 @@ internal class BandwidthCoordinator(
     private var lastTransitionMs: Long = Long.MIN_VALUE
     private var healthySinceMs: Long? = null
 
-    /** Saved original per-torrent download limits (normalized: 0 = unlimited). */
-    private val savedLimits = mutableMapOf<String, Int>()
-    /** Last temporary limit written by this coordinator for each task. */
-    private val appliedLimits = mutableMapOf<String, Int>()
+    /** Immutable so a pending native save can outlive a policy change. */
+    class TemporaryLimit(private val original: Int, private val applied: Int) {
+        fun originalOrCurrent(current: Int): Int = if (current == applied) original else current
+    }
+
+    private val overrides = mutableMapOf<String, TemporaryLimit>()
+
+    fun activeOverride(torrentId: String): TemporaryLimit? = overrides[torrentId]
 
     val currentLevel: ThrottleLevel get() = level
 
@@ -61,8 +65,7 @@ internal class BandwidthCoordinator(
         val liveTaskIds = tasks.mapTo(mutableSetOf()) { it.torrentId }
 
         // Drop state for removed/rebuilt tasks.
-        savedLimits.keys.retainAll(liveTaskIds)
-        appliedLimits.keys.retainAll(liveTaskIds)
+        overrides.keys.retainAll(liveTaskIds)
 
         // When disabled or no active unpaused streaming playback exists, immediately restore all saved limits.
         if (!enabled || activePlaybacks.isEmpty()) {
@@ -146,8 +149,7 @@ internal class BandwidthCoordinator(
 
     /** Explicitly forgets tracking for a removed/rebuilt handle. */
     fun onTaskRemoved(torrentId: String) {
-        savedLimits.remove(torrentId)
-        appliedLimits.remove(torrentId)
+        overrides.remove(torrentId)
     }
 
     /** Restores every overridden task immediately (e.g., on shutdown or network change). */
@@ -156,34 +158,27 @@ internal class BandwidthCoordinator(
         healthySinceMs = null
         lastTransitionMs = Long.MIN_VALUE
         restoreAll(tasks)
-        savedLimits.clear()
-        appliedLimits.clear()
+        overrides.clear()
     }
 
     private fun elapsedSinceTransition(nowMs: Long): Long =
         if (lastTransitionMs == Long.MIN_VALUE) Long.MAX_VALUE else (nowMs - lastTransitionMs).coerceAtLeast(0L)
 
     private fun applyTemporaryLimit(task: TaskLimitAccessor, targetLimit: Int): Int? {
+        val id = task.torrentId
         val current = normalizeLimit(task.readLimitBps())
-        val previousApplied = appliedLimits[task.torrentId]
-        // If no override was active, or an external/user change modified the task limit mid-session,
-        // capture the new baseline so we never clobber the user's explicit setting.
-        if (previousApplied == null || current != previousApplied) {
-            savedLimits[task.torrentId] = current
+        val baseline = overrides[id]?.originalOrCurrent(current) ?: current
+        if (baseline in 1..targetLimit) {
+            // A task capped at 128 KiB/s must leave a 64 KiB/s override before we forget it.
+            if (current != baseline) task.writeLimitBps(baseline)
+            overrides.remove(id)
+            return null
         }
-        val baseline = savedLimits[task.torrentId] ?: 0
-        // Never raise a stricter user-configured per-torrent cap.
-        val effective = if (baseline in 1 until targetLimit) baseline else targetLimit
-        if (effective == baseline && baseline > 0) {
-            // Baseline is already tighter than temporary limit; no temporary override needed.
-            appliedLimits.remove(task.torrentId)
-            return effective
+        if (current != targetLimit) {
+            task.writeLimitBps(targetLimit)
+            overrides[id] = TemporaryLimit(baseline, targetLimit)
         }
-        if (current != effective) {
-            task.writeLimitBps(effective)
-        }
-        appliedLimits[task.torrentId] = effective
-        return effective
+        return targetLimit
     }
 
     private fun restoreAll(tasks: Collection<TaskLimitAccessor>) {
@@ -191,13 +186,10 @@ internal class BandwidthCoordinator(
     }
 
     private fun restoreTask(task: TaskLimitAccessor) {
-        val applied = appliedLimits.remove(task.torrentId) ?: return
-        val saved = savedLimits.remove(task.torrentId) ?: 0
+        val limit = overrides.remove(task.torrentId) ?: return
         val current = normalizeLimit(task.readLimitBps())
-        // Only restore if nobody externally changed the limit while our override was active.
-        if (current == applied && current != saved) {
-            task.writeLimitBps(saved)
-        }
+        val restored = limit.originalOrCurrent(current)
+        if (current != restored) task.writeLimitBps(restored)
     }
 
     companion object {

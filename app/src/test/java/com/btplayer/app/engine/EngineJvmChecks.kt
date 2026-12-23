@@ -300,6 +300,8 @@ object EngineJvmChecks {
             VerifiedTargetRateTest()::previewCompletionsAreIsolatedAndDeduplicatedWithinASample,
             VerifiedTargetRateTest()::preservesFinalShortPieceAndExcludesAbandonedTargets,
             BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,
+            BandwidthAndDiagnosticsTest()::relaxingPlaybackRestoresIntermediateLimitsBeforeDroppingTheOverride,
+            BandwidthAndDiagnosticsTest()::resumeRequestKeepsTheOriginalLimitAcrossLateCallbacks,
             BandwidthAndDiagnosticsTest()::diagnosticsNeverFabricatePeerAvailabilityAndKeepBackgroundIsolated,
             TorrentCardStateTest()::publishesFirstRecordsBeforeSelectionsAreRestored,
             TorrentCardStateTest()::retainsSelectedRecordsOnlyWhileTheyExist,
