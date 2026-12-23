@@ -13,7 +13,6 @@ import com.btplayer.app.domain.SourceError
 import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.search.MagnetPager
 import com.btplayer.app.ui.search.MagnetResults
 
@@ -26,7 +25,7 @@ internal fun MediaDetailScreen(
     onOpenActor: (ActorCandidate) -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit,
-    onParseMagnet: (String, ParseAction) -> Unit,
+    onParseMagnet: (String) -> Unit,
     onSourceError: (SourceError) -> Unit,
     onBrowse: (String, SearchSiteTemplate?) -> Unit,
     code: String? = null,
@@ -55,7 +54,7 @@ internal fun MediaDetailScreen(
             return@Column
         }
         val bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-        MagnetResults(magnetPager, code ?: media?.title.orEmpty(), sourceName, onCopy, onParseMagnet,
+        MagnetResults(magnetPager, code ?: media?.title.orEmpty(), sourceName, onCopy, onShare, onParseMagnet,
             onSourceError, onBrowse, PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottom + 20.dp)) {
             if (code != null && onSearchLiteral != null) {
                 val literalQuery = rawQuery?.takeIf { it.isNotBlank() } ?: code

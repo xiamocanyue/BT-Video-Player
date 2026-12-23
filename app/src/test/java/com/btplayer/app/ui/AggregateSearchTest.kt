@@ -7,6 +7,17 @@ import com.btplayer.app.engine.source.workCodeQueries
 import com.btplayer.app.ui.search.*
 
 class AggregateSearchTest {
+    fun resultActionsKeepFullMagnetOnlyForDownload() {
+        val actions = MagnetResultAction.entries
+        assertEquals(listOf("下载", "分享", "复制磁力"), actions.map { it.label })
+        val short = "magnet:?xt=urn:btih:" + "1".repeat(40)
+        val full = "$short&dn=demo&tr=https%3A%2F%2Fexample.org%2Fprivate"
+        assertEquals(full, MagnetResultAction.DOWNLOAD.payload(full))
+        assertEquals(short, MagnetResultAction.SHARE.payload(full))
+        assertEquals(short, MagnetResultAction.COPY.payload(full))
+        for (action in actions) assertEquals(null, action.payload("magnet:?dn=demo"))
+    }
+
     fun searchHeaderShowsOnlyRelevantSourceNotices() {
         for (showingSites in listOf(false, true)) {
             assertEquals(null, searchHeaderHint(loading = false, activeSources = 10, showingSites = showingSites))

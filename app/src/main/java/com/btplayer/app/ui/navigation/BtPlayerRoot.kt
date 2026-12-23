@@ -45,7 +45,6 @@ import androidx.navigation.navArgument
 import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.DiscoverFeedItem
-import com.btplayer.app.core.model.shortMagnet
 import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.core.model.RetentionIntent
 import com.btplayer.app.core.model.TorrentFileRef
@@ -97,7 +96,6 @@ fun BtPlayerRoot(
     val storageSummary by viewModel.storageSummary.collectAsState()
     val parseState by viewModel.parseState.collectAsState()
     val pendingParse by viewModel.pendingParse.collectAsState()
-    val requestedParseAction by viewModel.requestedParseAction.collectAsState()
     val initialMagnetText by viewModel.initialMagnetText.collectAsState()
     val previewState by viewModel.previewState.collectAsState()
 
@@ -172,12 +170,11 @@ fun BtPlayerRoot(
         viewModel.startPendingParse(input)
     }
 
-    suspend fun playTorrentVideo(entry: NavBackStackEntry, torrentId: String, fileIndex: Int, title: String): Boolean {
+    suspend fun playTorrentVideo(entry: NavBackStackEntry, torrentId: String, fileIndex: Int, title: String) {
         val file = TorrentFileRef(torrentId, fileIndex)
         val position = viewModel.resolveResumePositionMs(PlaybackMediaKey.Bt(torrentId, fileIndex))
-        if (navController.currentBackStackEntry != entry) return false
+        if (navController.currentBackStackEntry != entry) return
         onOpenPlayer(PlaybackTarget.Torrent(file), title, position)
-        return true
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -186,32 +183,13 @@ fun BtPlayerRoot(
             startDestination = MainTab.HOME.route,
             modifier = Modifier.fillMaxSize(),
         ) {
-            composable(MainTab.HOME.route) { entry ->
-                val homeScope = rememberCoroutineScope()
+            composable(MainTab.HOME.route) {
                 HomeDownloadsScreen(
                     cards = cards,
                     onOpenParseScreen = openParse,
                     onOpenTorrentDetail = { navController.navigate(SecondaryRoutes.detail(it.torrentId)) },
                     onTorrentCardClick = {
                         navController.navigate(SecondaryRoutes.detail(it.torrentId)) { launchSingleTop = true }
-                    },
-                    onPlayTorrent = { card ->
-                        homeScope.launch {
-                            val index = viewModel.resolvePrimaryFileIndex(card.torrentId)
-                            if (index == null) viewModel.emitMessage("此任务没有可播放的视频")
-                            else if (navController.currentBackStackEntry == entry) {
-                                playTorrentVideo(entry, card.torrentId, index, card.title.ifBlank { card.torrentId })
-                            }
-                        }
-                    },
-                    onPreviewTorrent = { card ->
-                        homeScope.launch {
-                            val fileIndex = viewModel.resolvePrimaryFileIndex(card.torrentId)
-                            if (fileIndex == null) viewModel.emitMessage("此任务没有可预览的视频")
-                            else if (navController.currentBackStackEntry == entry) {
-                                navController.navigate(SecondaryRoutes.preview(card.torrentId, fileIndex))
-                            }
-                        }
                     },
                     onToggleRunIntent = viewModel::toggleRunIntent,
                     onPauseAllDownloads = viewModel::pauseAllDownloads,
@@ -265,14 +243,10 @@ fun BtPlayerRoot(
                     onOpenActor = openActor,
                     onOpenSources = openSources,
                     onSourceError = { handleSourceError(it, viewModel::refreshSearch) },
-                    onDirectParse = { magnet, action ->
-                        viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
+                    onDirectParse = { magnet ->
+                        viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)))
                     },
-                    onDirectShare = { item ->
-                        item.uniqueMagnet?.let(::shortMagnet)?.let { magnet ->
-                            sharePlainText(context, listOfNotNull(item.code, item.title, magnet).joinToString("\n"))
-                        }
-                    },
+                    onShare = { sharePlainText(context, it) },
                 )
             }
 
@@ -285,8 +259,8 @@ fun BtPlayerRoot(
                     state.detail, model.magnetPager, sourceName, goBack, openActor,
                     onCopy = copyMagnet,
                     onShare = { sharePlainText(context, it) },
-                    onParseMagnet = { magnet, action ->
-                        viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)), action)
+                    onParseMagnet = { magnet ->
+                        viewModel.receiveTorrent(TorrentInput.Magnet(android.net.Uri.parse(magnet)))
                     },
                     onSourceError = { error -> handleSourceError(error, model::load) },
                     onBrowse = ::browse,
@@ -429,19 +403,10 @@ fun BtPlayerRoot(
                         onChangeLink = viewModel::resetParse,
                         onRetryItem = viewModel::retryBatchItem,
                         onStopItem = viewModel::stopBatchItem,
-                        onPreviewFile = { torrentId, index ->
-                            navController.navigate(SecondaryRoutes.preview(torrentId, index))
-                        },
-                        onStreamFile = { torrentId, index ->
-                            val title = cards.firstOrNull { it.torrentId == torrentId }?.title.orEmpty()
-                            parseScope.launch {
-                                playTorrentVideo(entry, torrentId, index, title.ifBlank { torrentId })
-                            }
-                        },
                     ) { selections ->
                         val allAdded = viewModel.pinBatch(selections)
                         if (allAdded && viewModel.batchMagnets.value.isEmpty() && navController.currentBackStackEntry == entry) {
-                            navController.popBackStack()
+                            navController.popBackStack(MainTab.HOME.route, inclusive = false)
                         }
                     }
                     return@composable
@@ -454,29 +419,14 @@ fun BtPlayerRoot(
                     onChangeLink = viewModel::resetParse,
                     onRetryParse = viewModel::retryLastParse,
                     onStopParse = viewModel::stopCurrentParse,
-                    requestedAction = requestedParseAction,
-                    onConsumeRequestedAction = viewModel::consumeParseAction,
                     onStartParseMagnet = viewModel::startParseMagnet,
                     onPickTorrentFile = {
                         picker.launch(arrayOf("application/x-bittorrent", "application/x-torrent", "application/octet-stream", "*/*"))
                     },
-                    onPreviewFile = { torrentId, index ->
-                        navController.navigate(SecondaryRoutes.preview(torrentId, index)) {
-                            popUpTo(SecondaryRoutes.PARSE) { inclusive = true }
-                        }
-                    },
-                    onStreamFile = { torrentId, index ->
-                        val title = cards.firstOrNull { it.torrentId == torrentId }?.title.orEmpty()
-                        parseScope.launch {
-                            if (playTorrentVideo(entry, torrentId, index, title.ifBlank { torrentId })) {
-                                navController.popBackStack()
-                            }
-                        }
-                    },
                     onPinDownload = { torrentId, selected ->
                         parseScope.launch {
                             if (viewModel.pinSelectedFiles(torrentId, selected) && navController.currentBackStackEntry == entry) {
-                                navController.popBackStack()
+                                navController.popBackStack(MainTab.HOME.route, inclusive = false)
                             }
                         }
                     },
@@ -583,17 +533,6 @@ fun BtPlayerRoot(
                     onCancelPreview = viewModel::cancelPreview,
                     onRetryPreview = { viewModel.startPreview(torrentId, fileIndex, relaxBudget = false) },
                     onRelaxBudgetPreview = { viewModel.startPreview(torrentId, fileIndex, relaxBudget = true) },
-                    onPlayNow = {
-                        scope.launch {
-                            val key = PlaybackMediaKey.Bt(torrentId, fileIndex)
-                            val resumeMs = viewModel.resolveResumePositionMs(key)
-                            onOpenPlayer(
-                                PlaybackTarget.Torrent(TorrentFileRef(torrentId, fileIndex)),
-                                card?.title?.ifBlank { card.code ?: torrentId } ?: torrentId,
-                                resumeMs,
-                            )
-                        }
-                    },
                     onPinDownload = { viewModel.pinSingleFileDownload(torrentId, fileIndex) },
                     onShare = {
                         scope.launch {

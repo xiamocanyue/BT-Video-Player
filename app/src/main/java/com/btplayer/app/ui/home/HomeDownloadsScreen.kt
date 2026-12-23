@@ -35,7 +35,6 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SignalWifiOff
 import androidx.compose.material3.AlertDialog
@@ -92,8 +91,6 @@ fun HomeDownloadsScreen(
     onOpenParseScreen: () -> Unit,
     onTorrentCardClick: (TorrentCardUiModel) -> Unit,
     onOpenTorrentDetail: (TorrentCardUiModel) -> Unit,
-    onPlayTorrent: (TorrentCardUiModel) -> Unit,
-    onPreviewTorrent: (TorrentCardUiModel) -> Unit,
     onToggleRunIntent: (TorrentCardUiModel) -> Unit,
     onPauseAllDownloads: () -> Unit,
     onResumeAllDownloads: () -> Unit,
@@ -329,22 +326,6 @@ fun HomeDownloadsScreen(
                         onClick = {
                             activeActionCard = null
                             onOpenTorrentDetail(card)
-                        },
-                    )
-                    ActionSheetRow(
-                        icon = Icons.Outlined.PlayArrow,
-                        label = "立即播放主视频",
-                        onClick = {
-                            activeActionCard = null
-                            onPlayTorrent(card)
-                        },
-                    )
-                    ActionSheetRow(
-                        icon = Icons.Outlined.PhotoLibrary,
-                        label = "10 帧抽帧预览",
-                        onClick = {
-                            activeActionCard = null
-                            onPreviewTorrent(card)
                         },
                     )
                     ActionSheetRow(

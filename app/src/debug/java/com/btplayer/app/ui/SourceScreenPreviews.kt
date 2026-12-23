@@ -28,7 +28,7 @@ private fun SearchRankPreview() {
             activeSourceCount = 3, submittedQuery = "林晓",
             sourceName = fake::nameForPreview, onSearchSubmit = {}, onRefresh = {},
             onLoadMore = {}, onOpenItem = {}, onOpenActor = {}, onOpenSources = {}, onSourceError = {},
-            keywordMagnets = remember { MagnetPager(scope, fake) }, onDirectParse = { _, _ -> },
+            keywordMagnets = remember { MagnetPager(scope, fake) }, onDirectParse = {}, onShare = {},
             onBrowse = { _, _ -> }, onCopy = {}, magnetSearchAvailable = false, mediaSearchAvailable = true,
         )
     }
@@ -47,7 +47,7 @@ private fun MediaDetailPreview() {
             result = DetailResult.Success(media),
             magnetPager = pager, onBrowse = { _, _ -> },
             sourceName = fake::nameForPreview, onBack = {}, onOpenActor = {},
-            onCopy = {}, onShare = {}, onParseMagnet = { _, _ -> }, onSourceError = {},
+            onCopy = {}, onShare = {}, onParseMagnet = {}, onSourceError = {},
         )
     }
 }

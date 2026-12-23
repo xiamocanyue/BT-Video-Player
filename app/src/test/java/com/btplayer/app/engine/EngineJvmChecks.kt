@@ -270,6 +270,7 @@ object EngineJvmChecks {
             AggregateSearchTest()::searchHeaderShowsOnlyRelevantSourceNotices,
             AggregateSearchTest()::pendingLinksRemainDistinctUntilResolvedAndFiltersPreserveUnknownCounts,
             AggregateSearchTest()::magnetEmptyStatesSeparateFilteredRowsFromFailedSearches,
+            AggregateSearchTest()::resultActionsKeepFullMagnetOnlyForDownload,
             AggregateSearchTest()::retriesPreserveUnrelatedPageCursors,
             ::subtitleLabelsRespectScriptBeforeRegion,
             ::chineseSubtitleFiltersPreserveUnspecifiedResults,

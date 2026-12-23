@@ -48,7 +48,6 @@ import com.btplayer.app.ui.browser.SiteCategory
 import com.btplayer.app.ui.browser.SiteCard
 import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
-import com.btplayer.app.ui.home.ParseAction
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.flow.first
 
@@ -76,12 +75,12 @@ internal fun SearchRankScreen(
     onOpenActor: (ActorCandidate) -> Unit,
     onOpenSources: () -> Unit,
     onSourceError: (SourceError) -> Unit,
-    onDirectParse: (String, ParseAction) -> Unit,
+    onDirectParse: (String) -> Unit,
     keywordMagnets: MagnetPager,
     onBrowse: (String, SearchSiteTemplate?) -> Unit,
     onCopy: (String) -> Unit,
     magnetSearchAvailable: Boolean,
-    onDirectShare: ((DiscoverFeedItem) -> Unit)? = null,
+    onShare: (String) -> Unit,
     recentSearches: List<String> = emptyList(),
     onClearRecent: () -> Unit = {},
     loadingSources: Boolean = false,
@@ -321,6 +320,7 @@ internal fun SearchRankScreen(
                             query = submittedQuery.orEmpty(),
                             sourceName = sourceName,
                             onCopy = onCopy,
+                            onShare = onShare,
                             onParse = onDirectParse,
                             onSourceError = onSourceError,
                             onBrowse = onBrowse,
@@ -341,7 +341,8 @@ internal fun SearchRankScreen(
                                 else -> "暂无作品，可点上方「直达网站搜索」直接查磁力"
                             },
                             onDirectParse = onDirectParse,
-                            onDirectShare = onDirectShare,
+                            onDirectShare = onShare,
+                            onDirectCopy = onCopy,
                         ) {
                             page.interpretedCode?.let { code ->
                                 BtSectionCard(padding = PaddingValues(12.dp)) {
@@ -528,8 +529,9 @@ internal fun DiscoverResults(
     onRefresh: () -> Unit,
     onSourceError: (SourceError) -> Unit,
     emptyText: String?,
-    onDirectParse: ((String, ParseAction) -> Unit)? = null,
-    onDirectShare: ((DiscoverFeedItem) -> Unit)? = null,
+    onDirectParse: ((String) -> Unit)? = null,
+    onDirectShare: ((String) -> Unit)? = null,
+    onDirectCopy: ((String) -> Unit)? = null,
     header: @Composable ColumnScope.() -> Unit = {},
 ) {
     val palette = LocalBtPalette.current
@@ -567,7 +569,7 @@ internal fun DiscoverResults(
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) { listHeader() }
             items(page.items, key = ::workKey) {
-                DiscoverWorkCard(it, sourceName(it.sourceId), true, onDirectParse, onDirectShare) { onOpenItem(it) }
+                DiscoverWorkCard(it, sourceName(it.sourceId), true, onDirectParse, onDirectShare, onDirectCopy) { onOpenItem(it) }
             }
             if (page.hasMore) item(key = MORE, span = { GridItemSpan(maxLineSpan) }) { MoreButton(onLoadMore) }
         }
@@ -585,7 +587,7 @@ internal fun DiscoverResults(
         ) {
             item { listHeader() }
             items(page.items, key = ::workKey) {
-                DiscoverWorkCard(it, sourceName(it.sourceId), false, onDirectParse, onDirectShare) { onOpenItem(it) }
+                DiscoverWorkCard(it, sourceName(it.sourceId), false, onDirectParse, onDirectShare, onDirectCopy) { onOpenItem(it) }
             }
             if (page.hasMore) item(key = MORE) { MoreButton(onLoadMore) }
         }
@@ -606,7 +608,7 @@ internal fun alternateLabel(count: Int) = if (count > 0) " · 另 $count 个源"
 @Composable
 private fun DiscoverWorkCard(
     item: DiscoverFeedItem, sourceName: String, isGrid: Boolean,
-    onDirectParse: ((String, ParseAction) -> Unit)?, onDirectShare: ((DiscoverFeedItem) -> Unit)?,
+    onDirectParse: ((String) -> Unit)?, onDirectShare: ((String) -> Unit)?, onDirectCopy: ((String) -> Unit)?,
     onOpen: () -> Unit,
 ) {
     val cover: @Composable () -> Unit = {
@@ -627,13 +629,15 @@ private fun DiscoverWorkCard(
             }
         }
         val magnet = item.uniqueMagnet
-        val shareable = remember(magnet) { magnet?.let(::shortMagnet) != null }
-        if (magnet != null && shareable && onDirectParse != null && onDirectShare != null) {
+        val short = remember(magnet) { magnet?.let(::shortMagnet) }
+        if (magnet != null && short != null && onDirectParse != null && onDirectShare != null && onDirectCopy != null) {
             Spacer(Modifier.height(6.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                CompactPillButton("播放", primary = true, onClick = { onDirectParse(magnet, ParseAction.STREAM) })
-                CompactPillButton("下载", onClick = { onDirectParse(magnet, ParseAction.DOWNLOAD) })
-                CompactPillButton("分享", onClick = { onDirectShare(item) })
+                CompactPillButton("下载", primary = true, onClick = { onDirectParse(magnet) })
+                CompactPillButton("分享", onClick = {
+                    onDirectShare(listOfNotNull(item.code, item.title, short).joinToString("\n"))
+                })
+                CompactPillButton("复制磁力", onClick = { onDirectCopy(short) })
             }
         }
     }
