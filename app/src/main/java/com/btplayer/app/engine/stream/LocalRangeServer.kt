@@ -179,7 +179,7 @@ class LocalRangeServer internal constructor(
 
     internal fun waitingForPiece(id: String): Boolean = synchronized(ticketsLock) {
         val session = tickets.values.firstOrNull { it.id == id } ?: return false
-        session.blockedReads.values.any { !it.result.isCompleted } ||
+        session.blockedReads.values.any { it.waiting } ||
             session.committedReads.values.any { !it.result.isCompleted }
     }
 
@@ -192,9 +192,9 @@ class LocalRangeServer internal constructor(
         if (committed != null) {
             return ActiveBlockedPiece(committed.piece, ((now - committed.sinceNs) / 1_000_000L).coerceAtLeast(0L))
         }
-        val preHeader = session.blockedReads.values.firstOrNull { !it.result.isCompleted && it.piece != null }
-        if (preHeader?.piece != null) {
-            return ActiveBlockedPiece(preHeader.piece!!, ((now - preHeader.sinceNs) / 1_000_000L).coerceAtLeast(0L))
+        val preHeader = session.blockedReads.values.firstOrNull { it.waiting }
+        if (preHeader != null) {
+            return ActiveBlockedPiece(preHeader.piece, ((now - preHeader.sinceNs) / 1_000_000L).coerceAtLeast(0L))
         }
         null
     }
@@ -280,11 +280,15 @@ class LocalRangeServer internal constructor(
                 val now = System.nanoTime()
                 for ((job, demand) in stale) {
                     val blocked = session.blockedReads[job] ?: continue
-                    // completeExceptionally returns false when the piece already arrived (or the wait already ended):
-                    // then the response is left alone, so a slice that is being written is never cut short.
-                    if (shouldCancelStaleBlockedRead(demand.generation, blocked.sinceNs, generation, publishedNs, now) &&
-                        blocked.result.completeExceptionally(StaleBlockedReadCut())
-                    ) {
+                    if (!shouldCancelStaleBlockedRead(demand.generation, blocked.sinceNs, generation, publishedNs, now)) continue
+                    if (!blocked.stillMissing { coordinator.isReadPieceUnverified(session.ref, it) }) continue
+                    // The coordinator lookup suspends. A replacement GET or a newer seek can win that race.
+                    val cut = synchronized(ticketsLock) {
+                        tickets[session.secret] === session && session.demand.generation == generation &&
+                            session.latestGetGeneration < generation && session.blockedReads[job] === blocked &&
+                            blocked.result.completeExceptionally(StaleBlockedReadCut())
+                    }
+                    if (cut) {
                         coordinator.recordRangeEvent(session.ref.file.torrentId, seekCancelled = true)
                         DiagnosticLog.i("BtRange", "Cancelled stale blocked response generation=${demand.generation} → $generation")
                     }
@@ -536,32 +540,23 @@ class LocalRangeServer internal constructor(
             }
             if (use != PieceUse.PREVIEW) coordinator.advanceSeek(ref, demand.generation, offset, use, demand.bitrate)
             val job = currentCoroutineContext().job
-            val registerBlocked = { result: CompletableDeferred<PieceSlice> ->
-                session.blockedReads[job] = BlockedRead(System.nanoTime(), result, ref.pieceAt(offset))
-            }
             while (remaining > 0) {
                 val liveDemand = synchronized(ticketsLock) {
                     session.demand.takeIf { it.generation == demand.generation } ?: demand
                 }
                 val readUse = if (use == PieceUse.PROBE && !liveDemand.probing) PieceUse.PLAYBACK else use
-                val onUnverifiedWait: ((Int, CompletableDeferred<PieceSlice>) -> Unit)? =
-                    if (!session.preview) { piece, result ->
+                val count = coordinator.pieceReader.withPiece(
+                    ref, offset, remaining, readUse,
+                    demand.generation, liveDemand.bitrate,
+                    onWaitingForUnverifiedPiece = { piece, result ->
                         coordinator.recordRangeEvent(session.ref.file.torrentId, localWait = true)
                         if (committed) {
                             session.committedReads[job] = CommittedRead(piece, offset, demand.generation, System.nanoTime(), result)
                             DiagnosticLog.i("BtRange", "Blocked committed read piece=$piece generation=${demand.generation} epoch=${demand.epoch} offset=$offset")
                         } else {
-                            session.blockedReads[job]?.piece = piece
+                            session.blockedReads[job] = BlockedRead(piece, result)
                         }
-                    } else { piece, _ ->
-                        coordinator.recordRangeEvent(session.ref.file.torrentId, localWait = true)
-                        session.blockedReads[job]?.piece = piece
-                    }
-                val count = coordinator.pieceReader.withPiece(
-                    ref, offset, remaining, readUse,
-                    demand.generation, liveDemand.bitrate,
-                    onWaiting = if (CANCEL_STALE_BLOCKED_READS && !committed) registerBlocked else null,
-                    onWaitingForUnverifiedPiece = onUnverifiedWait,
+                    },
                     previewWaitTimeoutMs = if (use == PieceUse.PREVIEW) request.previewWaitMs else null,
                 ) { slice ->
                     session.blockedReads.remove(job)
@@ -664,7 +659,19 @@ class LocalRangeServer internal constructor(
         val result: CompletableDeferred<PieceSlice>,
     )
     /** V7-37: a response that has not sent its header and waits for a piece; [result] is that wait's pending result. */
-    private class BlockedRead(val sinceNs: Long, val result: CompletableDeferred<PieceSlice>, @Volatile var piece: Int? = null)
+    internal class BlockedRead(val piece: Int, val result: CompletableDeferred<PieceSlice>) {
+        val sinceNs = System.nanoTime()
+        @Volatile private var verified = false
+        val waiting: Boolean get() = !verified && !result.isCompleted
+
+        // A verified piece can still be waiting for a free read buffer or a disk read.
+        suspend fun stillMissing(isUnverified: suspend (Int) -> Boolean): Boolean {
+            if (!waiting) return false
+            if (!isUnverified(piece)) verified = true
+            return waiting
+        }
+    }
+
     private class Session(val id: String, val secret: String, val ref: TorrentReadRef, val preview: Boolean, val mpv: Boolean) {
         val active = ConcurrentHashMap<Job, Demand>()
         /**

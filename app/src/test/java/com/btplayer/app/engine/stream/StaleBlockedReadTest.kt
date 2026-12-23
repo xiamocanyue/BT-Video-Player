@@ -1,6 +1,33 @@
 package com.btplayer.app.engine.stream
 
+import com.btplayer.app.engine.bt.PieceSlice
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.runBlocking
+
 private const val SECOND_NS = 1_000_000_000L
+
+internal fun verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery() = runBlocking {
+    val pending = CompletableDeferred<PieceSlice>()
+    val blocked = LocalRangeServer.BlockedRead(24, pending)
+    check(blocked.waiting)
+    check(blocked.stillMissing { it == 24 })
+    check(!blocked.stillMissing { false })
+    check(!blocked.waiting && pending.isActive)
+    check(!blocked.stillMissing { error("verified piece queried again") })
+    check(pending.complete(PieceSlice(byteArrayOf(24), 0, 1)))
+    check(pending.await().bytes.single().toInt() == 24)
+}
+
+internal fun completedReadsAreNotCutDuringASeekRecheck() = runBlocking {
+    val pending = CompletableDeferred<PieceSlice>()
+    val blocked = LocalRangeServer.BlockedRead(23, pending)
+    check(!blocked.stillMissing {
+        pending.complete(PieceSlice(byteArrayOf(23), 0, 1))
+        true
+    })
+    check(!blocked.waiting && !pending.isCancelled)
+    check(!blocked.stillMissing { error("completed read queried again") })
+}
 
 /** V7-37: decision function that cancels a stale response whose mpv stream thread is stuck waiting for a piece. */
 internal fun staleBlockedReadCancelsOnlyWhenWaitingPastGrace() {
