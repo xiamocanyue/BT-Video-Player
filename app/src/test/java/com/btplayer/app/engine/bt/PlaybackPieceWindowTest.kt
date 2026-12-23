@@ -68,6 +68,65 @@ class PlaybackPieceWindowTest {
         assertEquals(emptyList<IntRange>(), videoBookends(0, 0, MIB))
     }
 
+    fun interleavedTracksShareDeadlineSlotsAndRefillVerifiedPieces() {
+        val scheduler = PieceScheduler(MIB)
+        scheduler.openPlayback(1L, 0, 47, emptyList())
+        fun shared(role: PieceTrackRole) = (18..29).map {
+            TrackPieceNeed(it, role, (it - 18) * 800, urgent = true)
+        }
+        scheduler.updatePlaybackPlan(1L, DualTrackPlan(
+            0, 1, 0, shared(PieceTrackRole.VIDEO), shared(PieceTrackRole.AUDIO),
+        ))
+        val deadlines = mutableMapOf<Int, Int>()
+        fun apply(firstMissing: Int) {
+            scheduler.apply(true, false, { it < firstMissing }, { _, pieces, _ ->
+                assertEquals((firstMissing..29).toSet(), pieces)
+            }, { piece, delay ->
+                if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay
+            })
+            assertEquals((firstMissing..firstMissing + 9).toSet(), deadlines.keys)
+        }
+        apply(18)
+        assertEquals(7_000, deadlines[27])
+        apply(19)
+        assertEquals(8_000, deadlines[28])
+    }
+
+    fun mixedTracksKeepBothQuotasAndTheEarlierSharedDeadline() {
+        val scheduler = PieceScheduler(MIB)
+        scheduler.openPlayback(1L, 0, 63, emptyList())
+        val video = (1..8).map { TrackPieceNeed(it, PieceTrackRole.VIDEO, (it - 1) * 1_000, true) }
+        val audio = (41..45).map { TrackPieceNeed(it, PieceTrackRole.AUDIO, (it - 41) * 500, true) } +
+            TrackPieceNeed(5, PieceTrackRole.AUDIO, 2_500, true)
+        scheduler.updatePlaybackPlan(1L, DualTrackPlan(0, 1, 0, video, audio))
+        val deadlines = mutableMapOf<Int, Int>()
+        scheduler.apply(true, false, { false }, { _, pieces, _ ->
+            assertEquals((1..8).toSet() + (41..45), pieces)
+        }, { piece, delay -> deadlines[piece] = checkNotNull(delay) })
+        assertEquals((1..5).toSet() + (41..45), deadlines.keys)
+        // The sixth audio entry also needs a timed video piece, but 1.5 s sooner.
+        assertEquals(2_500, deadlines[5])
+    }
+
+    fun sharedPrefetchCountsDistinctBytesAndStopsWhenPaused() {
+        val scheduler = PieceScheduler(8 * MIB)
+        scheduler.openPlayback(1L, 0, 31, emptyList())
+        fun needs(role: PieceTrackRole) = (2..6).map {
+            TrackPieceNeed(it, role, if (it == 2) 0 else 12_000 + it * 2_000, it == 2)
+        }
+        val plan = DualTrackPlan(0, 1, 0, needs(PieceTrackRole.VIDEO), needs(PieceTrackRole.AUDIO))
+        val deadlines = mutableMapOf<Int, Int>()
+        fun apply(paused: Boolean, expected: Set<Int>) {
+            scheduler.updatePlaybackPlan(1L, plan.copy(paused = paused))
+            scheduler.apply(true, false, { false }, { _, pieces, _ -> assertEquals(expected, pieces) },
+                { piece, delay -> deadlines[piece] = checkNotNull(delay) })
+            assertEquals(mapOf(2 to 0), deadlines)
+        }
+        apply(false, setOf(2, 3, 4, 5))
+        apply(true, setOf(2))
+        apply(false, setOf(2, 3, 4, 5))
+    }
+
     fun playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces() {
         assertEquals(16, playbackWindowPieces(MIB, null))
         assertEquals(8, playbackWindowPieces(MIB, 128_000))
