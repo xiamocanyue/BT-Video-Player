@@ -736,6 +736,13 @@ class TorrentCoordinator internal constructor(
                     owner.blockedOnMissingPiece != blockedOnMissingPiece
                 ) {
                     owner.playbackPaused = paused
+                    if (paused) activeTask(file.torrentId)?.let { current ->
+                        val scheduler = current.scheduler
+                        if (scheduler?.tailPiece != null) {
+                            scheduler.stopTailRecovery()
+                            applyWindow(current, false)
+                        }
+                    }
                     owner.continuousPlayableMs = continuousPlayableMs
                     owner.blockedOnMissingPiece = blockedOnMissingPiece
                     changed = true
@@ -2397,6 +2404,19 @@ class TorrentCoordinator internal constructor(
     }
 
     private fun applyPiecePriorityChanges(task: Task, changes: Map<Int, Priority>) {
+        val plan = task.priorityPlan ?: return
+        val only = task.scheduler?.tailPiece
+        val transition = if (only == null) plan.tailTransition(null) else withPieceSnapshot(task) { bits ->
+            val size = bits.size()
+            plan.tailTransition(only, bits.count()) { it < size && bits.getBit(it) }
+        }
+        transition?.let { priorities ->
+            // Completing the sole wanted piece momentarily makes this torrent look finished.
+            native.playbackSeeds.applyPriorities(task.nativeId, only != null) {
+                task.handle.prioritizePieces(priorities)
+            }
+            return
+        }
         if (changes.isEmpty()) return
         val patch = int_byte_pair_vector()
         val entry = int_byte_pair()
@@ -3101,6 +3121,11 @@ class TorrentCoordinator internal constructor(
         task.previousPlayableMs = activePlayableMs
 
         // Sample libtorrent partial piece download queue scoped strictly to current target pieces (at most 1/sec).
+        val waiting = task.pieceWaits.entries.firstOrNull { (reader, _) ->
+            scheduler.canRetryPlayback(reader)
+        }
+        val blocked = waiting?.value?.report?.piece
+        var requestedBlocks = 0
         val blockCounts = mutableMapOf<Int, Pair<Int, Int>>()
         val queue = org.libtorrent4j.swig.partial_piece_info_vector()
         try {
@@ -3109,6 +3134,7 @@ class TorrentCoordinator internal constructor(
                 val index = piece.piece_index
                 if (index in targetSet) {
                     blockCounts[index] = (piece.finished + piece.writing) to piece.blocks_in_piece
+                    if (index == blocked) requestedBlocks = piece.requested
                 }
             }
         } finally {
@@ -3139,6 +3165,37 @@ class TorrentCoordinator internal constructor(
                 verified = piece in verifiedNow,
                 availablePeers = avail,
             )
+        }
+
+        // Only a live player waiting on one piece can restart its deadlines. Never do this for a
+        // preview, an index probe, a stale seek or while a second piece is blocking another reader.
+        if (waiting == null || blocked == null || !task.running || task.status?.errorCode()?.isError != false) return
+        val reader = waiting.key
+        val owner = refs[reader.ref.probeBudgetId] ?: return
+        if (!owner.playback || owner.playbackPaused || !owner.ref.lifetime.isActive ||
+            task.record.torrentId in errors
+        ) return
+        val (received, total) = blockCounts[blocked] ?: return
+        val sources = availability?.getOrNull(blocked)
+        if (!task.playbackBlockRetry.shouldRetry(
+                waiting.value.recordedNs, nowNs, received, total, requestedBlocks, sources,
+            )
+        ) return
+        val handle = task.handle
+        if (!handle.havePiece(blocked) &&
+            scheduler.beginTailRecovery(reader, nowNs, stalledTail = task.playbackBlockRetry.retryTailOnly)
+        ) {
+            applyWindow(task, false)
+            DiagnosticLog.i("BtTorrent", "Prioritized playback tail piece=$blocked received=$received/$total " +
+                "requested=$requestedBlocks available=$sources waitedMs=${waitByPiece[blocked]}")
+            return
+        }
+        val retried = scheduler.retryPlaybackBlocks(
+            reader, handle::havePiece, handle::clearPieceDeadlines, handle::setPieceDeadline,
+        )
+        if (retried) {
+            DiagnosticLog.i("BtTorrent", "Requeued playback piece=$blocked received=$received/$total " +
+                "requested=$requestedBlocks available=$sources waitedMs=${waitByPiece[blocked]}")
         }
     }
 
@@ -3447,6 +3504,7 @@ class TorrentCoordinator internal constructor(
         val fileRecovery = PlaybackFileRecovery()
         var zeroSpeedSinceNs: Long? = null
         val pieceWaits = linkedMapOf<PieceWaiter, TimedPieceWait>()
+        val playbackBlockRetry = PlaybackBlockRetry()
         var lastPieceWait: PieceWaitReport? = null
         var running = false
         val restoreAnnounce = RestoreAnnounce()

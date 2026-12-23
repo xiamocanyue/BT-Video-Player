@@ -290,6 +290,61 @@ internal class PieceScheduler(private val pieceLength: Int) {
             Triple(piece, pieceRoles[piece] ?: PieceTrackRole.UNKNOWN, active[piece])
         }
 
+    private var tailRead: PieceWaiter? = null
+    private var tailUntilNs = 0L
+    val tailPiece: Int? get() = tailRead?.key?.index
+
+    fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long, stalledTail: Boolean): Boolean {
+        // A sole deadline has no other timed piece to reinstall first. Otherwise keep
+        // prefetch running unless a second stall is down to the tail.
+        if (active.size > 1 && !stalledTail) return false
+        if (!canRetryPlayback(waiter) || playbackWindows.size != 1 ||
+            active.any { (index, delay) -> delay == 0 && index != waiter.key.index }
+        ) return false
+        tailRead = waiter
+        // Idle end-game peers wait at least five seconds before trying a busy block
+        // again. Allow another tick and a short transfer before restoring prefetch.
+        tailUntilNs = nowNs + 7_000_000_000L
+        return true
+    }
+
+    fun stopTailRecovery() { tailRead = null }
+
+    private fun livePlaybackRead(waiter: PieceWaiter): Boolean = waiter.use == PieceUse.PLAYBACK &&
+        waiter in demands && waiter.ref.lifetime.isActive && !waiter.result.isCompleted &&
+        playbackWindows[waiter.ref.probeBudgetId]?.generation == waiter.seekGeneration
+
+    fun canRetryPlayback(waiter: PieceWaiter): Boolean {
+        if (tailRead != null || !livePlaybackRead(waiter)) return false
+        val piece = waiter.key.index
+        return active[piece] == 0 && (active.size > 1 || playbackWindows.size == 1) &&
+            demands.none { !it.result.isCompleted && it.key.index != piece && it.key.index in active }
+    }
+
+    /**
+     * On the first deadline libtorrent cancels outstanding non-critical requests on this handle.
+     * Reinstall the other timed pieces first, allowing peers to pick up the stalled blocks again.
+     * Leave the logical window intact and restore the read immediately unless it just completed.
+     */
+    fun retryPlaybackBlocks(
+        waiter: PieceWaiter,
+        verified: (Int) -> Boolean,
+        clearDeadlines: () -> Unit,
+        setDeadline: (Int, Int) -> Unit,
+    ): Boolean {
+        if (!canRetryPlayback(waiter)) return false
+        val piece = waiter.key.index
+        val others = active.entries.filter { it.key != piece && !verified(it.key) }.sortedBy { it.value }
+        if (others.isEmpty() || verified(piece)) return false
+        clearDeadlines()
+        try {
+            for ((index, delay) in others) setDeadline(index, delay)
+        } finally {
+            if (!verified(piece)) setDeadline(piece, 0)
+        }
+        return true
+    }
+
     fun roleForPiece(piece: Int): PieceTrackRole = pieceRoles[piece] ?: PieceTrackRole.UNKNOWN
 
     fun firstPreviewGap(ref: Long, isVerified: (Int) -> Boolean): Int? =
@@ -419,6 +474,20 @@ internal class PieceScheduler(private val pieceLength: Int) {
             }
         } else {
             previewJobs.values.forEach { it.waitingForPlan = false }
+        }
+        // Temporarily make this the only wanted piece so even an idle peer can duplicate
+        // outstanding blocks. Recompute the normal plan every time, including during recovery.
+        tailRead?.let { read ->
+            val piece = read.key.index
+            if (force || nowNs - tailUntilNs >= 0 || !livePlaybackRead(read) || playbackWindows.size != 1 ||
+                playbackWindows[read.ref.probeBudgetId]?.dualPlan?.paused == true || next[piece] != 0 ||
+                next.any { (index, delay) -> delay == 0 && index != piece }
+            ) {
+                stopTailRecovery()
+            } else {
+                next.keys.retainAll(setOf(piece))
+                preferred.retainAll(setOf(piece))
+            }
         }
         focusUntilNs = when {
             !allowNetwork || next.isNotEmpty() -> null

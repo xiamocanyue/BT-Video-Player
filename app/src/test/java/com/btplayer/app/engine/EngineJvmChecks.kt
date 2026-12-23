@@ -44,6 +44,7 @@ import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
 import com.btplayer.app.engine.bt.BandwidthAndDiagnosticsTest
 import com.btplayer.app.engine.bt.PiecePoolTest
+import com.btplayer.app.engine.bt.PlaybackBlockRetryTest
 import com.btplayer.app.engine.bt.cancelledReadLogsDebugAndTimeoutLogsWarning
 import com.btplayer.app.engine.bt.aboutDiagnosticsIncludeEachDownloadWithoutRawIds
 import com.btplayer.app.engine.bt.periodicDownloadSamplesAreRateLimitedAndReportIsNumeric
@@ -362,6 +363,14 @@ object EngineJvmChecks {
             TrackerTiersTest()::restoreSkipsPrivatePausedCompleteAndConnectedTasks,
             PiecePoolTest()::reusesMostRecentlyReleasedPiece,
             PiecePoolTest()::evictsOnlyWhenNewBufferFitsWithinByteLimit,
+            PlaybackBlockRetryTest()::onlySlowFullyRequestedLargePiecesRetryWithAnotherSource,
+            PlaybackBlockRetryTest()::progressAndNewReadsRestartObservationWithoutBypassingCooldown,
+            PlaybackBlockRetryTest()::refreshPreservesWindowAndSkipsSupersededOrCompetingReads,
+            PlaybackBlockRetryTest()::singleDeadlineStallCanRecoverWithoutDiscardingPlaybackDemand,
+            PlaybackBlockRetryTest()::multipleDeadlinesRequireASecondStallAfterRealProgress,
+            PlaybackBlockRetryTest()::tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities,
+            PlaybackBlockRetryTest()::seedRetentionKeepsOverlappingWindowsAndRetriesIndependent,
+            PlaybackBlockRetryTest()::seedRetentionRestoresTheSessionAfterTheLastRecovery,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeTailNeedsRecentProgressAndAnotherSource,
