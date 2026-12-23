@@ -52,6 +52,54 @@ class SecondarySubtitleTest {
         check(embedded.resolve(listOf(primary.copy(trackId = 2), imported), emptyMap()) == null)
     }
 
+    fun streamRetriesKeepTheOriginalSecondaryUntilTracksAreReady() {
+        val restore = SecondarySubtitleRestore()
+        val english = File("subtitles/en.srt")
+        val other = File("subtitles/other.srt")
+        restore.capture(SecondarySubtitle(4, english))
+        check(restore.takeIfReady(false) == null)
+        restore.capture(null)
+        restore.capture(SecondarySubtitle(4, other))
+        val saved = checkNotNull(restore.takeIfReady(true))
+        val tracks = listOf(primary, imported.copy(trackId = 2), imported.copy(trackId = 4))
+        assertEquals(2L, saved.resolve(tracks, mapOf(2L to english, 4L to other)))
+        check(restore.takeIfReady(true) == null)
+    }
+
+    fun resetWaitsForTracksAndDiscardsTheOutgoingSecondary() {
+        val restore = SecondarySubtitleRestore()
+        val english = SecondarySubtitle(4, File("subtitles/en.srt"))
+        restore.capture(english)
+        restore.requestReset()
+        check(!restore.takeResetIfReady(false))
+        restore.capture(english)
+        check(restore.takeResetIfReady(true))
+        check(restore.takeIfReady(true) == null)
+        check(!restore.takeResetIfReady(true))
+
+        restore.capture(english)
+        assertEquals(english, restore.takeIfReady(true))
+    }
+
+    fun turningSubtitlesOffCancelsADeferredReset() {
+        val restore = SecondarySubtitleRestore()
+        restore.requestReset()
+        restore.clear()
+        check(!restore.takeResetIfReady(true))
+        check(restore.takeIfReady(true) == null)
+    }
+
+    fun disablingSubtitlesCancelsPendingSecondaryRestore() {
+        val restore = SecondarySubtitleRestore()
+        restore.capture(SecondarySubtitle(2, null))
+        restore.clear()
+        restore.capture(null)
+        check(restore.takeIfReady(true) == null)
+        val next = SecondarySubtitle(3, null)
+        restore.capture(next)
+        assertEquals(next, restore.takeIfReady(true))
+    }
+
     fun externalSecondaryFollowsFileAcrossTrackRenumbering() {
         val file = File("first/sub.srt")
         val other = File("second/sub.srt")
