@@ -124,9 +124,14 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     private val _literalKeywordSearch = MutableStateFlow(false)
     val literalKeywordSearch = _literalKeywordSearch.asStateFlow()
     internal val keywordMagnets = MagnetPager(viewModelScope, container.discover)
+    private var relatedSearch = false
     internal val discoverPager = DiscoverPager(viewModelScope) { page ->
         val query = _discoverQuery.value
-        if (query == null) flowOf(FeedPage(emptyList())) else container.discover.search(query, page)
+        when {
+            query == null -> flowOf(FeedPage(emptyList()))
+            relatedSearch -> container.discover.searchRelated(query, page)
+            else -> container.discover.search(query, page)
+        }
     }
     internal val recentSourceSearches = container.settings.recentSourceSearches
     private val mediaRoutes = RouteHandoffs<MediaLookup>()
@@ -601,16 +606,23 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
             return null
         }
         _literalKeywordSearch.value = false
+        relatedSearch = false
         _discoverQuery.value = trimmed.takeIf { it.isNotEmpty() }
         if (trimmed.isNotBlank()) viewModelScope.launch { container.settings.rememberSourceSearch(trimmed) }
         refreshSearch()
         return searchWorkCode(trimmed)
     }
 
-    fun searchLiteralKeyword(query: String) {
+    fun searchLiteralKeyword(query: String) = searchAsKeyword(query, related = false)
+
+    internal fun searchRelated(query: String) = searchAsKeyword(query, related = true)
+
+    // Source-provided names and tags are plain text. Never dispatch them as links or magnets.
+    private fun searchAsKeyword(query: String, related: Boolean) {
         val trimmed = query.trim()
         if (trimmed.isEmpty() || trimmed.length > 512) return
-        _literalKeywordSearch.value = true
+        relatedSearch = related
+        _literalKeywordSearch.value = !related
         _discoverQuery.value = trimmed
         viewModelScope.launch { container.settings.rememberSourceSearch(trimmed) }
         refreshSearch()
@@ -621,6 +633,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
 
     internal fun clearDiscoverSearch() {
+        relatedSearch = false
         _discoverQuery.value = null
         _literalKeywordSearch.value = false
         discoverPager.clear()
@@ -630,7 +643,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     fun refreshSearch() {
         discoverPager.refresh()
         val query = _discoverQuery.value
-        val literal = _literalKeywordSearch.value
+        val literal = _literalKeywordSearch.value || relatedSearch
         keywordMagnets.start(query?.takeIf { literal || searchWorkCode(it) == null }, literal = literal)
     }
 

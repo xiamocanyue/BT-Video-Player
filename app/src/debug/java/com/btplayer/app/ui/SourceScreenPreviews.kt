@@ -44,7 +44,7 @@ private fun MediaDetailPreview() {
     LaunchedEffect(pager) { pager.start(media.code, media) }
     BtPlayerTheme {
         MediaDetailScreen(
-            result = DetailResult.Success(media),
+            result = DetailResult.Success(media), onSearchRelated = {},
             magnetPager = pager, onBrowse = { _, _ -> },
             sourceName = fake::nameForPreview, onBack = {}, onOpenActor = {},
             onCopy = {}, onShare = {}, onParseMagnet = {}, onSourceError = {},

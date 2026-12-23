@@ -2,11 +2,11 @@
     "schema": 1,
     "sourceId": "btplayer/javbus",
     "name": "JavBus",
-    "revision": "media-1",
+    "revision": "media-2",
     "kinds": ["media"],
     "origin": {
         "repo": "https://github.com/xiamocanyue/BT-Video-Player",
-        "commit": "d78771310654c4a6f1e787412a23104078273f971b9dd95df20e74deab01f262",
+        "commit": "00984ece545d21b74852e6bd66c026385730f4873e9297c12cc9396fd396a32f",
         "license": "BT Player · 原创资料规则"
     },
     "domains": {
@@ -38,6 +38,12 @@
         "code": ".info p span[style*=color]",
         "date": {"sel": ".info p:has(span.header)", "regex": "([0-9]{4}-[0-9]{2}-[0-9]{2})$"},
         "actorNames": {"sel": ".star-name", "all": true},
+        "studio": ".info a[href*=/studio/]",
+        "label": ".info a[href*=/label/]",
+        "series": ".info a[href*=/series/]",
+        "durationMinutes": {"sel": ".info p:has(span.header)", "regex": "([0-9]{1,5})\\s*分[鐘钟]"},
+        "tags": {"sel": ".info a[href*=/genre/]", "all": true},
+        "sampleImages": {"sel": "a.sample-box[href]", "attr": "href", "all": true},
         "actors": {
             "item": ".star-name a[href]",
             "fields": {

@@ -164,6 +164,11 @@ internal class RuleEngine(
         val cover = detail.cover?.let { selector ->
             detailValue(selector)?.let { raw -> documents[selector.from]?.let { cover(rule, it.url, raw) } }
         }
+        val samples = detail.sampleImages?.let { selector ->
+            val base = documents[selector.from]?.url ?: return@let emptyList()
+            detailValues(selector).asSequence().mapNotNull { raw -> cover(rule, base, raw) }
+                .filter { it.url.startsWith("https://") }.distinct().take(20).toList()
+        }.orEmpty()
         val actors = detail.actors?.let { list ->
             documents[list.from]?.let { doc -> select(doc.root, list.item).mapNotNull { actor(rule, list, it, doc.url) } }
         }.orEmpty()
@@ -172,7 +177,14 @@ internal class RuleEngine(
         }.orEmpty()
         MediaDetail(rule.sourceId, mediaId, title, detailValue(detail.code), cover, detailValue(detail.date),
             actorNames = (detailValues(detail.actorNames) + actors.map { it.name }).distinct(),
-            magnets = magnets, actors = actors)
+            magnets = magnets, actors = actors,
+            studio = detailValue(detail.studio),
+            label = detailValue(detail.label),
+            series = detailValue(detail.series),
+            durationMinutes = detailValue(detail.durationMinutes)?.toIntOrNull()?.takeIf { it > 0 },
+            tags = detailValues(detail.tags).distinct().take(50),
+            sampleImages = samples,
+        )
     }
 
     fun additionalRequests(

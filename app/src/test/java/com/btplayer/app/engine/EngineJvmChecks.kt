@@ -38,6 +38,7 @@ import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
 import com.btplayer.app.engine.source.JavBusMediaTest
 import com.btplayer.app.engine.source.ProfileFallbackTest
+import com.btplayer.app.engine.source.WorkMetadataTest
 import com.btplayer.app.engine.source.RuleImportTest
 import com.btplayer.app.engine.source.WorkCodeTest
 import com.btplayer.app.core.storage.HashNormalizerTest
@@ -451,6 +452,9 @@ object EngineJvmChecks {
             JavBusMediaTest()::keywordPagesUseSameSiteDetailsAndClickableActors,
             JavBusMediaTest()::exactProfileRejectsWrongOrMissingCodesAndHonorsDisabledSources,
             JavBusMediaTest()::regeneratingMagnetRulesKeepsMediaAttribution,
+            WorkMetadataTest()::tagsAndSamplesAreDistinctBoundedAndSourceBound,
+            WorkMetadataTest()::optionalFieldsMergeWithoutMixingImageLists,
+            WorkMetadataTest()::relatedNamesBypassCodeRecognition,
             ProfileFallbackTest()::onlyStandaloneCodeFormsCanBeFallbacks,
             ProfileFallbackTest()::fullProfileSkipsFallbackAndPartialProfileOnlyFillsGaps,
             ProfileFallbackTest()::missingAndFailedPrimariesUseExactCodeWithoutSendingRawText,

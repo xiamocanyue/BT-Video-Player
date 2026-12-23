@@ -147,7 +147,8 @@ internal fun validateRule(rule: RuleV1) {
             validateTemplate(request.path, baseVariables + declared)
             request.variables.values.forEach { validateSelector(it, emptySet()) }
         }
-        listOfNotNull(detail.title, detail.code, detail.cover, detail.date, detail.actorNames)
+        listOfNotNull(detail.title, detail.code, detail.cover, detail.date, detail.actorNames,
+            detail.studio, detail.label, detail.series, detail.durationMinutes, detail.tags, detail.sampleImages)
             .forEach { validateSelector(it, documents) }
         detail.actors?.let {
             validateList(it, documents)

@@ -2,11 +2,11 @@
     "schema": 1,
     "sourceId": "btplayer/jav321",
     "name": "Jav321（番号补全）",
-    "revision": "profile-1",
+    "revision": "profile-2",
     "kinds": ["media"],
     "origin": {
         "repo": "https://github.com/xiamocanyue/BT-Video-Player",
-        "commit": "467af756e6695f3adbcb347b671c11e355efc22737ee89ad6028bc27d3fc966e",
+        "commit": "c440cef7c2a02c32855c92c832016ab033f334ebcf5aa2a1b97761139e265fb3",
         "license": "BT Player · 原创资料规则"
     },
     "domains": {
@@ -22,6 +22,9 @@
         "title": {"sel": ".panel-heading h3", "regex": "^(.+?)(?:\\s+[A-Za-z0-9]+[-_][A-Za-z0-9_-]+(?:\\s+.*)?)?$"},
         "code": {"sel": ".panel-heading h3 small", "regex": "^([A-Za-z0-9_-]+)(?:\\s|$)"},
         "cover": {"sel": ".panel-body .col-md-3 img[src]", "attr": "src"},
+        "studio": ".col-md-9 a[href*=/company/]",
+        "durationMinutes": {"sel": ".col-md-9:has(b)", "regex": "収録時間\\s*[:：]\\s*([0-9]{1,5})"},
+        "sampleImages": {"sel": "img[src*=/video/][src*=jp-]", "attr": "src", "all": true},
         "date": {"sel": ".col-md-9:has(b)", "regex": "配信開始日\\s*[:：]\\s*([0-9]{4}-[0-9]{2}-[0-9]{2})"},
         "actorNames": {"sel": ".col-md-9:has(b)", "regex": "出演者\\s*[:：]\\s*([^:：]{1,256}?)\\s+メーカー\\s*[:：]"}
     }

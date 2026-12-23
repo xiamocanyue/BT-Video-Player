@@ -14,6 +14,12 @@ internal fun mergeWorkProfile(first: MediaDetail, later: MediaDetail): MediaDeta
     releaseDate = first.releaseDate ?: later.releaseDate,
     actorNames = first.actorNames.ifEmpty { later.actorNames },
     actors = first.actors.ifEmpty { later.actors },
+    studio = first.studio ?: later.studio,
+    label = first.label ?: later.label,
+    series = first.series ?: later.series,
+    durationMinutes = first.durationMinutes ?: later.durationMinutes,
+    tags = first.tags.ifEmpty { later.tags },
+    sampleImages = first.sampleImages.ifEmpty { later.sampleImages },
 )
 
 internal fun sortSourceMagnets(magnets: List<MagnetCandidate>): List<MagnetCandidate> =

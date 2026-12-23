@@ -266,6 +266,14 @@ fun BtPlayerRoot(
                     onBrowse = ::browse,
                     code = state.code,
                     rawQuery = state.rawQuery,
+                    onSearchRelated = { term ->
+                        if (navController.currentBackStackEntry == entry && term.isNotBlank() && term.length <= 512) {
+                            viewModel.searchRelated(term)
+                            navController.navigate(MainTab.SEARCH.route) {
+                                popUpTo(MainTab.SEARCH.route) { inclusive = true }
+                            }
+                        }
+                    },
                     onSearchLiteral = { raw ->
                         viewModel.searchLiteralKeyword(raw)
                         goBack()

@@ -76,6 +76,12 @@
         "cover": {"$ref": "#/$defs/selector"},
         "date": {"$ref": "#/$defs/selector"},
         "actorNames": {"$ref": "#/$defs/selector"},
+        "studio": {"$ref": "#/$defs/selector"},
+        "label": {"$ref": "#/$defs/selector"},
+        "series": {"$ref": "#/$defs/selector"},
+        "durationMinutes": {"$ref": "#/$defs/selector"},
+        "tags": {"$ref": "#/$defs/selector"},
+        "sampleImages": {"$ref": "#/$defs/selector"},
         "actors": {"$ref": "#/$defs/list"},
         "magnets": {"$ref": "#/$defs/list"},
         "requests": {
