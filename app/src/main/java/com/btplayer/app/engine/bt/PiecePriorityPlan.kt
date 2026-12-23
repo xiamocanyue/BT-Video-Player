@@ -61,38 +61,61 @@ internal class PiecePriorityPlan(
 ) {
     private var previousPlan = previous
     private var focused = false
+    private var windowOnly = false
     private var urgent = emptySet<Int>()
     private val normalOverrides = baseline.indices.filter {
         priority(it, baseline[it], false, emptySet()) != fileBaseline[it]
     }
 
-    fun changes(nextFocus: Boolean, nextUrgent: Set<Int>, force: Boolean = false): Map<Int, Priority> {
+    // Keep full seeds connected while the picker is hiding other wanted pieces.
+    // Completing this window alone must not end the user's download.
+    fun applyChanges(
+        id: Long, seeds: PlaybackSeedRetention, nextFocus: Boolean, nextUrgent: Set<Int>,
+        force: Boolean, restrictToPlayback: Boolean, apply: (Map<Int, Priority>) -> Unit,
+    ) {
+        val patch = changes(nextFocus, nextUrgent, force, restrictToPlayback)
+        seeds.applyPriorities(id, windowOnly, PlaybackSeedRetention.Reason.PLAYBACK_WINDOW) {
+            apply(patch)
+        }
+    }
+
+    fun changes(
+        nextFocus: Boolean, nextUrgent: Set<Int>, force: Boolean = false, restrictToPlayback: Boolean = false,
+    ): Map<Int, Priority> {
+        val nextWindowOnly = restrictToPlayback && playback.isNotEmpty() && nextFocus && nextUrgent.isNotEmpty()
         val previous = previousPlan
-        if (previous == null && !force && focused == nextFocus && urgent == nextUrgent) return emptyMap()
+        if (previous == null && !force && focused == nextFocus && windowOnly == nextWindowOnly &&
+            urgent == nextUrgent
+        ) return emptyMap()
         val changes = linkedMapOf<Int, Priority>()
         fun consider(piece: Int) {
             val base = baseline[piece]
-            val before = previous?.current(piece) ?: priority(piece, base, focused, urgent)
-            val after = priority(piece, base, nextFocus, nextUrgent)
+            val before = previous?.current(piece) ?: current(piece)
+            val after = priority(piece, base, nextFocus, nextUrgent, nextWindowOnly)
             if (before != after || (force && after != fileBaseline[piece])) changes[piece] = after
         }
-        if (previous != null || ((focused || nextFocus) && (focused != nextFocus || force))) {
+        if (previous != null || windowOnly != nextWindowOnly || focused != nextFocus || (force && nextFocus)) {
             for (piece in baseline.indices) consider(piece)
         } else {
             if (force) normalOverrides.forEach(::consider)
             urgent.forEach(::consider)
             nextUrgent.forEach(::consider)
         }
+        windowOnly = nextWindowOnly
         focused = nextFocus
         urgent = nextUrgent
         previousPlan = null
         return changes
     }
 
-    private fun current(piece: Int) = priority(piece, baseline[piece], focused, urgent)
+    private fun current(piece: Int) = priority(piece, baseline[piece], focused, urgent, windowOnly)
 
-    private fun priority(piece: Int, base: Priority, focus: Boolean, urgentPieces: Set<Int>): Priority = when {
+    private fun priority(
+        piece: Int, base: Priority, focus: Boolean, urgentPieces: Set<Int>, onlyWindow: Boolean = false,
+    ): Priority = when {
         piece in urgentPieces -> Priority.TOP_PRIORITY
+        // LOW still allows a peer to start unrelated pieces. Leave file priorities and user selection intact.
+        onlyWindow -> Priority.IGNORE
         piece in playback -> if (focus) Priority.TWO else Priority.SIX
         playback.isNotEmpty() && piece in companionPieces -> if (focus) Priority.TWO else Priority.SIX
         focus && base != Priority.IGNORE -> Priority.LOW

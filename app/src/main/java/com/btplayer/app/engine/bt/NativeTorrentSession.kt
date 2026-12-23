@@ -148,6 +148,11 @@ internal class NativeTorrentSession(
     post: (NativeEvent) -> Unit,
 ) {
     private val manager = SessionManager()
+    private val closeRedundantKey = settings_pack.bool_types.close_redundant_connections.swigValue()
+    val playbackSeeds = PlaybackSeedRetention(
+        { manager.settings().getBoolean(closeRedundantKey) },
+        { enabled -> manager.applySettings(SettingsPack().setBoolean(closeRedundantKey, enabled)) },
+    )
     private val incomingConnectionCount = AtomicLong()
     private val pendingPieceFinished = ConcurrentHashMap.newKeySet<Long>()
     private class ResumeRequest(val limit: Int, val peers: List<TcpEndpoint>)
@@ -266,6 +271,7 @@ internal class NativeTorrentSession(
     }
 
     fun stop() {
+        playbackSeeds.reset()
         manager.stop()
         manager.removeListener(listener)
         pendingPieceFinished.clear()
@@ -333,6 +339,7 @@ internal class NativeTorrentSession(
 
     fun remove(handle: TorrentHandle) {
         val id = handle.swig().id()
+        playbackSeeds.release(id)
         manager.remove(handle)
         resumeRequests.remove(id)
         if (sequentialAnnounceHandles.remove(id) && sequentialAnnounceHandles.isEmpty() && networkAllowed) {
@@ -353,6 +360,7 @@ internal class NativeTorrentSession(
 
     fun configure(allowed: Boolean, upload: Int, download: Int, listenPort: Int, reopen: Boolean = false) {
         if (!manager.isRunning) return
+        if (!allowed) playbackSeeds.reset()
         if (!allowed && !manager.isPaused) manager.pause()
         networkAllowed = allowed
         manager.applySettings(networkSettings(allowed, upload, download, listenPort))

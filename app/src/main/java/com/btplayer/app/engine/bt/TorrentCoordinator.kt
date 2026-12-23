@@ -722,8 +722,12 @@ class TorrentCoordinator internal constructor(
     ) {
         post {
             var changed = false
+            var reschedule = false
+            val task = activeTask(file.torrentId) ?: return@post
             for (owner in refs.values) {
-                if (!owner.playback || owner.ref.file != file || !owner.ref.lifetime.isActive) continue
+                if (!owner.playback || owner.ref.file != file || owner.ref.generation != task.generation ||
+                    !owner.ref.lifetime.isActive
+                ) continue
                 if (owner.playbackPaused != paused ||
                     owner.continuousPlayableMs != continuousPlayableMs ||
                     owner.blockedOnMissingPiece != blockedOnMissingPiece
@@ -733,7 +737,11 @@ class TorrentCoordinator internal constructor(
                     owner.blockedOnMissingPiece = blockedOnMissingPiece
                     changed = true
                 }
+                if (task.scheduler?.updatePlaybackPressure(owner.ref.id, paused, continuousPlayableMs,
+                        blockedOnMissingPiece) == true
+                ) reschedule = true
             }
+            if (reschedule) applyWindow(task, false)
             if (changed) applyBandwidthCoordination()
         }
     }
@@ -2373,7 +2381,9 @@ class TorrentCoordinator internal constructor(
         fun schedule(verified: (Int) -> Boolean, lastMissing: Int = Int.MAX_VALUE) = scheduler.apply(
             allowed, force, verified,
             applyPriorities = { focused, urgent, replay ->
-                applyPiecePriorityChanges(task, plan.changes(focused, urgent, replay))
+                plan.applyChanges(task.nativeId, native.playbackSeeds, focused, urgent, replay, scheduler.restrictToPlayback) {
+                    applyPiecePriorityChanges(task, it)
+                }
             },
             update = { index, deadline ->
                 if (deadline == null) task.handle.resetPieceDeadline(index)

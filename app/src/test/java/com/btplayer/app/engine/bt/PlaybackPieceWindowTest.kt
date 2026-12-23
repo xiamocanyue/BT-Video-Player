@@ -9,6 +9,7 @@ import com.btplayer.app.engine.player.ContainerTrackType
 import com.btplayer.app.engine.player.IndexedContainer
 import com.btplayer.app.engine.preview.PreviewSlotPlan
 import kotlinx.coroutines.Job
+import org.libtorrent4j.Priority
 
 class PlaybackPieceWindowTest {
     fun previewExpandsOnlyForMissingBookends() {
@@ -45,6 +46,141 @@ class PlaybackPieceWindowTest {
         scheduler.observePlaybackRead(1, 60, 0, PieceUse.PLAYBACK, 1_000_000)
         refresh()
         assertEquals((20..27).toSet() + setOf(0, 100), urgent)
+    }
+
+    fun startupProbeKeepsTheSeedUntilTheDownloadSelectionIsRestored() {
+        val size = 8 * MIB
+        val scheduler = PieceScheduler(size)
+        val baseline = Array(24) { Priority.DEFAULT }
+        val plan = PiecePriorityPlan(baseline, setOf(0, 23), baseline.indices.toSet())
+        val picker = baseline.copyOf()
+        var closes = true
+        val updates = mutableListOf<Boolean>()
+        val retention = PlaybackSeedRetention({ closes }) { value ->
+            if (value) check(picker[1] != Priority.IGNORE)
+            closes = value
+            updates.add(value)
+        }
+        val verified = mutableSetOf(23)
+        fun apply() = scheduler.apply(true, false, verified::contains, { focused, urgent, force ->
+            plan.applyChanges(1, retention, focused, urgent, force, scheduler.restrictToPlayback) { changes ->
+                if (scheduler.restrictToPlayback) check(!closes)
+                changes.forEach { (piece, priority) -> picker[piece] = priority }
+            }
+        }, { _, _ -> })
+
+        TorrentReadRef(TorrentFileRef("seed", 0), 24L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 23, listOf(0..0, 23..23))
+            val probe = PieceWaiter(ref, PieceUse.PROBE, 0, null, 0L, 1)
+            probe.key = PieceKey("seed", 1, 0)
+            scheduler.demand(probe, size, false)
+            apply()
+            apply()
+            check(!closes)
+            assertEquals(listOf(0), picker.indices.filter { picker[it] != Priority.IGNORE })
+            verified.add(0)
+            apply()
+            check(closes && picker.none { it == Priority.IGNORE })
+            assertEquals(listOf(false, true), updates)
+            scheduler.remove(probe)
+            scheduler.closeRef(ref.id)
+        }
+    }
+
+    fun blockedReadsIsolatePinnedPiecesAndRestoreSelection() {
+        val size = 8 * MIB
+        val scheduler = PieceScheduler(size)
+        val baseline = Array(1068) { Priority.DEFAULT }
+        baseline[1066] = Priority.TOP_PRIORITY
+        baseline[1067] = Priority.IGNORE
+        val playing = (0..1063).toSet()
+        val plan = PiecePriorityPlan(baseline, setOf(0, 1063), playing, companionPieces = setOf(1066))
+        val picker = baseline.copyOf()
+        fun apply(force: Boolean = false, allowed: Boolean = true): Int {
+            var writes = 0
+            scheduler.apply(allowed, force, { false }, { focus, urgent, replay ->
+                val changes = plan.changes(focus, urgent, replay, scheduler.restrictToPlayback)
+                changes.forEach { (piece, priority) -> picker[piece] = priority }
+                writes = changes.size
+            }, { _, _ -> })
+            return writes
+        }
+        TorrentReadRef(TorrentFileRef("fixture", 0), 1064L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 1063, emptyList())
+            fun waitFor(piece: Int, use: PieceUse): PieceWaiter {
+                val waiter = PieceWaiter(ref, use, 0, null, piece.toLong() * size, 1)
+                waiter.key = PieceKey("fixture", 1, piece)
+                scheduler.demand(waiter, size, false)
+                return waiter
+            }
+            val probe = waitFor(1, PieceUse.PROBE)
+            apply()
+            assertEquals(listOf(1), picker.indices.filter { picker[it] != Priority.IGNORE })
+            val blocked = waitFor(4, PieceUse.PLAYBACK)
+            apply()
+            assertEquals(listOf(1, 4, 5, 6), picker.indices.filter { picker[it] != Priority.IGNORE })
+            assertEquals(0, apply())
+            scheduler.remove(probe)
+            assertEquals(1, apply())
+            assertEquals(Priority.IGNORE, picker[1])
+            // Native FILE_PRIO can restore the entire file selection while the read is still blocked.
+            baseline.copyInto(picker)
+            apply(force = true)
+            assertEquals(listOf(4, 5, 6), picker.indices.filter { picker[it] != Priority.IGNORE })
+            check((4..6).all { picker[it] == Priority.TOP_PRIORITY })
+            apply(allowed = false)
+            check(!scheduler.restrictToPlayback)
+            apply()
+            check(scheduler.restrictToPlayback)
+            scheduler.hintPlayback(ref.id, 700, 1)
+            apply()
+            check(!scheduler.restrictToPlayback)
+            assertEquals(Priority.TWO, picker[4])
+            assertEquals(Priority.LOW, picker[1065])
+            assertEquals(Priority.TWO, picker[1066])
+            assertEquals(Priority.IGNORE, picker[1067])
+            scheduler.remove(blocked)
+            scheduler.closeRef(ref.id)
+        }
+    }
+
+    fun lowBufferKeepsBothTracksAndReleasesWithoutTimedWork() {
+        val scheduler = PieceScheduler(8 * MIB)
+        val plan = PiecePriorityPlan(Array(80) { Priority.DEFAULT }, emptySet(), (0..79).toSet())
+        val picker = Array(80) { Priority.DEFAULT }
+        var verified = false
+        fun apply() {
+            scheduler.apply(true, false, { verified }, { focus, urgent, replay ->
+                plan.changes(focus, urgent, replay, scheduler.restrictToPlayback)
+                    .forEach { (piece, priority) -> picker[piece] = priority }
+            }, { _, _ -> })
+        }
+        scheduler.openPlayback(1, 0, 79, emptyList())
+        scheduler.updatePlaybackPlan(1, DualTrackPlan(0, 1, 0,
+            listOf(TrackPieceNeed(2, PieceTrackRole.VIDEO, 0, true)),
+            listOf(TrackPieceNeed(67, PieceTrackRole.AUDIO, 500, true))))
+        fun pressure(ms: Long?, paused: Boolean = false, blocked: Boolean = false): Boolean {
+            scheduler.updatePlaybackPressure(1, paused, ms, blocked)
+            apply()
+            return scheduler.restrictToPlayback
+        }
+        check(!pressure(null) && !pressure(5_000))
+        check(pressure(4_999) && pressure(11_999))
+        assertEquals(listOf(2, 67), picker.indices.filter { picker[it] != Priority.IGNORE })
+        check(!pressure(12_000))
+        check(pressure(20_000, blocked = true))
+        check(!pressure(0, paused = true))
+        check(pressure(0))
+        verified = true
+        apply()
+        check(!scheduler.restrictToPlayback && picker.none { it == Priority.IGNORE })
+        verified = false
+        apply()
+        check(scheduler.restrictToPlayback)
+        scheduler.closeRef(1)
+        apply()
+        check(!scheduler.restrictToPlayback && picker.none { it == Priority.IGNORE })
+        check(!scheduler.updatePlaybackPressure(1, false, 0, true))
     }
 
     fun blockedPlaybackReadsRetainImmediateDeadlinesAcrossFallbackWindows() {
