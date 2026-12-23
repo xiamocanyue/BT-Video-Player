@@ -258,7 +258,7 @@ class LocalRangeServer internal constructor(
             ) return@synchronized false
             if (mode == StaleCommittedReadMode.CUT) {
                 if (!blocked.result.completeExceptionally(StaleCommittedReadCut())) return@synchronized false
-                session.staleReconnect = StaleReconnect(blocked.offset, System.nanoTime())
+                session.staleReconnect = StaleReconnect(blocked.offset, generation, System.nanoTime())
             }
             DiagnosticLog.i("BtSeek", "No new request after 1s generation=$generation")
             true
@@ -408,7 +408,7 @@ class LocalRangeServer internal constructor(
                     val stale = it.staleReconnect
                     if (stale != null) {
                         val start = (ByteRange.parse(parsed.range, it.ref.sizeBytes) as? ByteRange.Partial)?.first
-                        if (stale.matches(start, System.nanoTime())) {
+                        if (stale.matches(start, demand.generation, System.nanoTime())) {
                             rejectedOffset = start
                             return@synchronized null
                         }
