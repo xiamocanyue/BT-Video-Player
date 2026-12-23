@@ -56,6 +56,7 @@ internal class OnlineSource private constructor(
     suspend fun resolve(
         network: NetworkStack, key: PlaybackMediaKey.Online,
         choose: suspend (List<String>) -> Int,
+        verify: suspend (OnlineVerification) -> OnlineVerification.VideoPage = { throw IOException("需要网页验证") },
     ): String {
         if (key.host != host) throw IOException("来源已变更")
         val policy = SourceNetworkPolicy(allowedHosts = hosts)
@@ -63,6 +64,13 @@ internal class OnlineSource private constructor(
         if (url.encodedPath.endsWith(".m3u8", true)) return url.toString()
         val result = network.get("hls:$host", url.toString(), policy, limitBytes = 1024 * 1024)
         val page = (result as? SourceResult.Success)?.value ?: throw IOException("无法请求播放页")
+        if (page.isBrowserChallenge() && page.url.host == host && page.url.port == 443) {
+            // Start at the stable template, never at a challenge redirect containing session parameters.
+            val verified = verify(OnlineVerification(url))
+            return withContext(Dispatchers.Default) {
+                findPlaylist(verified.url, verified.videos, choose) ?: throw IOException("验证后没有可用的 HLS 清单")
+            }
+        }
         if (page.status != 200 || page.truncated) throw IOException("无法读取播放页")
         return withContext(Dispatchers.Default) {
             val text = page.decodeText()
