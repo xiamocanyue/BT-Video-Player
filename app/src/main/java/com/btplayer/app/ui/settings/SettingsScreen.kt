@@ -8,22 +8,24 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
@@ -69,12 +71,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -138,28 +142,21 @@ fun SettingsScreen(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalBtPalette.current
-    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     var showProxyDialog by remember { mutableStateOf(false) }
     var showDohDialog by remember { mutableStateOf(false) }
     var showDiagnostics by rememberSaveable { mutableStateOf(false) }
 
-    LazyColumn(
-        modifier = modifier
-            .fillMaxSize()
-            .background(palette.windowBg)
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp),
-        contentPadding = PaddingValues(top = 10.dp, bottom = navBottom + 96.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
+    SettingsList(modifier) { layout ->
         item {
-            Text(text = "设置与存储", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary)
+            Text("设置与存储", style = MaterialTheme.typography.titleLarge, color = palette.inkPrimary,
+                fontSize = 22.sp, lineHeight = 28.sp)
         }
 
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            Column(verticalArrangement = Arrangement.spacedBy(layout.gapDp.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(layout.gapDp.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     ShortcutCard(
+                        layout,
                         icon = Icons.Outlined.CleaningServices,
                         title = "存储与缓存清理",
                         subtitle = storageSummary?.let { formatBytes(it.total.allocatedBytes) },
@@ -167,14 +164,16 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     ShortcutCard(
+                        layout,
                         icon = Icons.Outlined.QrCodeScanner,
                         title = "接收分享口令",
                         onClick = onOpenShareReceive,
                         modifier = Modifier.weight(1f),
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(layout.gapDp.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
                     ShortcutCard(
+                        layout,
                         icon = Icons.Outlined.Dns,
                         title = "源规则与域名",
                         subtitle = if (sourceRuleCount > 0) "$sourceRuleCount 个源" else null,
@@ -182,6 +181,7 @@ fun SettingsScreen(
                         modifier = Modifier.weight(1f),
                     )
                     ShortcutCard(
+                        layout,
                         icon = Icons.Outlined.Subtitles,
                         title = "字幕管理",
                         onClick = onOpenSubtitleManagement,
@@ -199,6 +199,7 @@ fun SettingsScreen(
                 ThemeMode.SYSTEM -> "跟随系统"
             }
             CollapsibleSettingsCard(
+                layout,
                 title = "外观与播放显示",
                 summary = themeLabel,
             ) {
@@ -210,7 +211,7 @@ fun SettingsScreen(
                     Text("外观模式", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
                     Text(
                         text = themeLabel,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = palette.inkMuted,
                     )
                 }
@@ -233,7 +234,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(36.dp)
+                                .heightIn(min = 40.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (active) palette.inkPrimary else Color.Transparent)
                                 .clickable { onUpdateSettings { it.copy(themeMode = mode) } },
@@ -249,7 +250,7 @@ fun SettingsScreen(
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 text = label,
-                                fontSize = 12.sp,
+                                fontSize = 13.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
                                 color = if (active) palette.windowBg else palette.inkSecondary,
                             )
@@ -258,7 +259,7 @@ fun SettingsScreen(
                 }
 
                 Spacer(Modifier.height(14.dp))
-                Text("强调色", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                Text("强调色", style = MaterialTheme.typography.bodyMedium, color = palette.inkSecondary)
                 Spacer(Modifier.height(8.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -297,7 +298,7 @@ fun SettingsScreen(
                             }
                             Text(
                                 text = preset.label,
-                                fontSize = 10.sp,
+                                fontSize = 12.sp,
                                 color = if (selected) palette.inkPrimary else palette.inkMuted,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                             )
@@ -320,6 +321,7 @@ fun SettingsScreen(
         item(key = "bt-protection") {
             val upload = formatUploadLimitLabel(settings.uploadLimitKbps)
             CollapsibleSettingsCard(
+                layout,
                 title = "BT 下载与流量保护",
                 summary = if (settings.wifiOnlyDownload) "仅 Wi-Fi" else "允许蜂窝网络",
             ) {
@@ -358,7 +360,7 @@ fun SettingsScreen(
                 )
 
                 HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 10.dp))
-                Text("上传速率上限（当前：$upload）", style = MaterialTheme.typography.bodySmall, color = palette.inkSecondary)
+                Text("上传速率上限（当前：$upload）", style = MaterialTheme.typography.bodyMedium, color = palette.inkSecondary)
                 Spacer(Modifier.height(6.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -380,7 +382,7 @@ fun SettingsScreen(
         // Network Proxy & DoH
         item(key = "network") {
             val proxy = if (settings.proxyMode == ProxyMode.DIRECT) "直连" else settings.proxyMode.name
-            CollapsibleSettingsCard(title = "网络、代理与 DoH", summary = proxy) {
+            CollapsibleSettingsCard(layout, title = "网络、代理与 DoH", summary = proxy) {
                 SettingsValueRow(
                     title = "自定义代理（仅作用于 HTTP）",
                     subtitle = when (settings.proxyMode) {
@@ -392,7 +394,7 @@ fun SettingsScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = "代理作用于规则、封面与字幕的请求，BT/P2P 流量不受影响。本地流始终直连。走代理时域名仍在本机解析，开 DoH 可降低泄露。",
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
                     color = palette.inkMuted,
                 )
                 HorizontalDivider(color = palette.hairline, modifier = Modifier.padding(vertical = 8.dp))
@@ -407,6 +409,7 @@ fun SettingsScreen(
         // Privacy
         item(key = "privacy") {
             CollapsibleSettingsCard(
+                layout,
                 title = "隐私与安全",
                 summary = if (settings.flagSecureEnabled) "防截屏已开" else "防截屏已关",
             ) {
@@ -419,13 +422,13 @@ fun SettingsScreen(
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = "· 已默认写入 .nomedia 隔离系统相册，并禁用 Android Auto Backup 云备份",
-                    fontSize = 11.sp,
+                    fontSize = 13.sp,
                     color = palette.inkMuted,
                 )
             }
         }
         item(key = "about") {
-            CollapsibleSettingsCard(title = "关于", summary = "诊断与许可", asDialog = true) {
+            CollapsibleSettingsCard(layout, title = "关于", summary = "诊断与许可", asDialog = true) {
                 SettingsValueRow(
                     title = "BT 引擎诊断与崩溃日志",
                     subtitle = "下载详情与近期日志",
@@ -618,7 +621,23 @@ internal fun formatEngineDiagnosticsReport(
 }
 
 @Composable
+private fun SettingsList(modifier: Modifier, content: LazyListScope.(SettingsLayout) -> Unit) {
+    BoxWithConstraints(
+        modifier.fillMaxSize().background(LocalBtPalette.current.windowBg)
+            .statusBarsPadding().navigationBarsPadding().padding(horizontal = 12.dp),
+    ) {
+        val layout = SettingsLayout.forHeight(maxHeight.value, LocalDensity.current.fontScale)
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(top = layout.gapDp.dp, bottom = SettingsLayout.BOTTOM_BAR_DP.dp),
+            verticalArrangement = Arrangement.spacedBy(layout.gapDp.dp),
+        ) { content(layout) }
+    }
+}
+
+@Composable
 private fun CollapsibleSettingsCard(
+    layout: SettingsLayout,
     title: String,
     summary: String,
     asDialog: Boolean = false,
@@ -632,13 +651,13 @@ private fun CollapsibleSettingsCard(
                 .fillMaxWidth()
                 .clickable(role = Role.Button) { expanded = !expanded }
                 .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
-                .heightIn(min = 48.dp)
-                .padding(horizontal = 14.dp, vertical = 8.dp),
+                .heightIn(min = layout.sectionDp.dp)
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+            Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, color = palette.inkPrimary)
+            Text(summary, style = MaterialTheme.typography.bodyMedium, color = palette.inkMuted)
             Icon(
                 when {
                     asDialog -> Icons.Outlined.ChevronRight
@@ -664,6 +683,7 @@ private fun CollapsibleSettingsCard(
 
 @Composable
 private fun ShortcutCard(
+    layout: SettingsLayout,
     icon: ImageVector,
     title: String,
     subtitle: String? = null,
@@ -672,29 +692,33 @@ private fun ShortcutCard(
 ) {
     val palette = LocalBtPalette.current
     Surface(
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.fillMaxHeight().clickable(role = Role.Button, onClick = onClick),
         shape = RoundedCornerShape(14.dp),
         color = palette.cardSurface,
         border = BorderStroke(1.dp, palette.hairline),
     ) {
         Row(
-            modifier = Modifier.heightIn(min = 56.dp).padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.heightIn(min = layout.shortcutDp.dp).padding(horizontal = 6.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
                 modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(10.dp))
                     .background(palette.accentTint),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(imageVector = icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(18.dp))
+                Icon(imageVector = icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(22.dp))
             }
             Column {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleMedium.copy(lineBreak = LineBreak.Heading),
+                    color = palette.inkPrimary,
+                )
                 if (subtitle != null) {
-                    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                    Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = palette.inkMuted)
                 }
             }
         }
@@ -718,9 +742,9 @@ private fun SettingsSwitchRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.inkPrimary)
+            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = palette.inkPrimary)
             if (!subtitle.isNullOrBlank()) {
-                Text(text = subtitle, style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
+                Text(text = subtitle, style = MaterialTheme.typography.bodyMedium, color = palette.inkMuted)
             }
         }
         Switch(
@@ -752,17 +776,17 @@ private fun SettingsValueRow(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, color = palette.inkPrimary)
+            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium, color = palette.inkPrimary)
             Text(
                 text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium,
                 color = palette.inkMuted,
                 fontFamily = FontFamily.Monospace,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(text = action, fontSize = 12.sp, color = palette.accent, fontWeight = FontWeight.Medium)
+        Text(text = action, fontSize = 14.sp, color = palette.accent, fontWeight = FontWeight.Medium)
     }
 }
 
