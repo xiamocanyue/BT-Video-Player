@@ -1,0 +1,143 @@
+package com.btplayer.app.engine.source
+
+import com.btplayer.app.core.network.NetworkStack
+import com.btplayer.app.core.network.SourceNetworkSettings
+import com.btplayer.app.data.db.SourceRuleRepository
+import com.btplayer.app.domain.ProfileResult
+import com.btplayer.app.domain.SourceResult
+import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.ui.search.DiscoverPageState
+import com.btplayer.app.ui.search.SearchViewMode
+import com.btplayer.app.ui.search.searchView
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.last
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+
+class JavBusMediaTest {
+    private val assets = listOf(File("app/src/main/assets/rules"), File("src/main/assets/rules")).first { it.isDirectory }
+    private val file = assets.resolve("builtin/btplayer-javbus.json")
+    private val origin = "https://www.javbus.com/"
+    private val listing = """
+        <a class="movie-box" href="/ABC-1234"><img title="Other"><div class="photo-info"><date>ABC-1234</date></div></a>
+        <a class="movie-box" href="/ABC-123"><img src="/pics/s.jpg" title="Demo">
+          <div class="photo-info"><date>ABC-123</date> / <date>2026-02-03</date></div></a>
+        <a id="next" href="/search/demo/2">Next</a>
+    """.trimIndent()
+    private val detail = """
+        <a class="bigImage" href="/pics/l.jpg"><img title="Demo"></a>
+        <div class="info">
+          <p><span class="header">番号</span><span style="color:red">ABC-123</span></p>
+          <p><span class="header">发行日期</span> 2026-02-03</p>
+        </div>
+        <div class="star-name"><a href="https://www.javbus.com/star/abc">Alice</a></div>
+        <div class="star-name"><a href="/star/def">Bob</a></div>
+        <div class="star-name">Guest</div>
+    """.trimIndent()
+
+    fun keywordPagesUseSameSiteDetailsAndClickableActors() {
+        val rule = RuleCodec.decode(file.readBytes())
+        val engine = RuleEngine()
+        val url = engine.endpointUrl(rule, "search", origin.toHttpUrl(), mapOf("query" to "示例 + &?", "page" to "2"))
+        assertEquals(listOf("search", "示例 + &?", "2"), url.pathSegments)
+        assertEquals(origin, engine.headers(rule, url)["Referer"])
+        val input = listing + listing.replace("href=\"/", "href=\"https://another.example/")
+        val feed = (engine.extractList(input, rule, "search", url) as SourceResult.Success).value.feed
+        assertEquals(listOf("ABC-1234", "ABC-123"), feed.items.map { it.code })
+        check(feed.hasMore && rule.capabilities().actorWorks && !rule.capabilities().magnetSearch)
+        val item = feed.items.last()
+        assertEquals(origin + "pics/s.jpg", item.cover?.url)
+        val target = engine.endpointUrl(rule, "detail", url, mapOf("mediaId" to item.stableMediaId))
+        assertEquals(origin + "ABC-123", target.toString())
+        val info = (engine.extractDetail(detail, rule, target, item.stableMediaId) as SourceResult.Success).value
+        assertEquals("Demo", info.title)
+        assertEquals("2026-02-03", info.releaseDate)
+        assertEquals(origin + "pics/l.jpg", info.coverRef?.url)
+        assertEquals(listOf("Alice", "Bob", "Guest"), info.actorNames)
+        assertEquals(listOf("abc", "def"), info.actors.map { it.actorKey })
+        val actor = engine.endpointUrl(rule, "actorWorks", url, mapOf("page" to "3", "actorKey" to "def"))
+        assertEquals(origin + "star/def/3", actor.toString())
+        val page = DiscoverPageState(items = feed.items)
+        assertEquals(SearchViewMode.MEDIA, page.searchView(null, false, true, true))
+        assertEquals(SearchViewMode.AGGREGATE, page.searchView(null, true, true, true))
+        assertEquals(SearchViewMode.AGGREGATE, page.searchView(SearchViewMode.AGGREGATE, false, true, true))
+        assertEquals(SearchViewMode.AGGREGATE, page.searchView(SearchViewMode.MEDIA, false, false, true))
+        assertEquals(SearchViewMode.WEB_DIRECT, page.searchView(SearchViewMode.WEB_DIRECT, false, true, true))
+        assertEquals(SearchViewMode.AGGREGATE, DiscoverPageState().searchView(null, false, true, true))
+    }
+
+    fun exactProfileRejectsWrongOrMissingCodesAndHonorsDisabledSources() = runBlocking {
+        val calls = CopyOnWriteArrayList<String>()
+        var response = detail.replace("ABC-123", "ABC-1234")
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            calls += path
+            val data = when (path) {
+                "/search/ABC-123/1", "/star/abc/1" -> listing
+                "/ABC-123" -> response
+                else -> error("Unexpected media request")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(data.toResponseBody()).build()
+        }.build()
+        val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
+        val mirrors = SourceMirrors(network, object : MirrorStore {
+            override val states = MutableStateFlow<Map<String, MirrorState>>(emptyMap())
+            override suspend fun save(key: String, value: MirrorState) { states.value += key to value }
+        })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val pins = object : SubscriptionPins {
+            override val values = flowOf(emptyMap<String, String>())
+            override suspend fun set(key: String, expected: String?, value: String) = error("Unexpected pin update")
+        }
+        try {
+            val repository = SourceRuleRepository(TestSourceRuleDao()) { it() }
+            val catalog = SourceCatalog(repository, network, pins, scope, mirrors) {
+                BuiltinRulesLoader.load(listOf(file.name)) { file.inputStream() }
+            }
+            val api = DiscoverService(catalog, network, mirrors)
+            assertEquals(ProfileResult.Missing, api.profileFor("abc123").last())
+            response = detail.replace("ABC-123", "")
+            assertEquals(ProfileResult.Missing, api.profileFor("ABC-123").last())
+            response = detail
+            val found = api.profileFor("ABC-123").last() as ProfileResult.Found
+            check(found.complete && found.media.code == "ABC-123")
+            assertEquals(found, api.profileFor("abc123").last())
+            assertEquals(List(3) { listOf("/search/ABC-123/1", "/ABC-123") }.flatten(), calls.toList())
+            val actor = found.media.actors.first()
+            assertEquals(2, api.actorWorks(actor.sourceId, actor.actorKey, 1).last().items.size)
+            check(catalog.setEnabled(found.media.sourceId, false) is SourceResult.Success)
+            assertEquals(ProfileResult.Missing, api.profileFor("abc123").last())
+            assertEquals(7, calls.size)
+        } finally {
+            scope.cancel()
+            client.dispatcher.executorService.shutdownNow()
+            client.connectionPool.evictAll()
+        }
+    }
+
+    fun regeneratingMagnetRulesKeepsMediaAttribution() {
+        val index = Files.createTempFile("source-licenses", ".json").toFile()
+        try {
+            val original = assets.resolve("licenses/index.json").readText()
+            index.writeText(original)
+            repeat(2) { updateJackettLicenseIndex(index) }
+            assertEquals(original.trim(), index.readText().trim())
+        } finally {
+            Files.deleteIfExists(index.toPath())
+        }
+    }
+}

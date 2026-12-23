@@ -51,7 +51,19 @@ import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.flow.first
 
-private enum class SearchViewMode { AGGREGATE, WEB_DIRECT, MEDIA }
+internal enum class SearchViewMode { AGGREGATE, WEB_DIRECT, MEDIA }
+
+internal fun DiscoverPageState.searchView(
+    selected: SearchViewMode?, literal: Boolean, mediaAvailable: Boolean, magnetsAvailable: Boolean,
+): SearchViewMode = when {
+    selected == SearchViewMode.WEB_DIRECT -> selected
+    !mediaAvailable -> SearchViewMode.AGGREGATE
+    !magnetsAvailable -> SearchViewMode.MEDIA
+    selected != null -> selected
+    literal || interpretedCode != null -> SearchViewMode.AGGREGATE
+    loading || items.isNotEmpty() || actors.isNotEmpty() -> SearchViewMode.MEDIA
+    else -> SearchViewMode.AGGREGATE
+}
 
 // With no active sources the results panel already explains loading and recovery.
 internal fun searchHeaderHint(loading: Boolean, activeSources: Int, showingSites: Boolean): String? = when {
@@ -92,12 +104,12 @@ internal fun SearchRankScreen(
     val focus = LocalFocusManager.current
     var query by rememberSaveable(submittedQuery) { mutableStateOf(submittedQuery.orEmpty()) }
     var isGrid by rememberSaveable { mutableStateOf(true) }
-    var viewMode by rememberSaveable(submittedQuery) { mutableStateOf(SearchViewMode.AGGREGATE) }
+    var selectedMode by rememberSaveable(submittedQuery, literalKeywordSearch) { mutableStateOf<SearchViewMode?>(null) }
+    val viewMode = page.searchView(selectedMode, literalKeywordSearch, mediaSearchAvailable, magnetSearchAvailable)
     var selectedCategory by rememberSaveable { mutableStateOf<SiteCategory?>(null) }
 
     val hasKeyword = submittedQuery != null && (literalKeywordSearch || page.interpretedCode == null)
-    val showMagnets = hasKeyword && magnetSearchAvailable &&
-        (viewMode == SearchViewMode.AGGREGATE || (!mediaSearchAvailable && viewMode != SearchViewMode.WEB_DIRECT))
+    val showMagnets = hasKeyword && magnetSearchAvailable && viewMode == SearchViewMode.AGGREGATE
     val showWebDirect = viewMode == SearchViewMode.WEB_DIRECT || submittedQuery == null
 
     val submit = {
@@ -108,7 +120,7 @@ internal fun SearchRankScreen(
                 ?: DEFAULT_BROWSER_TEMPLATES.first()
             onBrowse(text, firstSite)
         } else {
-            viewMode = SearchViewMode.AGGREGATE
+            selectedMode = null
             onSearchSubmit(text)
         }
     }
@@ -229,7 +241,7 @@ internal fun SearchRankScreen(
                         FilterChipPill(
                             label = "聚合磁力",
                             selected = viewMode == SearchViewMode.AGGREGATE,
-                            onClick = { viewMode = SearchViewMode.AGGREGATE },
+                            onClick = { selectedMode = SearchViewMode.AGGREGATE },
                         )
                     }
                 }
@@ -237,7 +249,7 @@ internal fun SearchRankScreen(
                     FilterChipPill(
                         label = "直达网站搜索",
                         selected = viewMode == SearchViewMode.WEB_DIRECT,
-                        onClick = { viewMode = SearchViewMode.WEB_DIRECT },
+                        onClick = { selectedMode = SearchViewMode.WEB_DIRECT },
                     )
                 }
                 if (hasKeyword && mediaSearchAvailable) {
@@ -245,7 +257,7 @@ internal fun SearchRankScreen(
                         FilterChipPill(
                             label = "作品与演员",
                             selected = viewMode == SearchViewMode.MEDIA,
-                            onClick = { viewMode = SearchViewMode.MEDIA },
+                            onClick = { selectedMode = SearchViewMode.MEDIA },
                         )
                     }
                 }
@@ -255,7 +267,7 @@ internal fun SearchRankScreen(
                             label = "按番号 ${page.interpretedCode}",
                             selected = false,
                             onClick = {
-                                viewMode = SearchViewMode.AGGREGATE
+                                selectedMode = null
                                 onSearchSubmit(page.interpretedCode)
                             },
                         )
@@ -276,7 +288,7 @@ internal fun SearchRankScreen(
                 onSelectCategory = { selectedCategory = it },
                 onClickRecent = { recent ->
                     query = recent
-                    viewMode = SearchViewMode.AGGREGATE
+                    selectedMode = null
                     onSearchSubmit(recent)
                 },
                 onClearRecent = onClearRecent,
@@ -301,7 +313,7 @@ internal fun SearchRankScreen(
                     Text("当前没有启用的聚合搜索源", style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CompactPillButton("直达网站搜索", icon = Icons.Outlined.Language, primary = true, onClick = { viewMode = SearchViewMode.WEB_DIRECT })
+                        CompactPillButton("直达网站搜索", icon = Icons.Outlined.Language, primary = true, onClick = { selectedMode = SearchViewMode.WEB_DIRECT })
                         CompactPillButton("前往源管理", icon = Icons.Outlined.Tune, onClick = onOpenSources)
                     }
                 }

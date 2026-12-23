@@ -2,6 +2,12 @@ package com.btplayer.app.engine.source
 
 import java.io.File
 import java.util.zip.ZipFile
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
 
 internal val jackettOrigin = RuleOrigin("https://github.com/Jackett/Jackett",
     "e4d2bd7f416f183f2aa690bc297735f9b3d6e5d5", "GPL-2.0")
@@ -77,12 +83,21 @@ object RuleImportTool {
         }
         val licenses = File(output, "licenses").apply { mkdirs() }
         File(licenses, "jackett-gpl-2.0.txt").writeText(jackettLicense, Charsets.UTF_8)
-        File(licenses, "index.json").writeText("""
-            [
-              {"repo":"${jackettOrigin.repo}","commit":"${jackettOrigin.commit}","license":"GPL-2.0","asset":"jackett-gpl-2.0.txt"}
-            ]
-        """.trimIndent() + "\n", Charsets.UTF_8)
+        updateJackettLicenseIndex(File(licenses, "index.json"))
     }
+}
+
+// Regenerating magnet rules must not discard licenses for the other built-in sources.
+internal fun updateJackettLicenseIndex(index: File) {
+    val previous = if (index.isFile) Json.parseToJsonElement(index.readText()).jsonArray else emptyList()
+    val entry = buildJsonObject {
+        put("repo", jackettOrigin.repo)
+        put("commit", jackettOrigin.commit)
+        put("license", jackettOrigin.license)
+        put("asset", "jackett-gpl-2.0.txt")
+    }
+    val rows = previous.filterNot { it.jsonObject["asset"]?.jsonPrimitive?.content == "jackett-gpl-2.0.txt" } + entry
+    index.writeText(rows.joinToString(",\n  ", "[\n  ", "\n]\n"))
 }
 
 internal fun conversionReport(

@@ -1,0 +1,4 @@
+JavBus 作品资料规则由 BT Player 项目根据公开页面结构独立编写。
+项目地址 https://github.com/xiamocanyue/BT-Video-Player
+规则仅用于读取搜索列表、作品详情和演员作品列表。站点文字和图片的权利归各自权利人所有，未随规则分发。
+来源指纹为 btplayer-javbus.json 将 origin.commit 替换成 64 个 0 后的 SHA-256（UTF-8、LF、末尾一个换行）。
