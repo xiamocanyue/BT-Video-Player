@@ -284,6 +284,8 @@ class SubtitleCharsetHelper {
         val utf8 = decodeOrNull(bytes, Charsets.UTF_8)?.let { DecodedSubtitle(it, Charsets.UTF_8) }
         if (utf8 != null && !looksLikeMixedScripts(utf8.text)) return utf8
 
+        if (utf8 == null) decodeEnglishContractions(bytes)?.let { return it }
+
         // GB18030 covers GBK. Prefer the first candidate on a tie, and keep valid UTF-8 unless
         // a legacy decoding produces convincing Chinese text. Short cues can genuinely be ambiguous.
         var best = utf8
@@ -310,6 +312,25 @@ class SubtitleCharsetHelper {
             if (!hasWesternText(text)) throw failure
             DecodedSubtitle(text, western)
         }
+    }
+
+    // Windows-1252 encodes ’ as 0x92. GB18030 can consume the next letter as
+    // a trail byte (e.g. Don’t -> Don抰), so the usual decoding fallback never runs.
+    private fun decodeEnglishContractions(bytes: ByteArray): DecodedSubtitle? {
+        var apostrophes = 0
+        for (byte in bytes) {
+            if (byte >= 0) continue
+            if (byte != 0x92.toByte()) return null
+            apostrophes++
+        }
+        if (apostrophes == 0) return null
+        val western = Charset.forName("windows-1252")
+        val text = decodeOrNull(bytes, western) ?: return null
+        // Require every high byte to be explained by a complete contraction.
+        val words = englishContraction.toPattern().matcher(text)
+        while (words.find()) apostrophes--
+        if (apostrophes != 0) return null
+        return DecodedSubtitle(text, western)
     }
 
     private fun hasWesternText(text: String): Boolean {
@@ -483,6 +504,13 @@ class SubtitleCharsetHelper {
                 "啊哦嘿喂哈嗯啦吧呢呀了請请坐站拿找拜託托忙走跟進进些點点希望歡欢迎回安見见帶带當当該该得難难為为着著" +
                 "中英文字幕第集影片音樂乐電电视視導导演員员製制作翻譯译時間间下兩两三四五六七八九十百千萬万"
             ).toSet()
+        private val englishContraction = Regex(
+            """\b(?:I’m|(?:you|we|they)’re|(?:I|you|he|she|it|we|they|that|there|who|what)’(?:d|ll)|""" +
+                """(?:it|he|she|that|there|here|who|what|where|when|why|how|let)’s|""" +
+                """(?:I|you|we|they|could|should|would|might|must)’ve|""" +
+                """(?:ai|are|ca|could|did|does|do|had|has|have|is|must|need|should|was|were|wo|would)n’t)\b""",
+            RegexOption.IGNORE_CASE,
+        )
         private fun extension(name: String) = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
     }
 }

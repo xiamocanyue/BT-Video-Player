@@ -33,6 +33,39 @@ class SubtitleCharsetTest {
         assertEquals(cue("François"), draft.decode(SubtitleEncoding.WINDOWS_1252).text)
     }
 
+    fun smartApostrophesInEnglishContractionsSurviveAutomaticDecoding() = runBlocking {
+        val western = charset("windows-1252")
+        for (line in listOf("Don’t move.", "I’m ready!", "They’ve left. We’ll see.", "IT’S OK.", "You’re here, I’d stay.")) {
+            val original = cue(line)
+            val bytes = original.toByteArray(western)
+            val source = helper.readSource(bytes.inputStream(), "English.srt", false)
+            val draft = SubtitleDraft(SubtitleSession(), Uri.EMPTY, source, null, helper)
+            val decoded = draft.decode(SubtitleEncoding.AUTO)
+            assertEquals(western, decoded.charset)
+            assertEquals(original, decoded.text)
+            assertEquals(line, subtitlePreview(decoded.text))
+            // Explicit Chinese decoding of the very same bytes must still be possible.
+            val chinese = draft.decode(SubtitleEncoding.GB18030)
+            assertEquals(String(bytes, charset("GB18030")), chinese.text)
+            check(chinese.text != original)
+            check(source.bytes.contentEquals(bytes))
+        }
+    }
+
+    fun smartApostropheDetectionRequiresWholeWordsAndNoOtherHighBytes() {
+        val gbk = charset("GBK")
+        val pair = String(byteArrayOf(0x92.toByte(), 't'.code.toByte()), gbk)
+        for (line in listOf("ABC$pair", "XDon$pair", "Don${pair}x", "Don$pair 你好", "Don$pair ABC$pair")) {
+            val text = cue(line)
+            assertEquals(text, helper.decode(text.toByteArray(gbk)))
+        }
+        val utf8 = cue("Don’t move. 别动！")
+        assertEquals(utf8, helper.decode(utf8.encodeToByteArray()))
+        val bytes = cue("Don’t").toByteArray(charset("windows-1252"))
+        assertThrows<IOException> { helper.decode(byteArrayOf(-17, -69, -65) + bytes) }
+        assertThrows<IOException> { helper.decode(bytes + 0.toByte()) }
+    }
+
     fun westernFallbackRequiresMoreThanAnAdjacentMultibyteRun() {
         val western = charset("windows-1252")
         for ((line, cs) in listOf("Hello你好" to charset("GBK"), "ABC世界" to Charsets.UTF_8)) {
