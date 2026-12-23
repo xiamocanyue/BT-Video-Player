@@ -2,6 +2,7 @@ package com.btplayer.app.engine.player
 
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import java.io.File
+import java.io.IOException
 
 // Keep the original choice through repeated load failures. A partially rebuilt
 // track list cannot identify an external subtitle by its old numeric ID.
@@ -60,6 +61,26 @@ internal fun secondarySubtitlePosition(playerHeight: Int, topBarHeight: Int): In
 
 internal fun List<SubtitleTrackInfo>.secondaryChoices(): List<SubtitleTrackInfo> =
     if (none { it.isSelected }) emptyList() else filterNot { it.isSelected }
+
+// sub-add has already succeeded. Only forget an active secondary after mpv removes
+// its old track. If removal fails, discard the new file's track and restore the pair.
+internal inline fun finishSubtitleReplacement(
+    replaceId: Long,
+    secondary: SecondarySubtitle?,
+    previousSid: String,
+    remove: (Long) -> Unit,
+    addedId: () -> Long?,
+    selectPrimary: (String) -> Unit,
+): SecondarySubtitle? {
+    try {
+        remove(replaceId)
+    } catch (failure: IOException) {
+        runCatching { addedId()?.let(remove) }.onFailure(failure::addSuppressed)
+        runCatching { selectPrimary(previousSid) }.onFailure(failure::addSuppressed)
+        throw failure
+    }
+    return secondary?.takeUnless { it.id == replaceId }
+}
 
 // mpv has separate clocks for the two tracks. The player exposes one shared offset.
 internal inline fun applySubtitleDelay(delayMs: Long, includeSecondary: Boolean, set: (String, String) -> Unit) {

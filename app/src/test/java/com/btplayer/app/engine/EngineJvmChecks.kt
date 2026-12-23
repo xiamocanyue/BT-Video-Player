@@ -266,6 +266,8 @@ object EngineJvmChecks {
             MpvOptionsTest()::playbackLogCoalescesBurstsAndReportsTheLastValue,
             MpvOptionsTest()::reloadAndPartialFailureReplayAllPlaybackOptions,
             SecondarySubtitleTest()::secondaryPositionClearsTheToolbarAndResetsWhenHidden,
+            SecondarySubtitleTest()::refreshingAnExternalTrackOnlyClearsTheRemovedSecondary,
+            SecondarySubtitleTest()::failedReplacementRestoresTheOriginalPrimaryEvenIfCleanupFails,
             SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
             SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
             SecondarySubtitleTest()::streamRetriesKeepTheOriginalSecondaryUntilTracksAreReady,

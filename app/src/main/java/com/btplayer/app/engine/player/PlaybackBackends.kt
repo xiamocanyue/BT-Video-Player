@@ -353,17 +353,17 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun subtitle(file: File, replaceId: Long?, select: Boolean) = withContext(Dispatchers.IO) {
-        // Import first. A conversion or parser error must leave the existing track playable.
+        // The replaced track may be secondary or unselected. Roll back to the actual
+        // primary (including "no"), never infer it from the replacement target.
+        val previousSid = if (replaceId != null) bridge.get(handle, "sid") ?: "no" else null
         command("sub-add", file.absolutePath, if (select) "select" else "auto")
-        if (replaceId != null) {
-            try {
-                command("sub-remove", replaceId.toString())
-            } catch (failure: IOException) {
-                val added = externalSubtitles().entries.firstOrNull { it.value == file }
-                if (added != null) runCatching { command("sub-remove", added.key.toString()) }
-                runCatching { setting("sid", replaceId.toString()) }
-                throw failure
-            }
+        if (replaceId != null && previousSid != null) {
+            secondary = finishSubtitleReplacement(
+                replaceId, secondary, previousSid,
+                remove = { command("sub-remove", it.toString()) },
+                addedId = { externalSubtitles().entries.firstOrNull { it.value == file }?.key },
+                selectPrimary = { setting("sid", it) },
+            )
         }
     }
 
