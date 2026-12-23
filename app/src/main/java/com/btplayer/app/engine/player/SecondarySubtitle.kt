@@ -7,12 +7,28 @@ import java.io.File
 // track list cannot identify an external subtitle by its old numeric ID.
 internal class SecondarySubtitleRestore {
     private var pending: SecondarySubtitle? = null
+    private var resetPending = false
 
     fun capture(active: SecondarySubtitle?) {
-        if (pending == null) pending = active
+        if (!resetPending && pending == null) pending = active
     }
 
-    fun clear() { pending = null }
+    // A reset supersedes even a track still visible on the outgoing backend.
+    fun requestReset() {
+        pending = null
+        resetPending = true
+    }
+
+    fun takeResetIfReady(ready: Boolean): Boolean {
+        if (!ready || !resetPending) return false
+        resetPending = false
+        return true
+    }
+
+    fun clear() {
+        pending = null
+        resetPending = false
+    }
 
     fun takeIfReady(ready: Boolean): SecondarySubtitle? {
         if (!ready) return null

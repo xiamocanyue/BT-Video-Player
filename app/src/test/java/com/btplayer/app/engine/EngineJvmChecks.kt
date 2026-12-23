@@ -213,6 +213,8 @@ object EngineJvmChecks {
             SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
             SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
             SecondarySubtitleTest()::streamRetriesKeepTheOriginalSecondaryUntilTracksAreReady,
+            SecondarySubtitleTest()::resetWaitsForTracksAndDiscardsTheOutgoingSecondary,
+            SecondarySubtitleTest()::turningSubtitlesOffCancelsADeferredReset,
             SecondarySubtitleTest()::disablingSubtitlesCancelsPendingSecondaryRestore,
             SecondarySubtitleTest()::indexedCueRecoveryBoundsLocalReadsAndSkipsStreams,
             SecondarySubtitleTest()::sharedDelayFollowsBothTracksAndResetsToZero,

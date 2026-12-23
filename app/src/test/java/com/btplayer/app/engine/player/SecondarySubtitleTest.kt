@@ -66,6 +66,29 @@ class SecondarySubtitleTest {
         check(restore.takeIfReady(true) == null)
     }
 
+    fun resetWaitsForTracksAndDiscardsTheOutgoingSecondary() {
+        val restore = SecondarySubtitleRestore()
+        val english = SecondarySubtitle(4, File("subtitles/en.srt"))
+        restore.capture(english)
+        restore.requestReset()
+        check(!restore.takeResetIfReady(false))
+        restore.capture(english)
+        check(restore.takeResetIfReady(true))
+        check(restore.takeIfReady(true) == null)
+        check(!restore.takeResetIfReady(true))
+
+        restore.capture(english)
+        assertEquals(english, restore.takeIfReady(true))
+    }
+
+    fun turningSubtitlesOffCancelsADeferredReset() {
+        val restore = SecondarySubtitleRestore()
+        restore.requestReset()
+        restore.clear()
+        check(!restore.takeResetIfReady(true))
+        check(restore.takeIfReady(true) == null)
+    }
+
     fun disablingSubtitlesCancelsPendingSecondaryRestore() {
         val restore = SecondarySubtitleRestore()
         restore.capture(SecondarySubtitle(2, null))

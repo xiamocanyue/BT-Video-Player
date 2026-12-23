@@ -615,8 +615,18 @@ class MpvPlayerController(
         updateSubtitleSettings(SubtitleSettings())
         applyOptions()
         selectedSubtitle = null
-        val current = backend?.takeIf { item.loaded } ?: return@operation
+        item.secondaryRestore.requestReset()
+        backend?.let { applyPendingSubtitleReset(item, it) }
+    }
+
+    private suspend fun applyPendingSubtitleReset(item: Media, current: PlaybackBackend) {
+        if (!item.secondaryRestore.takeResetIfReady(item.subtitleReady.value)) return
         try {
+            if (current is MpvBackend && current.secondary != null) {
+                current.selectSecondary(null, item.secondaryPosition)
+            }
+            // A later manual choice or import while the surface was absent wins.
+            if (selectedSubtitle != null) return
             val available = current.externalSubtitles()
             for (candidate in item.btCandidates) {
                 if (!candidate.shouldSelect(null)) continue
@@ -1164,7 +1174,10 @@ class MpvPlayerController(
                 selectedSubtitle = null
             }
         }
-        if (progress.loaded && !progress.reopening && !progress.failed) item.subtitleReady.value = true
+        if (!item.subtitleReady.value && progress.loaded && !progress.reopening && !progress.failed) {
+            item.subtitleReady.value = true
+            applyPendingSubtitleReset(item, current)
+        }
         if (progress.loaded && now - lastTrackPoll >= 1_000) {
             item.secondaryRestore.takeIfReady(!progress.reopening && !progress.failed)?.let { saved ->
                 if (current is MpvBackend) {
