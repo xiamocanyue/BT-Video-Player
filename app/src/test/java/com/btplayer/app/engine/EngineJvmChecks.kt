@@ -221,6 +221,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::unnumberedSrtHandlesMixedTimestampPrecision,
             SubtitleCharsetTest()::shortSrtTimestampsGainHoursBeforeNumbering,
             SubtitleCharsetTest()::mixedHourSrtKeepsIndicesAndClockText,
+            SubtitleCharsetTest()::srtTimingWhitespaceLoadsAndSeeksWithoutLeakingMetadata,
+            SubtitleCharsetTest()::srtWhitespaceRepairPreservesDialogueAndRejectsSplitRanges,
             SubtitleCharsetTest()::numberedSrtPadsShortFractionsWithoutRewritingDialogue,
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::detectsOnlyCompleteIncreasingRangesWithDialogue,

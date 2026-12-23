@@ -31,6 +31,7 @@ import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
 import com.btplayer.app.engine.player.plainSubtitleText
+import com.btplayer.app.engine.player.srtTimingLine
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
@@ -191,10 +192,7 @@ internal fun subtitlePreview(text: String): String {
         .filter { it.isNotEmpty() }.take(3).joinToString("\n")
 }
 
-private const val PREVIEW_TIME = """(?:\d{1,3}:[0-5]\d:[0-5]\d(?:[,.]\d{1,3})?|[0-5]\d:[0-5]\d[,.]\d{1,3})"""
-private val previewTiming = Regex("""$PREVIEW_TIME[ \t]*-->[ \t]*$PREVIEW_TIME(?:[ \t]+.*)?""")
-
-private fun isPreviewTiming(line: String) = "-->" in line && previewTiming.matches(line)
+private fun isPreviewTiming(line: String) = "-->" in line && srtTimingLine.matches(line)
 
 private fun previewAss(events: Sequence<String>): Sequence<String> = sequence {
     var textColumn = 9 // Default for ASS and SSA when there is no Format declaration.
@@ -260,7 +258,8 @@ private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
     for (line in lines + "") {
         val timing = isPreviewTiming(line)
         val number = if (timing) {
-            pending?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
+            pending?.trim { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
+                ?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
                 ?.takeIf { !inCue || (hasText && index == it - 1) }
         } else null
         if (pending != null && number == null && (inCue || !timed)) {
