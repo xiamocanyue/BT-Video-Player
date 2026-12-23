@@ -25,6 +25,20 @@ data class SubtitleAppearance(
         return SubtitleRenderStyle(color, minOf(position.percent, limit), darkBackground, position.percent)
     }
 
+    // The title and controls use screen coordinates. Only their overlap with the
+    // centered picture reduces the space available for platform captions.
+    internal fun platformArea(
+        playerHeight: Int, videoHeight: Int, titleHeight: Int, controlsHeight: Int, controlsGap: Int,
+    ): PlatformSubtitleArea {
+        val height = videoHeight.coerceIn(0, playerHeight)
+        val videoTop = (playerHeight - height + 1) / 2
+        val top = maxOf(videoTop, titleHeight)
+        val below = playerHeight - videoTop - height
+        val overlap = if (controlsHeight > 0) (controlsHeight + controlsGap - below).coerceAtLeast(0) else 0
+        val available = renderStyle().platformHeightPx(height, top - videoTop, overlap, bottomGap = height * 6 / 100)
+        return PlatformSubtitleArea(top, available)
+    }
+
     companion object {
         internal fun decode(color: String?, position: String?, background: Boolean?) = SubtitleAppearance(
             color = SubtitleColor.entries.firstOrNull { it.name == color } ?: SubtitleColor.WHITE,
@@ -33,6 +47,8 @@ data class SubtitleAppearance(
         )
     }
 }
+
+internal data class PlatformSubtitleArea(val top: Int, val height: Int)
 
 /** Start edge occupied by the lock, relative to the bottom of the caption area. */
 internal data class SubtitleLockBounds(val width: Int, val top: Int, val bottom: Int) {
@@ -52,8 +68,8 @@ internal data class SubtitleRenderStyle @JvmOverloads constructor(
 ) {
     // Unlike mpv's percentage, the platform text box can respect both bars even if the
     // speed picker takes more than half the screen. A resize may briefly leave no room.
-    fun platformHeightPx(playerHeight: Int, topHeight: Int, controlsHeight: Int): Int {
-        val anchor = (playerHeight * positionPercent.toLong() / 100).toInt()
+    fun platformHeightPx(playerHeight: Int, topHeight: Int, controlsHeight: Int, bottomGap: Int = 0): Int {
+        val anchor = (playerHeight * positionPercent.toLong() / 100).toInt() - bottomGap
         return (minOf(anchor, playerHeight - controlsHeight) - topHeight).coerceAtLeast(0)
     }
 }

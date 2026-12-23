@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -149,6 +150,7 @@ internal fun PlayerScreen(
     state: PlaybackState,
     subtitleTracks: List<SubtitleTrackInfo>,
     platformSubtitle: String?,
+    platformVideoAspect: Float?,
     supportsSubtitleSync: Boolean,
     isPinnedToBookshelf: Boolean,
     isDownloadPausedWhileStreaming: Boolean,
@@ -193,11 +195,12 @@ internal fun PlayerScreen(
     val surfaceGenCounter = remember { AtomicLong(0L) }
 
     var hudVisible by remember { mutableStateOf(true) }
-    var playerHeight by remember { mutableIntStateOf(0) }
+    var playerSize by remember { mutableStateOf(IntSize.Zero) }
+    var videoSize by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableIntStateOf(0) }
     var platformTopHeight by remember { mutableIntStateOf(0) }
     var lockSize by remember { mutableStateOf(IntSize.Zero) }
-    val subtitleStyle = subtitleAppearance.renderStyle(playerHeight, controlsHeight)
+    val subtitleStyle = subtitleAppearance.renderStyle(playerSize.height, controlsHeight)
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
@@ -272,7 +275,8 @@ internal fun PlayerScreen(
             .fillMaxSize()
             .background(Color.Black)
             // Keep both libmpv's in-surface subtitles and controls clear of bottom or side navigation.
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .onSizeChanged { playerSize = it },
     ) {
         // Video SurfaceView with monotonic surface generation tracking
         key(surfaceEpoch) {
@@ -294,26 +298,29 @@ internal fun PlayerScreen(
                         })
                     }
                 },
-                modifier = Modifier.fillMaxSize().onSizeChanged { playerHeight = it.height },
+                modifier = Modifier.align(Alignment.Center)
+                    .then(if (platformVideoAspect != null) Modifier.aspectRatio(platformVideoAspect) else Modifier.fillMaxSize())
+                    .onSizeChanged { videoSize = it },
             )
         }
 
-        // libmpv renders its own subtitles. MediaPlayer delivers external SRT via timed text.
+        // libmpv draws its own captions. Constrain the platform overlay to the measured Surface.
         if (!platformSubtitle.isNullOrBlank()) {
-            val available = subtitleStyle.platformHeightPx(playerHeight, platformTopHeight, controlsHeight)
-            val bottomGap = if (controlsHeight > 0) 8.dp else 36.dp
-            val lock = if (lockSize.width > 0) {
-                val captionBottom = platformTopHeight + available - with(density) { bottomGap.roundToPx() }
-                val top = (playerHeight - lockSize.height) / 2 - captionBottom
-                SubtitleLockBounds(lockSize.width, top, top + lockSize.height)
+            val area = subtitleAppearance.platformArea(
+                playerSize.height, videoSize.height, platformTopHeight, controlsHeight, with(density) { 8.dp.roundToPx() },
+            )
+            val lockOverlap = lockSize.width - (playerSize.width - videoSize.width) / 2
+            val lock = if (lockOverlap > 0) {
+                val top = (playerSize.height - lockSize.height) / 2 - (area.top + area.height)
+                SubtitleLockBounds(lockOverlap, top, top + lockSize.height)
             } else null
-            // BasicText can reuse the smaller font for an unchanged cue when the bars close.
-            key(available, lock) {
+            // BasicText can reuse the smaller font for an unchanged cue after a resize.
+            key(videoSize, area, lock) {
                 StyledSubtitle(
                     platformSubtitle, subtitleStyle, subtitleScale,
-                    Modifier.padding(top = with(density) { platformTopHeight.toDp() })
-                        .height(with(density) { available.toDp() })
-                        .padding(bottom = bottomGap),
+                    Modifier.width(with(density) { videoSize.width.toDp() })
+                        .padding(top = with(density) { area.top.toDp() })
+                        .height(with(density) { area.height.toDp() }),
                     lock = lock,
                 )
             }

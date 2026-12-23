@@ -89,6 +89,8 @@ class PlayerActivity : ComponentActivity() {
             val engine by container.playerController.activeEngine.collectAsState()
             val platformPlayer = engine == PlaybackEngine.ANDROID_MEDIA_PLAYER
             val subtitleText by container.playerController.subtitleText.collectAsState()
+            val platformAspect by container.playerController.platformVideoAspect.collectAsState()
+            val aspectMode by container.playerController.aspectMode.collectAsState()
             val cards by container.coordinator.cards.collectAsState()
 
             val torrentTarget = target as? PlaybackTarget.Torrent
@@ -252,6 +254,7 @@ class PlayerActivity : ComponentActivity() {
                     downloadDiagnostics = downloadDiagnostics,
                     subtitleTracks = subtitleTracks,
                     platformSubtitle = if (platformPlayer) subtitleText else null,
+                    platformVideoAspect = if (platformPlayer && aspectMode == AspectMode.FIT) platformAspect else null,
                     supportsSubtitleSync = supportsSubtitleSync(platformPlayer, subtitleTracks),
                     onChangeSubtitleEncoding = { prepareSubtitle(trackId = it) },
                     isPinnedToBookshelf = isPinned,

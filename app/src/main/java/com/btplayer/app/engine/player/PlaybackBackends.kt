@@ -517,6 +517,7 @@ internal class PlatformPlaybackBackend private constructor(
     surface: Surface,
     attributes: AudioAttributes,
     resumeAtMs: Long,
+    onVideoAspect: (Float) -> Unit,
     private val onSubtitle: (String?) -> Unit,
 ) : PlaybackBackend {
     private val player = MediaPlayer()
@@ -543,9 +544,9 @@ internal class PlatformPlaybackBackend private constructor(
 
         suspend fun open(
             context: Context, input: MediaInput, surface: Surface, attributes: AudioAttributes,
-            resumeAtMs: Long, onSubtitle: (String?) -> Unit,
+            resumeAtMs: Long, onVideoAspect: (Float) -> Unit, onSubtitle: (String?) -> Unit,
         ) = withContext(worker) {
-            PlatformPlaybackBackend(context, input, surface, attributes, resumeAtMs, onSubtitle)
+            PlatformPlaybackBackend(context, input, surface, attributes, resumeAtMs, onVideoAspect, onSubtitle)
         }
     }
 
@@ -554,8 +555,15 @@ internal class PlatformPlaybackBackend private constructor(
             DiagnosticLog.i("BtPlatformPlayer", "Preparing MediaPlayer local=${input !is MediaInput.Http}")
             player.setAudioAttributes(attributes)
             player.setSurface(surface)
+            // MediaPlayer scales to the entire Surface. Let the host fit that Surface
+            // to the display dimensions reported by the decoder, including rotation.
+            fun reportSize(width: Int, height: Int) {
+                if (!released && width > 0 && height > 0) onVideoAspect(width.toFloat() / height)
+            }
+            player.setOnVideoSizeChangedListener { _, width, height -> reportSize(width, height) }
             player.setOnPreparedListener {
                 if (released) return@setOnPreparedListener
+                reportSize(it.videoWidth, it.videoHeight)
                 DiagnosticLog.i("BtPlatformPlayer", "Prepared")
                 prepared = true
                 if (seekPending > 0) player.seekTo(seekPending, MediaPlayer.SEEK_CLOSEST)
