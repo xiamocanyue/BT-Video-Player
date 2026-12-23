@@ -205,6 +205,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::ambiguousGbkIsNotMistakenForMixedScriptUtf8,
             SubtitleCharsetTest()::unnumberedSrtGetsIndicesOnlyInThePlaybackCopy,
             SubtitleCharsetTest()::srtNumberingHandlesWholeSecondsAndKeepsExistingIndices,
+            SubtitleCharsetTest()::srtPreambleDoesNotHideTheFirstCueOrModifyTheOriginal,
+            SubtitleCharsetTest()::srtPreambleKeepsUntimedFilesOtherFormatsAndEarlierCues,
             SubtitleCharsetTest()::unnumberedSrtHandlesMixedTimestampPrecision,
             SubtitleCharsetTest()::shortSrtTimestampsGainHoursBeforeNumbering,
             SubtitleCharsetTest()::mixedHourSrtKeepsIndicesAndClockText,

@@ -231,6 +231,8 @@ private fun previewWebVtt(lines: Sequence<String>): Sequence<String> = sequence 
 }
 
 private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
+    // Ignore untimed credits, but still show a sample for an unrecognized local file.
+    val timed = lines.any(::isPreviewTiming)
     var inCue = false
     var hasText = false
     var index: Int? = null
@@ -243,7 +245,7 @@ private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
             pending?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
                 ?.takeIf { !inCue || (hasText && index == it - 1) }
         } else null
-        if (pending != null && number == null) {
+        if (pending != null && number == null && (inCue || !timed)) {
             yield(pending)
             hasText = true
         }

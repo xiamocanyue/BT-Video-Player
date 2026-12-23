@@ -137,6 +137,40 @@ class SubtitleCharsetTest {
         assertEquals(malformed, helper.playbackSrt(malformed))
     }
 
+    fun srtPreambleDoesNotHideTheFirstCueOrModifyTheOriginal() = runBlocking {
+        val time = "00:00:01,000 --> 00:00:03,000 X1:20"
+        val body = "$time\r\n<i>早上好</i>\r\n2026\r\n\r\n18\r\n00:00:04,000 --> 00:00:05,000\r\n片名"
+        val header = "片名 01\r\n# 说明\r\n[offset:0]\r\n\r\n"
+        val text = header + " \t017 \t\r\n  " + body
+        val bytes = text.toByteArray(charset("GBK"))
+        val dir = Files.createTempDirectory("bt-srt-intro").toFile()
+        val output = helper.convert(bytes.inputStream(), "film.SRT", dir, charset("GBK"))
+        try {
+            val expected = "017\r\n$body"
+            assertEquals(expected, output.readText())
+            assertEquals(expected, helper.playbackSrt(expected))
+            assertEquals(text, helper.decode(bytes, charset("GBK")))
+            assertEquals("早上好\n2026\n片名", subtitlePreview(text))
+        } finally {
+            output.delete()
+            dir.delete()
+        }
+    }
+
+    fun srtPreambleKeepsUntimedFilesOtherFormatsAndEarlierCues() {
+        val time = "00:00:01,000 --> 00:00:03,000"
+        val cue = "$time\n你好"
+        assertEquals("1\n$cue", helper.playbackSrt("影片\n\n$cue"))
+        assertEquals("23\n$cue", helper.playbackSrt("\n   \n23\n$cue"))
+        assertEquals("2\n$cue", helper.playbackSrt("制作说明\n1\n00:00:00 --> 00:00:01\n\n2\n$cue"))
+        for (text in listOf(
+            "只有标题", "制作说明\n$time\n\n", "WEBVTT\n\n$cue",
+            "1\n00:00:00,000 --> 00:60:00,000\n保留\n\n2\n$cue",
+            "[Events]\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,对白\n$cue",
+        )) assertEquals(text, helper.playbackSrt(text))
+        assertEquals("未识别的文本", subtitlePreview("未识别的文本"))
+    }
+
     fun unnumberedSrtHandlesMixedTimestampPrecision() {
         val mixed = "00:00:00 --> 00:00:20,900\r\n混合 开始\r\n00:00:20.90 --> 00:00:35\r\n精确 切换\r\n" +
             "00:00:36 --> 00:03:40.5\r\n混合 结束"

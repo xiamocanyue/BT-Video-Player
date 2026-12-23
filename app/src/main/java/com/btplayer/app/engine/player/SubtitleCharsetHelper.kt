@@ -43,6 +43,8 @@ internal class DecodedSubtitle(val text: String, val charset: Charset)
 private const val SRT_TIME = """(\d{1,3}:[0-5]\d:[0-5]\d|[0-5]\d:[0-5]\d(?=[,.]))(?:[,.](\d{1,3}))?"""
 private val srtTimingLine = Regex("""(?m)^[ \t]*$SRT_TIME[ \t]*-->[ \t]*$SRT_TIME([ \t]+.*)?$""")
 
+private val firstSrtIndex = Regex("""(?m)^[ \t]*(\d+)[ \t]*(\r\n?|\n)[ \t]*\z""")
+
 // libmpv treats ,90 as 90 milliseconds. A decimal fraction of .90 means 900 ms.
 private fun normalizeSrtTimes(text: String): String {
     var copied = 0
@@ -84,9 +86,21 @@ class SubtitleCharsetHelper {
         }
     }
 
+    // libmpv probes the start of the file. A title or a tag like [offset:0] before
+    // the first cue can cause rejection or selection of a different subtitle format.
+    private fun stripSrtPreamble(text: String): String {
+        val start = srtTimingLine.find(text)?.groups?.get(1)?.range?.first ?: return text
+        if (start == 0) return text
+        val prefix = text.substring(0, start)
+        val index = firstSrtIndex.find(prefix)?.let { it.groupValues[1] + it.groupValues[2] }.orEmpty()
+        // Never discard a possible earlier cue or strip a mislabeled WebVTT/ASS header.
+        if (prefix == index || "-->" in prefix || detectFormat(text) != "srt") return text
+        return index + text.substring(start)
+    }
+
     // Some online SRTs start with an empty, whole-second cue. It breaks libmpv's format probe.
     internal fun playbackSrt(text: String): String {
-        val body = text.replaceFirst(emptyLeadingCue, "")
+        val body = stripSrtPreamble(text).replaceFirst(emptyLeadingCue, "")
         val seconds = wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
         val normalized = normalizeSrtTimes(seconds)
         // libmpv may reject an SRT starting directly with a timestamp. Only repair that
