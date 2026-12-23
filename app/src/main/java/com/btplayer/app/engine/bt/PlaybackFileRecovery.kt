@@ -3,6 +3,8 @@ package com.btplayer.app.engine.bt
 // A native disk failure may leave the handle paused after its error code has cleared.
 internal fun needsNativeRestart(nativePaused: Boolean, currentError: Int) = nativePaused || currentError != 0
 
+internal enum class RecoveryPlayback { ABSENT, PAUSED, ACTIVE }
+
 /** Owned by one native handle. Android ENOENT/EAGAIN are considered only after a FILE_ERROR. */
 internal class PlaybackFileRecovery {
     private var retryAtMs: Long? = null
@@ -29,13 +31,18 @@ internal class PlaybackFileRecovery {
 
     fun due(nowMs: Long): Boolean = retryAtMs?.let { nowMs >= it } == true
 
-    fun take(nowMs: Long, allowed: Boolean, nativePaused: Boolean, currentError: Int): Boolean {
+    fun take(
+        nowMs: Long, allowed: Boolean, nativePaused: Boolean, currentError: Int, playback: RecoveryPlayback,
+    ): Boolean {
         val deadline = retryAtMs ?: return false
         if (nowMs < deadline) return false
+        val retryable = allowed && nowMs - deadline <= 5_000L &&
+            needsNativeRestart(nativePaused, currentError) && (currentError == 0 || transient(currentError))
+        // Preview can close before playback registers its reference. Keep the original
+        // deadline while waiting so maintenance ticks cannot extend the retry window.
+        if (retryable && playback == RecoveryPlayback.ABSENT) return false
         cancel()
-        if (!allowed || nowMs - deadline > 5_000L) return false
-        if (!needsNativeRestart(nativePaused, currentError)) return false
-        if (currentError != 0 && !transient(currentError)) return false
+        if (!retryable || playback != RecoveryPlayback.ACTIVE) return false
         attempts++
         return true
     }

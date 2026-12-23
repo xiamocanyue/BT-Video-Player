@@ -2698,10 +2698,16 @@ class TorrentCoordinator internal constructor(
         val allowed = task.running && task.record.userRunIntent == UserRunIntent.RUN &&
             task.record.retention == RetentionIntent.PINNED && task.selected.isNotEmpty() && !task.downloadFinished() &&
             errors[id]?.code == "NATIVE_TORRENT" && blockReason(id) == null &&
-            refs.values.any { it.playback && it.ref.generation == task.generation && it.ref.lifetime.isActive && !it.playbackPaused } &&
             Files.isDirectory(task.dirs.payload.toPath(), NOFOLLOW_LINKS)
+        val sessions = refs.values.filter { it.playback && it.ref.generation == task.generation && it.ref.lifetime.isActive }
+        val playback = when {
+            sessions.isEmpty() -> RecoveryPlayback.ABSENT
+            sessions.any { !it.playbackPaused } -> RecoveryPlayback.ACTIVE
+            else -> RecoveryPlayback.PAUSED
+        }
         val error = status.errorCode().value
-        if (!recovery.take(now, allowed, status.flags().and_(TorrentFlags.PAUSED).non_zero(), error)) return
+        val nativePaused = status.flags().and_(TorrentFlags.PAUSED).non_zero()
+        if (!recovery.take(now, allowed, nativePaused, error, playback)) return
         DiagnosticLog.i("BtTorrent", "Retry playback file access handle=${task.nativeId} attempt=${recovery.attempts}")
         if (error != 0) task.handle.swig().clear_error()
         // The native handle can pause itself while the coordinator still considers it running.

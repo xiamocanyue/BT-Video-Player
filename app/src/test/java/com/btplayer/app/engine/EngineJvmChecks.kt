@@ -296,6 +296,8 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::companionPiecesKeepPlaybackRankInsteadOfFive,
             PlaybackFileRecoveryTest()::manualRetryRecognizesPausedNativeHandleWithoutErrorCode,
             PlaybackFileRecoveryTest()::fileAndTorrentSignalsShareOneBoundedRetry,
+            PlaybackFileRecoveryTest()::previewHandoffWaitsForPlaybackWithoutMovingTheDeadline,
+            PlaybackFileRecoveryTest()::handoffCancelsOnPausePolicyChangeOrNativeRecovery,
             PlaybackFileRecoveryTest()::playbackRecoverySkipsPermanentErrorsAndStaleAlerts,
             TrackerTiersTest()::flattensPublicAndUnknownButPreservesPrivateTiers,
             TrackerTiersTest()::onlyMultiTrackerPrivateTorrentsRequireSequentialAnnounce,
