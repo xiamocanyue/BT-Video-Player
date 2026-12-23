@@ -324,6 +324,8 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,
             PiecePriorityPlanTest()::removingSelectionRetainsSharedBoundaryAndPausesLastFile,
             PiecePriorityPlanTest()::singleVideoKeepsOnlyItsOwnCompanions,
+            PiecePriorityPlanTest()::automaticTextSubtitlesRespectThePlaybackSizeLimit,
+            PiecePriorityPlanTest()::textSubtitleLimitDoesNotChangeOtherCompanionsOrSmallFiles,
             PiecePriorityPlanTest()::companionsPreferTheLongestMatchingVideoStem,
             PiecePriorityPlanTest()::missingOrUnplayableSiblingDoesNotHideSubtitles,
             PiecePriorityPlanTest()::playbackFileOutranksOtherFilesAndRestoresAfterPlayback,

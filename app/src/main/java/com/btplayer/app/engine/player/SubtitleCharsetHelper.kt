@@ -1,5 +1,7 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.core.model.MAX_TEXT_SUBTITLE_BYTES
+import com.btplayer.app.core.model.textSubtitleExtensions
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
 import java.io.File
@@ -447,10 +449,10 @@ class SubtitleCharsetHelper {
     internal companion object {
         private val emptyLeadingCue = Regex("""\A\s*\d+\s*\r?\n\d{1,2}:\d\d:\d\d[ \t]+-->[ \t]+\d{1,2}:\d\d:\d\d[ \t]*\r?\n(?:[ \t]*\r?\n)+(?=\d+[ \t]*\r?\n)""")
         private val wholeSeconds = Regex("""(?m)^(\d{1,2}:\d\d:\d\d)[ \t]+-->[ \t]+(\d{1,2}:\d\d:\d\d)(?=[ \t]*$)""")
-        const val MAX_FILE = 4 * 1024 * 1024
+        const val MAX_FILE = MAX_TEXT_SUBTITLE_BYTES
         private const val MAX_EXPANDED = 16 * 1024 * 1024
         private const val MAX_ENTRIES = 128
-        val extensions = setOf("srt", "ass", "ssa", "vtt")
+        val extensions = textSubtitleExtensions
         private val commonChinese = (
             "的了一是我不人在有他這这個个她我們们來来時时會会說说沒没嗎吗什麼么看好想要知道對对謝谢你為为上與与能還还" +
                 "都可以就也那到和很只又得把讓让給给過过再等從从去做走回聽听見见叫用找出發发問问要別别怎樣样哪裡里誰谁" +

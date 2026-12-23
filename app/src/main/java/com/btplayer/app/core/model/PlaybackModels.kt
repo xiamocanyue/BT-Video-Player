@@ -66,6 +66,10 @@ data class PlaybackHistoryItem(
     val mediaKey: PlaybackMediaKey get() = target.mediaKey
 }
 
+// Keep automatic BT selection in sync with the subtitle reader's per-file limit.
+internal const val MAX_TEXT_SUBTITLE_BYTES = 4 * 1024 * 1024
+internal val textSubtitleExtensions = setOf("srt", "ass", "ssa", "vtt")
+
 // MediaPlayer uses Int indices. The platform backend reserves the higher range for
 // external SRTs whose timing the app controls, including when native tracks change.
 internal const val FIRST_PLATFORM_SRT_ID = Int.MAX_VALUE + 1L

@@ -1,6 +1,8 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.MAX_TEXT_SUBTITLE_BYTES
 import com.btplayer.app.core.model.TorrentFileLayout
+import com.btplayer.app.core.model.textSubtitleExtensions
 import org.libtorrent4j.Priority
 
 internal val videoExtensions = setOf(
@@ -8,7 +10,21 @@ internal val videoExtensions = setOf(
     "mpg", "mpeg", "vob", "3gp", "ogv", "rm", "rmvb", "mxf", "asf",
 )
 internal val coverExtensions = setOf("jpg", "jpeg", "png", "webp")
-internal val companionExtensions = coverExtensions + setOf("gif", "bmp", "srt", "ass", "ssa", "vtt", "sub", "sup")
+private val otherCompanionExtensions = coverExtensions + setOf("gif", "bmp", "sub", "sup")
+
+private fun isCompanion(extension: String, sizeBytes: Long): Boolean =
+    extension in otherCompanionExtensions ||
+        (extension in textSubtitleExtensions && sizeBytes in 1L..MAX_TEXT_SUBTITLE_BYTES.toLong())
+
+internal fun baselinePriority(file: TorrentFileLayout): Priority {
+    if (file.isPadding) return Priority.IGNORE
+    val extension = file.relativePath.substringAfterLast('.', "").lowercase()
+    return when {
+        extension in videoExtensions -> Priority.DEFAULT
+        isCompanion(extension, file.sizeBytes) || file.sizeBytes <= 2L * 1024 * 1024 -> Priority.TOP_PRIORITY
+        else -> Priority.DEFAULT
+    }
+}
 
 /** Share exactly the same file selection between preview downloads and playback. */
 internal fun sameStemCompanions(files: List<TorrentFileLayout>, index: Int): List<Int> {
@@ -36,7 +52,7 @@ internal fun sameStemCompanions(files: List<TorrentFileLayout>, index: Int): Lis
     }
     return files.filter {
         val name = it.relativePath.substringBeforeLast('.')
-        !it.isPadding && it.relativePath.substringAfterLast('.', "").lowercase() in companionExtensions &&
+        !it.isPadding && isCompanion(it.relativePath.substringAfterLast('.', "").lowercase(), it.sizeBytes) &&
             name.substringBeforeLast('/', "") == directory && matches(name)
     }.map { it.fileIndex }
 }

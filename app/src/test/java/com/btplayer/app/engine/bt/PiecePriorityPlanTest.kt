@@ -13,6 +13,37 @@ class PiecePriorityPlanTest {
         assertEquals(listOf(1, 2), sameStemCompanions(files, 0))
     }
 
+    fun automaticTextSubtitlesRespectThePlaybackSizeLimit() {
+        val limit = 4L * 1024 * 1024
+        for (extension in listOf("SRT", "Ass", "sSa", "vtt")) {
+            val files = listOf(
+                TorrentFileLayout(0, "video.mkv", 1024),
+                TorrentFileLayout(1, "video.$extension", 1),
+                TorrentFileLayout(2, "video.zh.$extension", limit),
+                TorrentFileLayout(3, "video.en.$extension", limit + 1),
+                TorrentFileLayout(4, "video.empty.$extension", 0),
+                TorrentFileLayout(5, "video.pad.$extension", 1024, isPadding = true),
+            )
+            assertEquals(listOf(1, 2), sameStemCompanions(files, 0))
+            assertEquals(Priority.TOP_PRIORITY, baselinePriority(files[2]))
+            assertEquals(Priority.DEFAULT, baselinePriority(files[3]))
+            assertEquals(Priority.IGNORE, baselinePriority(files[5]))
+            val manual = changeFileSelection(setOf(0), 3, selected = true)
+            assertEquals(setOf(0, 3), manual)
+            assertEquals(setOf(0, 1, 2, 3), requireNotNull(manual) + sameStemCompanions(files, 0))
+        }
+    }
+
+    fun textSubtitleLimitDoesNotChangeOtherCompanionsOrSmallFiles() {
+        val files = listOf("episode.mkv", "episode.jpg", "episode.sup", "episode.sub", "notes.txt")
+            .mapIndexed { index, name -> TorrentFileLayout(index, name, 8L * 1024 * 1024) }
+        assertEquals(listOf(1, 2, 3), sameStemCompanions(files, 0))
+        assertEquals(Priority.TOP_PRIORITY, baselinePriority(files[2]))
+        assertEquals(Priority.DEFAULT, baselinePriority(files[4]))
+        assertEquals(Priority.TOP_PRIORITY, baselinePriority(TorrentFileLayout(5, "notes.txt", 256)))
+        assertEquals(Priority.DEFAULT, baselinePriority(TorrentFileLayout(6, "short.mp4", 256)))
+    }
+
     fun companionsPreferTheLongestMatchingVideoStem() {
         val files = listOf(
             "S.1/剧名.mp4", "S.1/剧名.en.srt", "S.1/剧名.01.zh-CN.ass", "S.1/剧名.01.MKV",
