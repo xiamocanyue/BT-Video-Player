@@ -76,6 +76,7 @@ import com.btplayer.app.engine.player.verifiedTailNeedsExactCoverageOfRemainingP
 import com.btplayer.app.engine.player.offsetAtInvertsTimeInterpolation
 import com.btplayer.app.engine.player.playbackInterpolationIsMonotonic
 import com.btplayer.app.engine.player.readsContainerKeyframePositions
+import com.btplayer.app.engine.player.seekBoundarySkipsFinishedSegmentsButKeepsTheRequiredKeyframe
 import com.btplayer.app.engine.player.samplingKeepsBothAxesStrictlyMonotonic
 import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
@@ -437,6 +438,7 @@ object EngineJvmChecks {
             ::coverRejectsDarkAndSolidFrames,
             ::playbackInterpolationIsMonotonic,
             ::readsContainerKeyframePositions,
+            ::seekBoundarySkipsFinishedSegmentsButKeepsTheRequiredKeyframe,
             ::thinsDenseKeyframeIndexEvenly,
             ::samplingKeepsBothAxesStrictlyMonotonic,
             ::snapSegmentsTrimPieceAndUseKeyframe,
