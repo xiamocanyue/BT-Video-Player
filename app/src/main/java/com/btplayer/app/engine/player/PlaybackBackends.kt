@@ -263,12 +263,15 @@ internal class MpvBackend private constructor(
     }
 
     private fun restoreTracks(replacing: Replacement) {
-        for (file in replacing.files) command("sub-add", file.absolutePath, "auto")
+        val subtitle = restoreStreamSubtitles(
+            replacing.files, replacing.subtitle, replacing.external,
+            add = { command("sub-add", it.absolutePath, "auto") },
+            findId = { path ->
+                subtitleTrackPrefix { bridge.get(handle, it + "external-filename") == path }
+                    ?.let { bridge.get(handle, it + "id") }
+            },
+        )
         replacing.audio?.let { setting("aid", it) }
-        val subtitle = if (replacing.external == null) replacing.subtitle else {
-            subtitleTrackPrefix { bridge.get(handle, it + "external-filename") == replacing.external }
-                ?.let { bridge.get(handle, it + "id") } ?: replacing.subtitle
-        }
         subtitle?.let { setting("sid", it) }
     }
 
@@ -487,6 +490,25 @@ internal class MpvBackend private constructor(
             }
         }
     }
+}
+
+internal fun restoreStreamSubtitles(
+    files: List<File>,
+    previousId: String?,
+    selectedPath: String?,
+    add: (File) -> Unit,
+    findId: (String) -> String?,
+): String? {
+    for (file in files) {
+        try {
+            add(file)
+        } catch (_: IOException) {
+            // A missing sidecar must not abort the video or prevent loading the remaining tracks.
+            DiagnosticLog.w("BtMpv", "Cannot restore external subtitle")
+        }
+    }
+    // A surviving track can inherit the missing file's ID after loadfile.
+    return if (selectedPath == null) previousId else findId(selectedPath) ?: "no"
 }
 
 internal class PlatformPlaybackBackend private constructor(
