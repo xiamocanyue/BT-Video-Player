@@ -46,6 +46,7 @@ import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
 import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
 import com.btplayer.app.engine.bt.ProbeBudgetTest
+import com.btplayer.app.engine.bt.ResumePeersTest
 import com.btplayer.app.engine.bt.previewProgressCountsOnlyTargetBlocksAndVerification
 import com.btplayer.app.engine.preview.previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified
 import com.btplayer.app.engine.preview.previewSlotYieldRetryCapIndependentAndFixedSlotMapping
@@ -306,6 +307,11 @@ object EngineJvmChecks {
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeAllowsLocatedIndexButBoundsOtherReads,
+            ResumePeersTest()::onlyRecentPublicDownloadsRestorePeers,
+            ResumePeersTest()::resumeRequiresSustainedPayloadWithoutFailures,
+            ResumePeersTest()::offlineSnapshotsDoNotExtendPeerLifetime,
+            ResumePeersTest()::liveSamplesReplaceOrRejectCachedPeers,
+            ResumePeersTest()::peerTimestampIsBoundToProgressAndBackup,
             ProbeBudgetTest()::headAndTailPiecesDoNotConsumeTheSamplingBudget,
             PreviewBlockCacheTest()::alignsReadsAndServesNearbyDecoderReadsFromCache,
             PreviewBlockCacheTest()::honorsTorrentPieceBoundariesAndFileTail,
