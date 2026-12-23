@@ -457,9 +457,12 @@ class TorrentCoordinator internal constructor(
         }
         refreshRecord(torrentId)
         tasks[torrentId]?.let {
+            if (intent == UserRunIntent.RUN) it.fileRecovery.manualRun() else it.fileRecovery.cancel()
             if (intent == UserRunIntent.RUN && errors[torrentId]?.code == "NATIVE_TORRENT" && it.handle.isValid) {
-                if (it.handle.status(NativeTorrentSession.STATUS_FLAGS).errorCode().isError) {
-                    it.handle.swig().clear_error()
+                val status = it.handle.status(NativeTorrentSession.STATUS_FLAGS)
+                val error = status.errorCode().value
+                if (error != 0) it.handle.swig().clear_error()
+                if (needsNativeRestart(status.flags().and_(TorrentFlags.PAUSED).non_zero(), error)) {
                     it.running = false
                 }
                 clearNativeErrorIfRecovered(it, refreshStatus = true)
@@ -2708,7 +2711,19 @@ class TorrentCoordinator internal constructor(
                 AlertType.METADATA_RECEIVED -> obtainMetadata(task)
                 AlertType.TORRENT_ERROR, AlertType.FILE_ERROR -> {
                     DiagnosticLog.w("BtTorrent", "Engine signalled ${event.type}: ${event.detail ?: "no native detail"}")
-                    errors[task.record.torrentId] = EngineError("NATIVE_TORRENT", "种子任务发生错误")
+                    val id = task.record.torrentId
+                    val fileError = event.type == AlertType.FILE_ERROR
+                    task.fileRecovery.signal(fileError, event.errorValue, SystemClock.elapsedRealtime())
+                    // A following TORRENT_ERROR often repeats the same file failure.
+                    if (fileError || errors[id]?.code != "NATIVE_TORRENT") {
+                        val message = when {
+                            !fileError -> "种子任务发生错误"
+                            event.errorValue == 28 -> "存储空间不足，请清理空间后继续下载"
+                            event.errorValue == 13 -> "无法访问下载文件，请检查存储权限"
+                            else -> "读写文件失败，请检查存储后暂停再继续下载"
+                        }
+                        errors[id] = EngineError("NATIVE_TORRENT", message)
+                    }
                     publishCards()
                 }
                 else -> Unit
@@ -2716,12 +2731,42 @@ class TorrentCoordinator internal constructor(
         }
     }
 
+    private fun retryPlaybackFileError(task: Task) {
+        val recovery = task.fileRecovery
+        val now = SystemClock.elapsedRealtime()
+        if (!recovery.due(now)) return
+        val id = task.record.torrentId
+        val status = task.status ?: return
+        val allowed = task.running && task.record.userRunIntent == UserRunIntent.RUN &&
+            task.record.retention == RetentionIntent.PINNED && task.selected.isNotEmpty() && !task.downloadFinished() &&
+            errors[id]?.code == "NATIVE_TORRENT" && blockReason(id) == null &&
+            Files.isDirectory(task.dirs.payload.toPath(), NOFOLLOW_LINKS)
+        val sessions = refs.values.filter { it.playback && it.ref.generation == task.generation && it.ref.lifetime.isActive }
+        val playback = when {
+            sessions.isEmpty() -> RecoveryPlayback.ABSENT
+            sessions.any { !it.playbackPaused } -> RecoveryPlayback.ACTIVE
+            else -> RecoveryPlayback.PAUSED
+        }
+        val error = status.errorCode().value
+        val nativePaused = status.flags().and_(TorrentFlags.PAUSED).non_zero()
+        if (!recovery.take(now, allowed, nativePaused, error, playback)) return
+        DiagnosticLog.i("BtTorrent", "Retry playback file access handle=${task.nativeId} attempt=${recovery.attempts}")
+        if (error != 0) task.handle.swig().clear_error()
+        // The native handle can pause itself while the coordinator still considers it running.
+        // Reapply the active deadlines, then let normal policy decide whether to resume.
+        task.running = false
+        applyWindow(task, true)
+    }
+
     private fun clearNativeErrorIfRecovered(task: Task, refreshStatus: Boolean = false): Boolean {
         val id = task.record.torrentId
         if (errors[id]?.code != "NATIVE_TORRENT" || task.deleteRequested || !task.handle.isValid) return false
         if (refreshStatus) task.status = task.handle.status(NativeTorrentSession.STATUS_FLAGS)
         val status = task.status ?: return false
-        if (status.errorCode().isError || (status.downloadPayloadRate() <= 0 && !task.downloadFinished())) return false
+        if (status.errorCode().isError || (!task.downloadFinished() &&
+                (status.downloadPayloadRate() <= 0 || status.flags().and_(TorrentFlags.PAUSED).non_zero()))
+        ) return false
+        task.fileRecovery.cancel()
         errors.remove(id)
         return true
     }
@@ -3000,6 +3045,7 @@ class TorrentCoordinator internal constructor(
                 publishImageCover(task)
             }
             clearNativeErrorIfRecovered(task)
+            retryPlaybackFileError(task)
             if (task.running && !task.resumePending &&
                 SystemClock.elapsedRealtime() - task.lastSnapshotRequestMs >= SNAPSHOT_INTERVAL_MS &&
                 task.fileProgress.sum() > task.snapshotSavedBytes
@@ -3405,6 +3451,7 @@ class TorrentCoordinator internal constructor(
         var priorityPlan: PiecePriorityPlan? = null
         var scheduler: PieceScheduler? = null
         var status: TorrentStatus? = null
+        val fileRecovery = PlaybackFileRecovery()
         var zeroSpeedSinceNs: Long? = null
         val pieceWaits = linkedMapOf<PieceWaiter, TimedPieceWait>()
         var lastPieceWait: PieceWaitReport? = null
