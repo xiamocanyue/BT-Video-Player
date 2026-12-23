@@ -18,6 +18,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -73,7 +74,10 @@ class SubtitleServiceTest {
         check(retry.readBytes().contentEquals(complete))
     }
 
-    private class Fixture {
+    private class Fixture : MirrorStore {
+        lateinit var mirrors: SourceMirrors
+        override val states = MutableStateFlow<Map<String, MirrorState>>(emptyMap())
+        override suspend fun save(key: String, value: MirrorState) { states.value += key to value }
         val btSubtitleWrites = Mutex()
         var onLookup: (File) -> Unit = {}
         val requests = java.util.Collections.synchronizedList(mutableListOf<Request>())
@@ -94,8 +98,9 @@ class SubtitleServiceTest {
         }.build()
         val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
         try {
+            fixture.mirrors = SourceMirrors(network, fixture)
             fixture.block(SubtitleService(
-                network, flowOf(rules), null, SubtitleCharsetHelper(), fixture.btSubtitleWrites,
+                network, flowOf(rules), fixture.mirrors, SubtitleCharsetHelper(), fixture.btSubtitleWrites,
             ) {
                 File(root, sha256Hex(it.encoded.encodeToByteArray())).also(fixture.onLookup)
             })
@@ -602,6 +607,69 @@ class SubtitleServiceTest {
         check(!api.removeDownload(key, archive))
         check(api.removeDownload(key, api.downloaded(key).single()))
         check(api.downloaded(key).isEmpty())
+    }
+
+    fun subtitleSearchRespectsManualMirrorUntilCleared() {
+        val rule = RuleCodec.decode(ruleText.encodeToByteArray())
+        test(rules = listOf(rule)) { api ->
+            val search = query.copy(sourceId = rule.sourceId)
+            val manual = "https://manual.example/"
+            respond = { request, response ->
+                val text = if (request.url.encodedPath == "/s") """<a href="/ok.srt"><b>示例</b></a>""" else cue
+                response.body(text.toResponseBody()).build()
+            }
+            check(mirrors.overrideOrigin(rule, manual) is SourceResult.Success)
+            requests.clear()
+            val candidate = (api.search(search) as SourceResult.Success).value.single()
+            check(candidate.candidateId == manual + "ok.srt") { candidate.candidateId }
+            check(api.fetch(candidate, key) is SourceResult.Success)
+            check(requests.map { it.url.host } == listOf("manual.example", "manual.example"))
+            requests.clear()
+            respond = { _, _ -> throw IOException("offline") }
+            val failed = api.search(search)
+            check(failed is SourceResult.Failure && failed.error == SourceError.Network)
+            check(requests.single().url.host == "manual.example")
+            check(mirrors.overrideOrigin(rule, null) is SourceResult.Success)
+            requests.clear()
+            check(api.search(search) is SourceResult.Failure)
+            check(requests.single().url.host == "example.org")
+        }
+    }
+
+    fun subtitleSearchRetriesOnlyNetworkFailuresOnVerifiedMirrors() {
+        val json = ruleText.replace("""["https://example.org/"]""",
+            """["https://example.org/","https://backup.example/","https://failed.example/"]""")
+        val rule = RuleCodec.decode(json.encodeToByteArray())
+        test(rules = listOf(rule)) { api ->
+            val search = query.copy(sourceId = rule.sourceId)
+            respond = { _, response -> response.code(403).build() }
+            check(api.search(search) is SourceResult.Failure)
+            check(requests.single().url.host == "example.org")
+            requests.clear()
+            respond = { _, response -> response.body("<p>empty</p>".toResponseBody()).build() }
+            val empty = api.search(search)
+            check(empty is SourceResult.Success && empty.value.isEmpty())
+            check(requests.single().url.host == "example.org")
+            requests.clear()
+            respond = { request, response ->
+                when {
+                    request.url.encodedPath == "/" ->
+                        response.code(if (request.url.host == "backup.example") 200 else 503).build()
+                    request.url.host == "example.org" -> throw IOException("offline")
+                    else -> response.body("""<a href="/ok.srt"><b>示例</b></a>""".toResponseBody()).build()
+                }
+            }
+            val result = api.search(search)
+            check(result is SourceResult.Success) { result }
+            check(result.value.single().candidateId == "https://backup.example/ok.srt")
+            val searches = requests.filter { it.url.encodedPath == "/s" }
+            check(searches.map { it.url.host } == listOf("example.org", "backup.example"))
+            check(searches.all { it.url.queryParameter("q") == query.keyword })
+            check(mirrors.degraded(rule, states.value))
+            requests.clear()
+            check(api.search(search) is SourceResult.Success)
+            check(requests.single().url.host == "backup.example")
+        }
     }
 
     fun subtitleRulesLimitDownloadsToTheSourceAndRespectDisablement() {

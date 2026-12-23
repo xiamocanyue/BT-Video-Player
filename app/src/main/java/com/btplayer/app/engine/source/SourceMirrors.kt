@@ -112,7 +112,7 @@ internal class SourceMirrors(
         val primary = current(rule, saved)
         val result = request(rule.withMirror(primary), root(rule, primary))
         if (result !is SourceResult.Failure || result.error != SourceError.Network) return result
-        if (state?.manual != null) return result
+        if (state?.manual != null || rule.domains.candidates.size == 1) return result
         val healthy = if (state != null && fresh(state)) state.healthy else {
             probe(rule)
             states.first()[key(rule)]?.healthy.orEmpty()
