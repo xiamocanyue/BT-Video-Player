@@ -101,6 +101,69 @@ class OnlinePlaybackTest {
         }
     }
 
+    fun challengeRequiresUserAndRechecksTheVideoOrigin() = runBlocking {
+        val source = checkNotNull(OnlineSource.parse(template, "cdn.example"))
+        var challengeHeader = true
+        var status = 403
+        var html = ""
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val response = Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(status).message("Response").body(html.toResponseBody())
+            if (challengeHeader) response.header("cf-mitigated", "challenge")
+            response.build()
+        }.build()
+        try {
+            val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
+            var asks = 0
+            var video = "<video src='https://blocked.example/movie.m3u8'></video>"
+            suspend fun open() = source.resolve(network, key, unexpectedChoice) { request ->
+                asks++
+                check(request.start.toString() == "https://video.example/watch/DEMO-001")
+                check(request.submit("https://video.example/confirmed/1", video))
+                request.await()
+            }
+            check(runCatching { open() }.exceptionOrNull() is IOException && asks == 1)
+            video = "<video src='movie.m3u8?temp=1'></video>"
+            check(open() == "https://video.example/confirmed/movie.m3u8?temp=1" && asks == 2)
+            challengeHeader = false
+            check(runCatching { open() }.exceptionOrNull() is IOException && asks == 2)
+            status = 503
+            html = "<title>Just a moment...</title>"
+            check(open().endsWith("movie.m3u8?temp=1") && asks == 3)
+            status = 200
+            html = "<video src='main.m3u8'></video>"
+            check(open().endsWith("main.m3u8") && asks == 3)
+        } finally {
+            client.connectionPool.evictAll()
+            client.dispatcher.executorService.shutdownNow()
+        }
+    }
+
+    fun verificationRejectsUnrelatedNavigationAndLateResults() = runBlocking {
+        val url = "https://video.example/watch/DEMO-001".toHttpUrl()
+        val request = OnlineVerification(url)
+        val video = "<video src='/film.m3u8'></video>"
+        for (bad in listOf("http://video.example/", "file:///tmp/a", "https://127.0.0.1/",
+            "https://video.example:444/", "https://u:p@video.example/", "https://evil.example/",
+            "https://video.example/film.m3u8?token=x", "https://video.example.evil.example/")) {
+            check(request.allowed(bad, false) == null && !request.submit(bad, video))
+        }
+        val widget = "https://challenges.cloudflare.com/widget"
+        check(request.allowed(widget, false) != null && !request.submit(widget, video))
+        check(!request.submit(url.toString(), "") && !request.submit(url.toString(), "x".repeat(131073)))
+        val picker = OnlineVideoPicker()
+        val job = async(start = CoroutineStart.UNDISPATCHED) { picker.verify(request) }
+        check(picker.verification.value === request)
+        job.cancelAndJoin()
+        check(picker.verification.value == null && !request.submit(url.toString(), video))
+        val next = OnlineVerification(url)
+        val resumed = async(start = CoroutineStart.UNDISPATCHED) { picker.verify(next) }
+        check(next.submit(url.toString(), video) && !next.submit(url.toString(), video))
+        val page = resumed.await()
+        check(page.videos == video && picker.verification.value == null)
+        check(!page.toString().contains("film") && !request.toString().contains("DEMO"))
+    }
+
     fun resumeFetchesANewManifestForTheSameWork() = runBlocking {
         var count = 0
         val client = OkHttpClient.Builder().addInterceptor { chain ->

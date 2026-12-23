@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.player
 
+import com.btplayer.app.engine.source.OnlineVerification
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,6 +19,18 @@ internal class OnlineVideoPicker {
             answer.await()
         } finally {
             answer.cancel()
+        }
+    }
+
+    private val challenge = MutableStateFlow<OnlineVerification?>(null)
+    val verification = challenge.asStateFlow()
+
+    suspend fun verify(request: OnlineVerification): OnlineVerification.VideoPage {
+        challenge.value = request
+        return try {
+            request.await()
+        } finally {
+            challenge.compareAndSet(request, null)
         }
     }
 

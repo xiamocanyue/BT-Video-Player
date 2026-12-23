@@ -36,6 +36,7 @@ import com.btplayer.app.domain.PlaybackWaitingReason
 import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PlaybackTicket
 import com.btplayer.app.engine.stream.OnlineHlsTicket
+import com.btplayer.app.data.settings.ProxyMode
 import com.btplayer.app.engine.source.OnlineSource
 import com.btplayer.app.engine.source.onlineCoverValue
 import com.btplayer.app.core.network.NetworkStack
@@ -280,12 +281,26 @@ class MpvPlayerController internal constructor(
                 throw PlaybackFailure("ONLINE_SOURCE", "请在番号结果页设置来源 ${target.mediaKey.host} 后重试")
             }
             var position = resumeAtMs
-            val url = source.resolve(sourceNetwork, target.mediaKey) { labels ->
-                val choice = picker?.select(labels, resumeAtMs)
-                    ?: throw PlaybackFailure("ONLINE_CHOICE", "此页面需要手动选片")
-                position = choice.positionMs
-                choice.index
-            }
+            val url = source.resolve(
+                sourceNetwork, target.mediaKey,
+                choose = { labels ->
+                    val choice = picker?.select(labels, resumeAtMs)
+                        ?: throw PlaybackFailure("ONLINE_CHOICE", "此页面需要手动选片")
+                    position = choice.positionMs
+                    choice.index
+                },
+                verify = { challenge ->
+                    val config = settings.settings.first()
+                    if (config.proxyMode != ProxyMode.DIRECT || config.dohEnabled) {
+                        throw PlaybackFailure("ONLINE_ROUTE", "验证网页无法使用当前应用代理或 DoH 设置，已停止加载")
+                    }
+                    try {
+                        picker?.verify(challenge) ?: throw IOException()
+                    } catch (_: IOException) {
+                        throw PlaybackFailure("ONLINE_VERIFY", "无法完成网页验证，请检查来源或更新系统 WebView")
+                    }
+                },
+            )
             val ticket = streams.issueOnlineTicket(sourceNetwork, source.host, url, source.hosts)
             pending = ticket
             operation {

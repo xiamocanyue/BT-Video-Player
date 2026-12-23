@@ -44,6 +44,7 @@ import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.ui.player.OnlineSubtitleSheet
 import com.btplayer.app.ui.player.OnlineVideoDialog
+import com.btplayer.app.ui.player.OnlineVerificationDialog
 import com.btplayer.app.ui.player.SubtitleTab
 import com.btplayer.app.ui.player.PlayerScreen
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
@@ -197,6 +198,11 @@ class PlayerActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 accentKey = settings.accentKey,
             ) {
+                val verification by videoPicker.verification.collectAsState()
+                verification?.let {
+                    OnlineVerificationDialog(it, onCancel = ::finish)
+                    return@BtPlayerTheme
+                }
                 val pendingVideo by videoPicker.pending.collectAsState()
                 pendingVideo?.let { OnlineVideoDialog(it, onCancel = ::finish) }
                 subtitleTab?.let { tab ->
