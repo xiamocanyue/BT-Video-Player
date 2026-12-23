@@ -255,7 +255,7 @@ class SubtitleCharsetHelper {
             val skip = if (bom?.first == chosen) bom.second else 0
             return DecodedSubtitle(strict(bytes, chosen, skip).also(::checkText), chosen)
         }
-        utf16WithoutBom(bytes)?.let { return DecodedSubtitle(strict(bytes, it).also(::checkText), it) }
+        decodeUtf16WithoutBom(bytes)?.let { return it }
         val utf8 = decodeOrNull(bytes, Charsets.UTF_8)?.let { DecodedSubtitle(it, Charsets.UTF_8) }
         if (utf8 != null && !looksLikeMixedScripts(utf8.text)) return utf8
 
@@ -341,8 +341,35 @@ class SubtitleCharsetHelper {
         }
     }
 
-    private fun utf16WithoutBom(bytes: ByteArray): Charset? {
-        if (bytes.size < 8 || bytes.size % 2 != 0) return null
+    private fun decodeUtf16WithoutBom(bytes: ByteArray): DecodedSubtitle? {
+        if (bytes.size < 8 || bytes.size % 2 != 0 || 0.toByte() !in bytes) return null
+        val guess = utf16FromPrefix(bytes)
+        // A Chinese comment or long cue can fill the prefix. Even the low bytes of
+        // repeated characters like 一 can look like padding in the opposite order.
+        // Look for aligned MM:SS in the bounded input before trusting byte counts.
+        val timed = utf16ClockOrder(bytes)
+        if (timed != null && timed != guess) {
+            val text = decodeOrNull(bytes, timed)
+            if (text != null && detectFormat(text) != null) return DecodedSubtitle(text, timed)
+        }
+        return guess?.let { DecodedSubtitle(strict(bytes, it).also(::checkText), it) }
+    }
+
+    private fun utf16ClockOrder(bytes: ByteArray): Charset? {
+        fun digit(at: Int, high: Int) = bytes[at + high].toInt() == 0 && bytes[at].toInt() in '0'.code..'9'.code
+        fun clock(colon: Int, high: Int) =
+            digit(colon - 4, high) && digit(colon - 2, high) && digit(colon + 2, high) && digit(colon + 4, high)
+
+        for (i in 4 until bytes.size - 4 step 2) {
+            val a = bytes[i].toInt()
+            val b = bytes[i + 1].toInt()
+            if (a == ':'.code && b == 0 && clock(i, 1)) return Charsets.UTF_16LE
+            if (b == ':'.code && a == 0 && clock(i + 1, -1)) return Charsets.UTF_16BE
+        }
+        return null
+    }
+
+    private fun utf16FromPrefix(bytes: ByteArray): Charset? {
         val length = minOf(bytes.size, 4096)
         var even = 0
         var odd = 0

@@ -233,6 +233,44 @@ class SubtitleCharsetTest {
         assertEquals("ass", helper.detectFormat(ass + "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,对白"))
     }
 
+    fun bomlessUtf16WithLongChineseTextUsesCueByteOrder() = runBlocking {
+        val notes = "音乐歌词翻译测试".repeat(420)
+        val time = "00:00:01,000 --> 00:00:03,000"
+        val samples = mapOf(
+            "ass" to "[Script Info]\n;$notes\n[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,早上好",
+            "vtt" to "WEBVTT\n\nNOTE\n$notes\n\n00:01.000 --> 00:03.000\n早上好",
+            "srt" to "1\n$time\n$notes\n\n2\n00:00:04,000 --> 00:00:05,000\n早上好",
+        )
+        for (cs in listOf(Charsets.UTF_16BE, Charsets.UTF_16LE)) {
+            for ((format, text) in samples) {
+                val bytes = text.toByteArray(cs)
+                val source = helper.readSource(bytes.inputStream(), "test.$format", false)
+                val draft = SubtitleDraft(SubtitleSession(), Uri.EMPTY, source, null, helper)
+                val decoded = draft.decode(SubtitleEncoding.AUTO)
+                assertEquals(cs, decoded.charset)
+                assertEquals(text, decoded.text)
+                assertEquals(format, helper.detectFormat(decoded.text))
+                if (format != "srt") assertEquals("早上好", subtitlePreview(decoded.text))
+                check(source.bytes.contentEquals(bytes))
+            }
+            val misleading = samples.getValue("vtt").replace(notes, "一".repeat(3000))
+            assertEquals(misleading, helper.decode(misleading.toByteArray(cs)))
+        }
+    }
+
+    fun utf16ClockAloneDoesNotValidateDamagedOrUntimedText() {
+        val notes = "音乐歌词翻译测试".repeat(420)
+        for (cs in listOf(Charsets.UTF_16BE, Charsets.UTF_16LE)) {
+            val text = "WEBVTT\n\nNOTE\n$notes\n00:01.000 --> 00:03.000\n注释\n"
+            assertThrows<IOException> { helper.decode(text.toByteArray(cs)) }
+            val valid = text + "\n00:01.000 --> 00:03.000\n早上好"
+            val bytes = valid.toByteArray(cs)
+            assertThrows<IOException> { helper.decode(bytes.copyOf(bytes.size - 1)) }
+            assertThrows<IOException> { helper.decode(bytes, Charsets.UTF_8) }
+            assertThrows<IOException> { helper.decode((valid + "\u0000").toByteArray(cs)) }
+        }
+    }
+
     fun unicodeSubtitlesRespectBomAndStrictDecoding() {
         for (text in listOf("再见！", "簡體 / 繁體", "Ελληνικά", "Beyoncé — Здравствуйте", "こんにちは 🎞")) {
             val srt = cue(text)

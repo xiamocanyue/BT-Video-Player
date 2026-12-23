@@ -726,6 +726,20 @@ class SubtitleServiceTest {
         }
     }
 
+    fun bomlessUtf16DownloadsKeepOriginalBytesAndReuseOffline() = test { api ->
+        val notes = "音乐歌词翻译测试".repeat(420)
+        val text = "WEBVTT\n\nNOTE\n$notes\n\n00:01.000 --> 00:03.000\n早上好\n"
+        for ((index, cs) in listOf(Charsets.UTF_16LE, Charsets.UTF_16BE).withIndex()) {
+            val bytes = text.toByteArray(cs)
+            serveFile { bytes }
+            val candidate = sample.copy(candidateId = cdn('A' + index, "vtt"), format = "vtt")
+            val saved = (api.fetch(candidate, key) as SourceResult.Success).value
+            check(saved.extension == "vtt" && saved.readBytes().contentEquals(bytes))
+            check((api.fetch(candidate, key) as SourceResult.Success).value == saved)
+            check(requests.size == index + 1)
+        }
+    }
+
     fun longSubtitleHeadersSurviveDownloadAndOfflineReuse() = test { api ->
         val text = "WEBVTT\n\nNOTE\n" + "Production note\n".repeat(9_000) +
             "\n00:01.000 --> 00:03.000\n片尾\n"
