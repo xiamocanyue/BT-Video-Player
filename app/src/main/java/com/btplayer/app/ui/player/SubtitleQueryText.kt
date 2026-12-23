@@ -7,6 +7,7 @@ import java.util.Locale
 
 private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rmvb|ts|m2ts|mpg|mpeg)$""")
 private val technicalSuffix = Regex("""(?i)(?:^|[\s_])(?:480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45])(?=\b|_).*""")
+private val hdrSuffix = Regex("""(?i)[\s_]+(?:\[HDR10\+?]|HDR10\+?)$""")
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
 private val installmentLabels = setOf("SEASON", "EPISODE", "EP", "PART", "DISC", "DISK", "CD", "VOL", "VOLUME")
 
@@ -44,6 +45,7 @@ private fun subtitleBase(title: String): String {
     return title.substringAfterLast('/').substringAfterLast('\\').take(512)
         .replace(mediaExtension, "").replace('.', ' ')
         .replace(technicalSuffix, "").trim()
+        .replace(hdrSuffix, "")
 }
 
 internal fun subtitleKeyword(title: String): String {

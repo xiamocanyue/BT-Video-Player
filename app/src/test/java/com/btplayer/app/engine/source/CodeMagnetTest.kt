@@ -18,6 +18,11 @@ class CodeMagnetTest {
     }
 
     fun matchesAllTitleTokensAndMergesHashAliases() {
+        val tagged = MagnetCandidate("", title = "[ABC-123] HDR10+ CD02", code = "HDR-10")
+        check(tagged.matchesWorkCode("ABC-123"))
+        check(!tagged.matchesWorkCode("HDR-10"))
+        check(!tagged.matchesWorkCode("CD-02"))
+        check(tagged.copy(title = "CD-02 HDR10").matchesWorkCode("CD-02"))
         val hash = "ab".repeat(20)
         val candidate = MagnetCandidate("magnet:?xt=urn:btih:$hash", infoHash = hash, title = "XYZ-900 + ABC-123",
             sourceIds = setOf("one/source"), seeders = 5, code = "XYZ-900")

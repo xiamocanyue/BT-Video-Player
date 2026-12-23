@@ -724,6 +724,13 @@ class SubtitleServiceTest {
     }
 
     fun subtitleKeywordKeepsTitlesWithEpisodeAndDiscLabels() {
+        check(subtitleKeyword("Movie.HDR10.mkv") == "Movie")
+        check(subtitleKeyword("Sample_Movie_[HDR10+].1080p.mp4") == "Sample Movie")
+        check(subtitleKeyword("Sample Movie CD02.mkv") == "Sample Movie CD02")
+        check(subtitleKeyword("1pondo-123456_001 [CD02].mkv") == "1PONDO-123456_001")
+        check(subtitleKeyword("abc123.HDR10+.HEVC.mkv") == "ABC-123")
+        check(subtitleKeyword("ABC-123 HDR10 DEF-456.mkv") == "ABC-123 HDR10 DEF-456")
+        check(subtitleKeyword("CD02.mkv") == "CD-02")
         check(subtitleKeyword("Example.Show.Episode.12.1080p.mp4") == "Example Show Episode 12")
         check(subtitleKeyword("示例剧集_EP03_720p.mkv") == "示例剧集 EP03")
         check(subtitleKeyword("/private/Sample.Movie.Part.02.2024.1080p.mkv") == "Sample Movie Part 02 2024")
