@@ -51,6 +51,7 @@ import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
 import com.btplayer.app.engine.bt.PlaybackFileRecoveryTest
 import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
+import com.btplayer.app.engine.bt.VerifiedTargetRateTest
 import com.btplayer.app.engine.bt.ProbeBudgetTest
 import com.btplayer.app.engine.bt.ResumePeersTest
 import com.btplayer.app.engine.bt.previewProgressCountsOnlyTargetBlocksAndVerification
@@ -270,6 +271,10 @@ object EngineJvmChecks {
             ::previewDecoderFailuresRetryOnlyMissingSlots,
             PlaybackPieceWindowTest()::dualTrackSampleBKeepsVideo336AndAudio477WithoutPromotingGap,
             PlaybackPieceWindowTest()::rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll,
+            VerifiedTargetRateTest()::countsEachFinishedTargetOnceAcrossWindowUpdates,
+            VerifiedTargetRateTest()::scanLimitAndPausedNetworkDoNotImplyCompletion,
+            VerifiedTargetRateTest()::previewCompletionsAreIsolatedAndDeduplicatedWithinASample,
+            VerifiedTargetRateTest()::preservesFinalShortPieceAndExcludesAbandonedTargets,
             BandwidthAndDiagnosticsTest()::bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety,
             BandwidthAndDiagnosticsTest()::diagnosticsNeverFabricatePeerAvailabilityAndKeepBackgroundIsolated,
             PiecePoolTest()::recyclesOnlyEvictedMatchingIdleBuffer,
