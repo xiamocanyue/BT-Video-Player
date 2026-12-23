@@ -271,6 +271,8 @@ object EngineJvmChecks {
             SecondarySubtitleTest()::indexedCueRecoveryBoundsLocalReadsAndSkipsStreams,
             SecondarySubtitleTest()::sharedDelayFollowsBothTracksAndResetsToZero,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
+            PlaybackRecoveryTest()::losingPlatformSurfaceReleasesBeforeSavingTheFinalPosition,
+            PlaybackRecoveryTest()::losingPlatformSurfaceKeepsLastProgressIfTheClockIsUnavailable,
             PlaybackRecoveryTest()::seekBufferingKeepsPauseActionUntilActuallyPaused,
             PlaybackRecoveryTest()::streamReopenSkipsMissingSubtitlesAndFindsTheNewTrackId,
             PlaybackRecoveryTest()::streamReopenNeverReusesAMissingExternalSubtitleId,

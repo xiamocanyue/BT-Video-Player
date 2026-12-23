@@ -283,15 +283,30 @@ class MpvPlayerController(
     }
 
     private suspend fun suspendSurfacePlayback() {
+        // MediaPlayer must stop rendering to the lost Surface before any subtitle or history I/O.
+        val platform = backend is PlatformPlaybackBackend
         try {
-            checkpoint()
+            if (!platform) checkpoint()
         } finally {
-            closeBackend()
+            closeBackend(capturePlatformProgress = platform)
             abandonFocus()
             if (media != null && mutableState.value.phase !in setOf(PlaybackPhase.FAILED, PlaybackPhase.ENDED)) {
                 mutableState.value = mutableState.value.copy(phase = PlaybackPhase.PAUSED)
             }
         }
+        if (platform) saveProgress(force = true)
+    }
+
+    private fun rememberPlatformProgress(progress: BackendSnapshot) {
+        val item = media ?: return
+        item.position = progress.positionMs
+        item.duration = progress.durationMs ?: item.duration
+        val state = mutableState.value
+        mutableState.value = state.copy(
+            positionMs = item.position,
+            durationMs = item.duration,
+            phase = if (progress.ended) PlaybackPhase.ENDED else state.phase,
+        )
     }
 
     override suspend fun setPaused(paused: Boolean) = operation {
@@ -1488,7 +1503,7 @@ class MpvPlayerController(
         saveProgress(force = true)
     }
 
-    private suspend fun closeBackend(cancelMonitor: Boolean = true) {
+    private suspend fun closeBackend(cancelMonitor: Boolean = true, capturePlatformProgress: Boolean = false) {
         if (cancelMonitor) {
             val previousMonitor = monitor
             monitor = null
@@ -1507,7 +1522,11 @@ class MpvPlayerController(
             } catch (_: IOException) {
                 DiagnosticLog.i("BtRange", "Ticket already revoked on backend close")
             } finally {
-                previous?.close()
+                if (capturePlatformProgress && previous is PlatformPlaybackBackend) {
+                    previous.closeWithProgress()?.let(::rememberPlatformProgress)
+                } else {
+                    previous?.close()
+                }
             }
         }
         mutableTracks.value = emptyList()

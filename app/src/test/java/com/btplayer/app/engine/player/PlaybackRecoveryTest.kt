@@ -8,6 +8,33 @@ import java.io.IOException
 class PlaybackRecoveryTest {
     private val opening = BackendSnapshot(0L, null, false, false, false, false)
 
+    fun losingPlatformSurfaceReleasesBeforeSavingTheFinalPosition() {
+        val ready = opening.copy(loaded = true, positionMs = 32_100L, durationMs = 90_000L)
+        for (snapshot in listOf(ready, ready.copy(ended = true, positionMs = 90_000L))) {
+            val calls = mutableListOf<String>()
+            val final = finalPlatformSnapshot(
+                read = {
+                    calls += "clock"
+                    snapshot
+                },
+                release = { calls += "release" },
+            )
+            check(final == snapshot)
+            check(calls == listOf("clock", "release"))
+        }
+    }
+
+    fun losingPlatformSurfaceKeepsLastProgressIfTheClockIsUnavailable() {
+        for (snapshot in listOf(opening, opening.copy(loaded = true, failed = true), null)) {
+            var releases = 0
+            val final = finalPlatformSnapshot(
+                read = { snapshot ?: throw IllegalStateException("decoder already stopped") },
+                release = { releases++ },
+            )
+            check(final == null && releases == 1)
+        }
+    }
+
     fun seekBufferingKeepsPauseActionUntilActuallyPaused() {
         val playing = opening.copy(loaded = true, positionMs = 10_000L)
         fun phase(snapshot: BackendSnapshot, user: Boolean = false, focus: Boolean = false, waiting: Boolean = false) =
