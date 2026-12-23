@@ -734,6 +734,8 @@ class SubtitleServiceTest {
     }
 
     fun subtitleKeywordKeepsMultipartCodesDistinct() {
+        check(subtitleKeyword("1pondo-123456 - 001.mkv") == "1PONDO-123456_001")
+        check(subtitleKeyword("1pondo-123456_ 002.1080p.mp4") == "1PONDO-123456_002")
         check(subtitleKeyword("[1pondo-123456_001_1080p].mp4") == "1PONDO-123456_001")
         check(subtitleKeyword("1PONDO-123456_002.mkv") == "1PONDO-123456_002")
         check(subtitleKeyword("1PONDO-123456-002.mkv") == "1PONDO-123456_002")
