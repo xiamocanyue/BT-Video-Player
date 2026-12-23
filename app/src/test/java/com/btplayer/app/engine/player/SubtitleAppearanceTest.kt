@@ -67,6 +67,48 @@ class SubtitleAppearanceTest {
         }
     }
 
+    fun mpvCaptionsStayRelativeToVideoAcrossRotationAndControls() {
+        val appearance = SubtitleAppearance(position = SubtitlePosition.RAISED)
+        fun checkPosition(height: Int, controls: Int, expected: String) {
+            val options = appearance.renderStyle(height, controls).mpvStyleOptions()
+            assertEquals("no", options["sub-use-margins"])
+            assertEquals("no", options["sub-scale-with-window"])
+            assertEquals(expected, options["sub-pos"])
+        }
+        checkPosition(1184, 0, "85")
+        checkPosition(720, 216, "70")
+        checkPosition(720, 0, "85")
+        checkPosition(1184, 0, "85")
+    }
+
+    fun letterboxingOnlyMovesCaptionsForControlsInsideThePicture() {
+        val portrait = MpvSubtitleArea(1184, 389, 390)
+        for (preset in SubtitlePosition.entries) {
+            val style = SubtitleAppearance(position = preset).renderStyle(1184, 216)
+            assertEquals(preset.percent.toString(), style.mpvStyleOptions(portrait)["sub-pos"])
+        }
+        assertEquals(15, portrait.secondary(31))
+        val wide = MpvSubtitleArea(720, 27, 27)
+        val controls = SubtitleAppearance().renderStyle(720, 216)
+        assertEquals(71, wide.primary(controls))
+        assertEquals(41, wide.secondary(42))
+        assertEquals(100, wide.primary(SubtitleAppearance().renderStyle()))
+        assertEquals(15, wide.secondary(SECONDARY_POSITION))
+        assertEquals(70, wide.primary(SubtitleAppearance(position = SubtitlePosition.HIGH).renderStyle(720, 216)))
+        assertEquals(85, portrait.primary(SubtitleAppearance(position = SubtitlePosition.RAISED).renderStyle(1184, 216)))
+    }
+
+    fun croppedOrUnknownPictureKeepsTheSurfaceLimits() {
+        val style = SubtitleAppearance().renderStyle(720, 216)
+        for (area in listOf(
+            MpvSubtitleArea(720, 0, 0), MpvSubtitleArea(720, -60, -60),
+            MpvSubtitleArea(0, 0, 0), MpvSubtitleArea(720, 370, 350), MpvSubtitleArea(720, -1, 27),
+        )) {
+            assertEquals(70, area.primary(style))
+            assertEquals(42, area.secondary(42))
+        }
+    }
+
     fun mpvStylesAreReversibleWithoutOverridingAss() {
         val preset = SubtitleAppearance(SubtitleColor.YELLOW, SubtitlePosition.RAISED, true).renderStyle().mpvStyleOptions()
         assertEquals("#ffdf70", preset["sub-color"])

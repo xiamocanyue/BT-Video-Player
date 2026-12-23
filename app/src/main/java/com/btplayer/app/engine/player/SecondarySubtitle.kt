@@ -15,7 +15,7 @@ internal data class SecondarySubtitle(val id: Long, val file: File?) {
     }
 }
 
-// mpv places the bottom of the secondary text at this percentage of the surface.
+// mpv places the bottom of the secondary text at this percentage of the video area.
 // Reserve two lines below the toolbar, keeping the lower half for the primary track.
 internal const val SECONDARY_POSITION = 15
 

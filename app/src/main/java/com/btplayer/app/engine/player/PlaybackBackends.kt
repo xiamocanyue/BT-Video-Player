@@ -57,10 +57,33 @@ internal interface PlaybackBackend {
     suspend fun close()
 }
 
+// Compose reports the space occupied by controls as a percentage of the entire
+// surface. With sub-use-margins=no, mpv expects positions within the picture.
+internal data class MpvSubtitleArea(val height: Int, val top: Int, val bottom: Int) {
+    private val picture = height.toLong() - top - bottom
+
+    private fun overlap(percent: Int, margin: Int): Int {
+        if (height <= 0 || top < 0 || bottom < 0 || picture <= 0) return percent
+        val covered = (percent.toLong() * height - 100L * margin).coerceAtLeast(0L)
+        return ((covered + picture - 1) / picture).coerceAtMost(percent.toLong()).toInt()
+    }
+
+    fun primary(style: SubtitleRenderStyle): Int = minOf(
+        style.preferredPositionPercent, 100 - overlap(100 - style.positionPercent, bottom),
+    )
+
+    fun secondary(position: Int): Int =
+        SECONDARY_POSITION + overlap(position - SECONDARY_POSITION, top)
+}
+
 // Keep native ASS styling and font selection intact. These are defaults for plain text subtitles.
-internal fun SubtitleRenderStyle.mpvStyleOptions() = mapOf(
+internal fun SubtitleRenderStyle.mpvStyleOptions(area: MpvSubtitleArea? = null) = mapOf(
     "sub-color" to "#" + color.argb.toString(16).takeLast(6),
-    "sub-pos" to positionPercent.toString(),
+    // Let mpv track the displayed video rectangle through rotation, including the second track.
+    // Scaling against the entire window also enlarges the text margins in portrait.
+    "sub-use-margins" to "no",
+    "sub-scale-with-window" to "no",
+    "sub-pos" to (area?.primary(this) ?: positionPercent).toString(),
     "sub-border-style" to if (darkBackground) "background-box" else "outline-and-shadow",
     "sub-back-color" to "#B8000000",
     "sub-shadow-offset" to if (darkBackground) "5" else "0",
@@ -78,6 +101,9 @@ internal class MpvBackend private constructor(
     private var seekingBeforeLoad = position
     private var paused = true
     private var redrawAfterResize = false
+    private var subtitleArea: MpvSubtitleArea? = null
+    private var measuredAspect: AspectMode? = null
+    private var secondaryPosition = SECONDARY_POSITION
     private var failed = false
     private var nativeError: Int? = null
     private var ended = false
@@ -122,6 +148,7 @@ internal class MpvBackend private constructor(
                 8 -> {
                     if (replacing?.started == false) continue
                     loaded = true
+                    measuredAspect = null
                     DiagnosticLog.i("BtMpv", "File loaded")
                     // A long cue can fill the time buffer before other simultaneous cues arrive.
                     // Keep the existing byte cap and only extend read-ahead for embedded subtitles.
@@ -139,6 +166,7 @@ internal class MpvBackend private constructor(
                     seekingBeforeLoad = 0L
                     setting("pause", if (paused) "yes" else "no")
                 }
+                17 -> measuredAspect = null // MPV_EVENT_VIDEO_RECONFIG
                 20 -> seekInProgress = true
                 21 -> {
                     if (replacing != null && !loaded) continue
@@ -153,6 +181,7 @@ internal class MpvBackend private constructor(
             DiagnosticLog.i("BtMpv", "Playback options speed=${options.speed} actualSpeed=$actual aspect=${options.aspect}")
         }
         if (replacement == null && !seekInProgress) position = readTime("time-pos") ?: position
+        if (loaded && measuredAspect != requestedOptions.aspect) refreshSubtitleArea()
         val (audioId, audioOrdinal, audioConfirmed) = if (loaded) readSelectedAudioTrack() else Triple(null, 0, false)
         BackendSnapshot(
             position, readTime("duration"), loaded,
@@ -255,9 +284,26 @@ internal class MpvBackend private constructor(
         if (loaded) applySubtitleAppearance(previous)
     }
 
-    private fun applySubtitleAppearance(previous: SubtitleRenderStyle? = null) {
-        val applied = previous?.mpvStyleOptions()
-        for ((option, value) in subtitleAppearance.mpvStyleOptions()) {
+    private fun refreshSubtitleArea() {
+        measuredAspect = requestedOptions.aspect
+        fun dimension(key: String) = bridge.get(handle, "osd-dimensions/$key")?.toIntOrNull() ?: -1
+        val next = MpvSubtitleArea(dimension("h"), dimension("mt"), dimension("mb"))
+        val previous = subtitleArea
+        if (next == previous) return
+        subtitleArea = next
+        applySubtitleAppearance(subtitleAppearance, previous)
+        val position = next.secondary(secondaryPosition)
+        if (secondary != null && position != (previous?.secondary(secondaryPosition) ?: secondaryPosition)) {
+            bridge.set(handle, "secondary-sub-pos", position.toString())
+        }
+    }
+
+    private fun applySubtitleAppearance(
+        previous: SubtitleRenderStyle? = null,
+        previousArea: MpvSubtitleArea? = subtitleArea,
+    ) {
+        val applied = previous?.mpvStyleOptions(previousArea)
+        for ((option, value) in subtitleAppearance.mpvStyleOptions(subtitleArea)) {
             if (applied?.get(option) == value) continue
             // An unsupported visual option must not interrupt decoding or the other style options.
             if (bridge.set(handle, option, value) < 0) DiagnosticLog.w("BtMpv", "Unsupported subtitle style $option")
@@ -320,7 +366,11 @@ internal class MpvBackend private constructor(
         private set
 
     suspend fun positionSecondary(percent: Int) = withContext(Dispatchers.IO) {
-        if (secondary != null) setting("secondary-sub-pos", percent.toString())
+        val next = subtitleArea?.secondary(percent) ?: percent
+        if (secondary != null && next != (subtitleArea?.secondary(secondaryPosition) ?: secondaryPosition)) {
+            setting("secondary-sub-pos", next.toString())
+        }
+        secondaryPosition = percent
     }
 
     suspend fun selectSecondary(id: Long?, position: Int) = withContext(Dispatchers.IO) {
@@ -333,7 +383,8 @@ internal class MpvBackend private constructor(
             SecondarySubtitle(id, file)
         }
         if (id != null) {
-            setting("secondary-sub-pos", position.toString())
+            secondaryPosition = position
+            setting("secondary-sub-pos", (subtitleArea?.secondary(position) ?: position).toString())
             // A delay can already be active before the user picks a second track.
             applySubtitleDelay(requestedOptions.delayMs, includeSecondary = true, ::setting)
         }
@@ -355,6 +406,7 @@ internal class MpvBackend private constructor(
 
     suspend fun resizeSurface(width: Int, height: Int) = withContext(Dispatchers.IO) {
         bridge.set(handle, "android-surface-size", "${width}x$height")
+        measuredAspect = null
         redrawAfterResize = paused && loaded
     }
 
