@@ -15,6 +15,9 @@ class BrowserLinksTest {
         val link = checkNotNull(browserLink("$magnet&dn=Original", "Magnet", "Other Name\n700MiB"))
         check(link.link == magnet && link.title == "Original" && link.sizeHint == "700MiB")
         check(browserLink(magnet, "磁力链接", "Example\n800 MB")?.title == "Example")
+        check(browserLink("$magnet&dn=%E4%B8", "下载", "网页片名")?.title == "网页片名")
+        check(browserLink("$magnet&dn=%E2%80%8B")?.title == "磁力链接")
+        check(browserLink("$magnet&dn=%FF&dn=Second", "网页片名")?.title == "Second")
     }
 
     fun snifferDropsAmbiguousSizesAndUnsafeLabels() {

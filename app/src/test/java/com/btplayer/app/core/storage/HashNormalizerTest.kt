@@ -11,6 +11,17 @@ class HashNormalizerTest {
         check(runCatching { parse("dn=unfinished%", "xt=urn:btih:broken") }.isFailure)
     }
 
+    fun skipsUnreadableNamesAndKeepsTheFirstUsableOne() {
+        for (name in listOf("%E4%B8", "%FF", "%00", "bad%0Aname", "%E2%80%8B+%EF%BB%BF")) {
+            val result = parse("dn=$name", "tr=https%3A%2F%2Ftracker.example%2Fa")
+            assertEquals(null, result.displayName)
+            assertEquals(MAGNET, result.shortMagnet)
+            assertEquals(listOf("https://tracker.example/a"), result.trackers)
+            assertEquals("中文 + 🎬", parse("dn=$name", "dn=中文+%2B+%F0%9F%8E%AC", "dn=other").displayName)
+        }
+        assertEquals("👩‍💻", parse("dn=👩‍💻").displayName)
+    }
+
     fun decodesAndDeduplicatesHttpWebSeeds() {
         val parsed = parse(
             "ws=https%3A%2F%2Fcdn.example%2Fmovie%2520name%3Fa%3D1%26b%3Da%2Bb",

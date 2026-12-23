@@ -13,6 +13,14 @@ class MagnetTextTest {
         assertEquals(listOf("magnet:?xt=urn:btih:$hash", "magnet:?xt=urn:btih:$second"), rows.map { it.uri })
     }
 
+    fun unreadableNamesFallBackToPastedTitlesWithoutChangingLinks() {
+        val link = "magnet:?xt=urn:btih:" + "ab".repeat(20) + "&dn=%E4%B8&tr=https%3A%2F%2Ftracker.example%2Fa"
+        val row = extractMagnetInputs("混排片名： $link").single()
+        assertEquals("混排片名", row.temporaryTitle)
+        assertEquals(link, row.uri)
+        assertEquals(null, extractMagnetInputs(link).single().temporaryTitle)
+    }
+
     fun keepsOriginalMagnetOptionsAndAcceptsV2Topics() {
         val v2 = "c".repeat(64)
         val hash = "d".repeat(40)
