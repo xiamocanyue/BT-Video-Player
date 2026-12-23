@@ -1,5 +1,6 @@
 package com.btplayer.app.engine.bt
 
+import com.btplayer.app.core.model.PieceTrackRole
 import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.engine.assertEquals
 import kotlinx.coroutines.Job
@@ -43,7 +44,7 @@ class PlaybackBlockRetryTest {
         check(sample(29, 116, 10))
     }
 
-    fun onlyASecondStallAfterRealProgressCanSuspendPrefetch() {
+    fun multipleDeadlinesRequireASecondStallAfterRealProgress() {
         fun secondAttempt(initial: Int, after: Int): Boolean {
             val retry = PlaybackBlockRetry()
             for (s in 0L..14L) {
@@ -144,7 +145,8 @@ class PlaybackBlockRetryTest {
                 }, nowNs = second * SECOND_NS)
             }
             fun begin(second: Long) {
-                check(scheduler.beginTailRecovery(read, second * SECOND_NS))
+                check(!scheduler.beginTailRecovery(read, second * SECOND_NS, stalledTail = false))
+                check(scheduler.beginTailRecovery(read, second * SECOND_NS, stalledTail = true))
                 apply(second)
                 assertEquals(mapOf(2 to 0), deadlines)
                 assertEquals(listOf(2), priorities.indices.filter { priorities[it] != Priority.IGNORE })
@@ -187,6 +189,55 @@ class PlaybackBlockRetryTest {
             scheduler.hintPlayback(ref.id, 6, 1, indexedKeyframe = true)
             apply(18)
             check(scheduler.tailPiece == null && deadlines[6] == 0 && 2 !in deadlines)
+        }
+    }
+
+    fun singleDeadlineStallCanRecoverWithoutDiscardingPlaybackDemand() {
+        val size = 8 * 1024 * 1024
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 9, listOf(0..0, 9..9))
+            scheduler.updatePlaybackPlan(ref.id, DualTrackPlan(
+                0, 1, 0,
+                videoPieces = listOf(
+                    TrackPieceNeed(2, PieceTrackRole.VIDEO, 0, true),
+                    TrackPieceNeed(3, PieceTrackRole.VIDEO, 15_000, false),
+                ),
+                audioPieces = listOf(TrackPieceNeed(2, PieceTrackRole.AUDIO, 0, true)),
+            ))
+            val read = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, 2L * size, 1).also {
+                it.key = PieceKey("fixture", 1, 2)
+                scheduler.demand(it, size, false)
+            }
+            val deadlines = mutableMapOf<Int, Int>()
+            var priorities = emptySet<Int>()
+            fun apply(second: Long) {
+                scheduler.apply(true, false, { false }, { _, pieces, _ -> priorities = pieces.toSet() },
+                    { piece, delay ->
+                        if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay
+                    }, nowNs = second * SECOND_NS)
+            }
+            apply(0)
+            assertEquals(mapOf(2 to 0), deadlines)
+            val initial = priorities
+            check(3 in initial && 9 in initial)
+            check(scheduler.canRetryPlayback(read))
+            check(!scheduler.retryPlaybackBlocks(read, { false }, { error("sole deadline cleared") },
+                { _, _ -> error("sole deadline requeued") }))
+            check(scheduler.beginTailRecovery(read, 6 * SECOND_NS, stalledTail = false))
+            apply(6)
+            check(!scheduler.canRetryPlayback(read))
+            assertEquals(setOf(2), priorities)
+            assertEquals(mapOf(2 to 0), deadlines)
+            apply(13)
+            check(scheduler.tailPiece == null)
+            assertEquals(initial, priorities)
+            check(scheduler.beginTailRecovery(read, 17 * SECOND_NS, stalledTail = false))
+            scheduler.openPlayback(99L, 0, 9, emptyList())
+            apply(18)
+            check(scheduler.tailPiece == null && !scheduler.canRetryPlayback(read))
+            assertEquals(initial, priorities)
+            assertEquals(mapOf(2 to 0), deadlines)
         }
     }
 

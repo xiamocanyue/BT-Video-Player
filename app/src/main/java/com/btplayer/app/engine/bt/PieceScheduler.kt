@@ -273,7 +273,10 @@ internal class PieceScheduler(private val pieceLength: Int) {
     private var tailUntilNs = 0L
     val tailPiece: Int? get() = tailRead?.key?.index
 
-    fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long): Boolean {
+    fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long, stalledTail: Boolean): Boolean {
+        // A sole deadline has no other timed piece to reinstall first. Otherwise keep
+        // prefetch running unless a second stall is down to the tail.
+        if (active.size > 1 && !stalledTail) return false
         if (!canRetryPlayback(waiter) || playbackWindows.size != 1 ||
             active.any { (index, delay) -> delay == 0 && index != waiter.key.index }
         ) return false
@@ -291,9 +294,9 @@ internal class PieceScheduler(private val pieceLength: Int) {
         playbackWindows[waiter.ref.probeBudgetId]?.generation == waiter.seekGeneration
 
     fun canRetryPlayback(waiter: PieceWaiter): Boolean {
-        if (!livePlaybackRead(waiter)) return false
+        if (tailRead != null || !livePlaybackRead(waiter)) return false
         val piece = waiter.key.index
-        return active[piece] == 0 && active.size > 1 &&
+        return active[piece] == 0 && (active.size > 1 || playbackWindows.size == 1) &&
             demands.none { !it.result.isCompleted && it.key.index != piece && it.key.index in active }
     }
 

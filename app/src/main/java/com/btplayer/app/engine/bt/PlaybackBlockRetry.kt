@@ -40,7 +40,7 @@ internal class PlaybackBlockRetry {
             nowNs - slowSinceNs < 3 * SECOND_NS || attempts >= 2 ||
             lastRetryNs?.let { nowNs - it < 8 * SECOND_NS } == true
         ) return false
-        // Only interrupt prefetch if the first retry beat the slow rate but left a stalled tail.
+        // With multiple deadlines, only interrupt prefetch after a productive retry stalls near the end.
         retryTailOnly = attempts == 1 && total - received <= total / 4 &&
             (received - blocksAtRetry).toLong() * SECOND_NS > SLOW_BLOCKS_PER_SECOND * (nowNs - checkNotNull(lastRetryNs))
         blocksAtRetry = received

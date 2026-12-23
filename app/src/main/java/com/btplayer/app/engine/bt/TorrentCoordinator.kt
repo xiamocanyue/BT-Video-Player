@@ -3090,8 +3090,8 @@ class TorrentCoordinator internal constructor(
             )
         ) return
         val handle = task.handle
-        if (task.playbackBlockRetry.retryTailOnly && !handle.havePiece(blocked) &&
-            scheduler.beginTailRecovery(reader, nowNs)
+        if (!handle.havePiece(blocked) &&
+            scheduler.beginTailRecovery(reader, nowNs, stalledTail = task.playbackBlockRetry.retryTailOnly)
         ) {
             applyWindow(task, false)
             DiagnosticLog.i("BtTorrent", "Prioritized playback tail piece=$blocked received=$received/$total " +
