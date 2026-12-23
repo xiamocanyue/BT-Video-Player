@@ -185,8 +185,9 @@ class TorrentCoordinator internal constructor(
     private val stopped = mutableSetOf<String>()
     private val errors = mutableMapOf<String, EngineError>()
     private val storageBlocks = mutableSetOf<String>()
-    private val mutableCards = MutableStateFlow<List<TorrentCardUiModel>>(emptyList())
-    override val cards: StateFlow<List<TorrentCardUiModel>> = mutableCards
+    // All state used by the first observer callback must exist before init launches the mailbox.
+    private val cardState = TorrentCardState()
+    override val cards: StateFlow<List<TorrentCardUiModel>> = cardState.cards
     private val mutableDiagnostics = MutableStateFlow(TorrentEngineDiagnostics())
     override val engineDiagnostics: StateFlow<TorrentEngineDiagnostics> = mutableDiagnostics
     private val mutableDownload = MutableStateFlow(DownloadActivity())
@@ -1390,13 +1391,13 @@ class TorrentCoordinator internal constructor(
         }
         // V7-34 A1: only records with a selected file belong to the download list and get a native handle.
         for (record in records.filter { it.lifecycle == TorrentLifecycle.READY }) {
-            if (repo.files(record.torrentId).any { it.selectedForDownload }) downloadListIds.add(record.torrentId)
+            if (repo.files(record.torrentId).any { it.selectedForDownload }) cardState.rememberSelection(record.torrentId)
         }
         purgeStaleParseOnlyRecords()
         ensureSession()
         for (record in records) {
             if (record.retention == RetentionIntent.PINNED && record.lifecycle == TorrentLifecycle.READY &&
-                record.torrentId in downloadListIds
+                cardState.hasSelection(record.torrentId)
             ) {
                 try {
                     val task = readyTask(record.torrentId)
@@ -1424,7 +1425,7 @@ class TorrentCoordinator internal constructor(
         val cutoff = time() - PARSE_ONLY_RETENTION_DAYS * 24L * 60L * 60L * 1000L
         for (record in records.toList()) {
             val id = record.torrentId
-            if (id in downloadListIds || record.forgetRequested ||
+            if (cardState.hasSelection(id) || record.forgetRequested ||
                 record.lifecycle == TorrentLifecycle.DELETED || record.lifecycle == TorrentLifecycle.DELETING ||
                 maxOf(record.updatedAt, record.lastAccessAt) > cutoff ||
                 tasks.containsKey(id) || cleanup.containsKey(id) || refs.values.any { it.ref.file.torrentId == id }
@@ -3348,10 +3349,8 @@ class TorrentCoordinator internal constructor(
     )
 
     private fun publishCards() {
-        // V7-34 A1: a task with a selected file joins the download list; ids of vanished records are dropped.
-        for (task in tasks.values) if (task.selected.isNotEmpty()) downloadListIds.add(task.record.torrentId)
-        downloadListIds.retainAll(records.mapTo(hashSetOf()) { it.torrentId })
-        mutableCards.value = records.map { record ->
+        for (task in tasks.values) if (task.selected.isNotEmpty()) cardState.rememberSelection(task.record.torrentId)
+        val nextCards = records.map { record ->
             val task = tasks[record.torrentId]
             val current = task?.record ?: record
             val status = task?.status
@@ -3368,14 +3367,15 @@ class TorrentCoordinator internal constructor(
                 downloadingForPlaybackWhilePaused = current.userRunIntent == UserRunIntent.PAUSE &&
                     task?.scheduler?.hasPlaybackSession == true && task.scheduler?.hasMissingDemand == true &&
                     blockReason(current.torrentId) == null,
-                inDownloadList = current.torrentId in downloadListIds ||
+                inDownloadList = cardState.hasSelection(current.torrentId) ||
                     (current.lifecycle == TorrentLifecycle.DELETED && !current.forgetRequested),
             )
         }
+        cardState.publish(nextCards)
         val requested = tasks.values.filter {
             !it.deleteRequested && !it.removalPosted && it.record.retention == RetentionIntent.PINNED &&
                 it.record.userRunIntent == UserRunIntent.RUN && !it.downloadFinished() &&
-                (it.selected.isNotEmpty() || it.resumeAfterMetadata && it.record.torrentId in downloadListIds &&
+                (it.selected.isNotEmpty() || it.resumeAfterMetadata && cardState.hasSelection(it.record.torrentId) &&
                     it.parse.state.value is TorrentParseState.Resolving)
         }
         val downloading = requested.filter { blockReason(it.record.torrentId) == null }
@@ -3462,8 +3462,6 @@ class TorrentCoordinator internal constructor(
     private data class TimedPieceWait(val report: PieceWaitReport, val recordedNs: Long) {
         fun at(nowNs: Long) = report.copy(waitedMs = report.waitedMs + (nowNs - recordedNs).coerceAtLeast(0) / 1_000_000)
     }
-    /** V7-34 A1: records that belong to the download list. Grow-only until the record itself is gone. */
-    private val downloadListIds = mutableSetOf<String>()
 
     private class CachedRangeWatch {
         val collectors = mutableSetOf<Long>()
