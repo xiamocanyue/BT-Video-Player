@@ -38,7 +38,7 @@ internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
         }
         val range = if ("-->" in line) timing.matchEntire(line) else null
         if (range != null) {
-            timed = increasing(range.groupValues[1], range.groupValues[2])
+            timed = if (webVtt) increasing(range.groupValues[1], range.groupValues[2]) else increasingSrt(line)
         } else if (timed) return true
     }
     return false
