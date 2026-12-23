@@ -13,8 +13,24 @@ internal const val MAX_RESUME_PEERS = 8
 internal const val RESUME_PEER_TTL_MS = 30 * 60 * 1000L
 
 internal fun canRestorePeers(isPrivate: Boolean?, intent: UserRunIntent, savedAt: Long, now: Long) =
-    isPrivate == false && intent == UserRunIntent.RUN && savedAt in 1..now &&
-        now - savedAt < RESUME_PEER_TTL_MS
+    isPrivate == false && intent == UserRunIntent.RUN && isRecentSample(savedAt, now)
+
+private fun isRecentSample(savedAt: Long, now: Long) =
+    savedAt in 1..now && now - savedAt < RESUME_PEER_TTL_MS
+
+internal class ResumePeerSample<T>(val peers: List<T>, val sampledAtMs: Long)
+
+// No connections yet (null) says nothing about the previous sample. An observed but
+// rejected set (empty) must replace it, even if the previous sample is still recent.
+internal fun <T> nextPeerSample(
+    previous: ResumePeerSample<T>?,
+    observed: List<T>?,
+    now: Long,
+): ResumePeerSample<T>? = when {
+    observed == null -> previous?.takeIf { isRecentSample(it.sampledAtMs, now) }
+    observed.isEmpty() || now <= 0L -> null
+    else -> ResumePeerSample(observed.take(MAX_RESUME_PEERS), now)
+}
 
 internal fun eligiblePeer(address: InetAddress, port: Int) =
     port in 1024..65535 && isPublicAddress(address)
@@ -27,14 +43,15 @@ private fun TcpEndpoint.usable() = eligiblePeer(InetAddress.getByName(address().
 
 internal fun AddTorrentParams.recentPeers(): List<TcpEndpoint> {
     if (swig().peers.size !in 1..MAX_RESUME_PEERS) return emptyList()
-    return peers().filter { it.usable() }
+    // peers() borrows entries from the native params vector, which addTask replaces.
+    return peers().filter { it.usable() }.map { it.clone() }
 }
 
-internal fun TorrentHandle.sampleResumePeers(): List<TcpEndpoint> {
+internal fun TorrentHandle.sampleResumePeers(): List<TcpEndpoint>? {
     val peers = peer_info_vector()
     return try {
         swig().get_peer_info(peers)
-        peers.preferredEndpoints()
+        if (peers.isEmpty()) null else peers.preferredEndpoints()
     } finally {
         peers.delete()
     }

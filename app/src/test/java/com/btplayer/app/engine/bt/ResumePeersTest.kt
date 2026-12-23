@@ -36,6 +36,27 @@ class ResumePeersTest {
         check(!hasUsefulPayload(total, speed, 0, 1))
     }
 
+    fun offlineSnapshotsDoNotExtendPeerLifetime() {
+        val start = 8_000_000L
+        val original = ResumePeerSample(listOf(11, 12), start)
+        val first = nextPeerSample(original, null, start + 1)
+        val last = nextPeerSample(first, null, start + RESUME_PEER_TTL_MS - 1)
+        check(last?.peers == listOf(11, 12) && last.sampledAtMs == start)
+        check(nextPeerSample(last, null, start + RESUME_PEER_TTL_MS) == null)
+        check(nextPeerSample(original, null, start - 1) == null)
+        check(nextPeerSample<Int>(null, null, start) == null)
+    }
+
+    fun liveSamplesReplaceOrRejectCachedPeers() {
+        val original = ResumePeerSample(listOf(11, 12), 1L)
+        val observed = (20..40).toList()
+        val fresh = checkNotNull(nextPeerSample(original, observed, 100L))
+        check(fresh.peers == observed.take(MAX_RESUME_PEERS) && fresh.sampledAtMs == 100L)
+        check(nextPeerSample(fresh, null, 101L) === fresh)
+        check(nextPeerSample(fresh, emptyList(), 101L) == null)
+        check(nextPeerSample(fresh, observed, 0L) == null)
+    }
+
     fun peerTimestampIsBoundToProgressAndBackup() = runBlocking {
         val dir = Files.createTempDirectory("resume-peers").toFile()
         try {

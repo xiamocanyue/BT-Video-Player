@@ -303,6 +303,8 @@ object EngineJvmChecks {
             ProbeBudgetTest()::probeAllowsLocatedIndexButBoundsOtherReads,
             ResumePeersTest()::onlyRecentPublicDownloadsRestorePeers,
             ResumePeersTest()::resumeRequiresSustainedPayloadWithoutFailures,
+            ResumePeersTest()::offlineSnapshotsDoNotExtendPeerLifetime,
+            ResumePeersTest()::liveSamplesReplaceOrRejectCachedPeers,
             ResumePeersTest()::peerTimestampIsBoundToProgressAndBackup,
             ProbeBudgetTest()::headAndTailPiecesDoNotConsumeTheSamplingBudget,
             PreviewBlockCacheTest()::alignsReadsAndServesNearbyDecoderReadsFromCache,
