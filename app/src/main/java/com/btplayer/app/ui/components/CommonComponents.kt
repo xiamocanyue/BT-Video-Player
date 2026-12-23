@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,18 +78,20 @@ fun FilterChipPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     badgeCount: Int? = null,
+    maxLines: Int = 1,
 ) {
     val palette = LocalBtPalette.current
     val bg = if (selected) palette.inkPrimary else palette.cardSurface
     val fg = if (selected) palette.windowBg else palette.inkSecondary
     val border = if (selected) palette.inkPrimary else palette.hairline
+    val shape = RoundedCornerShape(16.dp)
 
     Row(
         modifier = modifier
-            .height(32.dp)
-            .clip(CircleShape)
+            .heightIn(min = 32.dp)
+            .clip(shape)
             .background(bg)
-            .border(1.dp, border, CircleShape)
+            .border(1.dp, border, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -99,7 +102,8 @@ fun FilterChipPill(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             color = fg,
-            maxLines = 1,
+            maxLines = maxLines,
+            overflow = if (maxLines > 1) TextOverflow.Ellipsis else TextOverflow.Clip,
         )
         if (badgeCount != null && badgeCount > 0) {
             Text(
@@ -386,7 +390,7 @@ fun CompactPillButton(
     val fg = if (primary) palette.onAccent else palette.inkPrimary
     Row(
         modifier = modifier
-            .height(34.dp)
+            .heightIn(min = 34.dp)
             .clip(CircleShape)
             .background(bg)
             .border(1.dp, if (primary) palette.accent else palette.hairline, CircleShape)

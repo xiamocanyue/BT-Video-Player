@@ -29,3 +29,15 @@ internal fun subtitleLabelsDisambiguateLanguageAndMissingMetadata() {
     assertEquals(listOf("1 · en", "2 · en", "轨道 3", "轨道 4", "zh-Hant"), tracks.map { labels.getValue(it.trackId) })
     check(subtitleTrackLabels(emptyList()).isEmpty())
 }
+
+internal fun compactTrackLabelsKeepSuffixAndDistinguishCollisions() {
+    val tracks = listOf(
+        SubtitleTrackInfo(1L, "1234567🎞-long-original-A-episode.chs.srt", isExternal = true),
+        SubtitleTrackInfo(2L, "1234567🎞-long-original-B-episode.chs.srt", isExternal = true),
+        SubtitleTrackInfo(3L, "简体\n中文"),
+    )
+    val labels = subtitleTrackLabels(tracks)
+    assertEquals("1 · 1234567🎞…ode.chs.srt", labels[1L])
+    assertEquals("2 · 1234567🎞…ode.chs.srt", labels[2L])
+    assertEquals("简体 中文", labels[3L])
+}

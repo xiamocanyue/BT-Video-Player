@@ -69,6 +69,12 @@ import com.btplayer.app.engine.player.samplingKeepsBothAxesStrictlyMonotonic
 import com.btplayer.app.engine.player.snapSegmentsTrimPieceAndUseKeyframe
 import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
+import com.btplayer.app.ui.player.compactTrackLabelsKeepSuffixAndDistinguishCollisions
+import com.btplayer.app.ui.player.playerControlsWrapBeforeClippingSpeed
+import com.btplayer.app.engine.player.quickSubtitleToggleRestoresThePrimaryOrOpensThePicker
+import com.btplayer.app.engine.player.quickSubtitleToggleRestoresBothFilesAcrossTrackIdChanges
+import com.btplayer.app.engine.player.quickSubtitleToggleNeverAssignsTheSameTrackTwice
+import com.btplayer.app.ui.player.subtitleHeadingsKeepRoomForLargeActions
 import com.btplayer.app.ui.player.subtitleLabelsDisambiguateLanguageAndMissingMetadata
 import com.btplayer.app.ui.player.subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay
 import com.btplayer.app.ui.player.quickJumpSnapKeepsDirectionAndStepLimit
@@ -349,6 +355,12 @@ object EngineJvmChecks {
             ::committedReadRecoveryRequiresAllConditions,
             ::staleReconnectRequiresSameOffsetWithinWindow,
             ::reopensAtMostOncePerSeek,
+            ::compactTrackLabelsKeepSuffixAndDistinguishCollisions,
+            ::playerControlsWrapBeforeClippingSpeed,
+            ::quickSubtitleToggleRestoresThePrimaryOrOpensThePicker,
+            ::quickSubtitleToggleRestoresBothFilesAcrossTrackIdChanges,
+            ::quickSubtitleToggleNeverAssignsTheSameTrackTwice,
+            ::subtitleHeadingsKeepRoomForLargeActions,
             ::subtitleLabelsDisambiguateLanguageAndMissingMetadata,
             ::subtitleLabelsKeepLongSelectionKeysOutOfTheDisplay,
             ::quickJumpSnapKeepsDirectionAndStepLimit,
