@@ -164,6 +164,8 @@ object EngineJvmChecks {
             SubtitleAppearanceTest()::managementSummaryReflectsStoredStyleAndConfiguredSources,
             SubtitleAppearanceTest()::scalePercentRoundsLegacyValuesAndPreservesEverySliderStep,
             SubtitleAppearanceTest()::mpvCaptionsStayRelativeToVideoAcrossRotationAndControls,
+            SubtitleAppearanceTest()::letterboxingOnlyMovesCaptionsForControlsInsideThePicture,
+            SubtitleAppearanceTest()::croppedOrUnknownPictureKeepsTheSurfaceLimits,
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
             SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,

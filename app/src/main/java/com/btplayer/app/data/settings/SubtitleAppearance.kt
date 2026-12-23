@@ -22,7 +22,7 @@ data class SubtitleAppearance(
         val limit = if (playerHeight > 0 && controlsHeight > 0) {
             ((playerHeight - controlsHeight) * 100L / playerHeight).toInt().coerceIn(50, 100)
         } else 100
-        return SubtitleRenderStyle(color, minOf(position.percent, limit), darkBackground)
+        return SubtitleRenderStyle(color, minOf(position.percent, limit), darkBackground, position.percent)
     }
 
     companion object {
@@ -44,7 +44,12 @@ internal data class SubtitleLockBounds(val width: Int, val top: Int, val bottom:
 }
 
 /** Transient layout. Only the user's original SubtitleAppearance is persisted. */
-internal data class SubtitleRenderStyle(val color: SubtitleColor, val positionPercent: Int, val darkBackground: Boolean) {
+internal data class SubtitleRenderStyle @JvmOverloads constructor(
+    val color: SubtitleColor,
+    val positionPercent: Int,
+    val darkBackground: Boolean,
+    val preferredPositionPercent: Int = positionPercent,
+) {
     // Unlike mpv's percentage, the platform text box can respect both bars even if the
     // speed picker takes more than half the screen. A resize may briefly leave no room.
     fun platformHeightPx(playerHeight: Int, topHeight: Int, controlsHeight: Int): Int {
