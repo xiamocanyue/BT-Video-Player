@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
+import android.os.SystemClock
 import android.view.Surface
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.FIRST_PLATFORM_SRT_ID
@@ -82,10 +83,10 @@ internal class MpvBackend private constructor(
     private var ended = false
     private var seekInProgress = false
     private var replacement: Replacement? = null
-    private var requestedOptions = Options(1f, AspectMode.FIT, 0L, 1f)
+    private val optionState = MpvOptionState()
+    private var requestedOptions = MpvOptions()
     private var subtitleAppearance = SubtitleAppearance().renderStyle()
 
-    private data class Options(val speed: Float, val aspect: AspectMode, val delayMs: Long, val scale: Float)
     private class Replacement(val audio: String?, val subtitle: String?, val external: String?, val files: List<File>) {
         var started = false
     }
@@ -129,7 +130,7 @@ internal class MpvBackend private constructor(
                     ) {
                         bridge.set(handle, "demuxer-readahead-secs", subtitleWindow.toString())
                     }
-                    applyOptions()
+                    optionState.apply(requestedOptions, secondary != null, reload = true, set = ::setting)
                     applySubtitleAppearance()
                     if (replacing != null) restoreTracks(replacing)
                     if (seekingBeforeLoad > 0) {
@@ -146,6 +147,10 @@ internal class MpvBackend private constructor(
                     replacement = null
                 }
             }
+        }
+        if (loaded) optionState.takeLog(SystemClock.elapsedRealtime())?.let { options ->
+            val actual = bridge.get(handle, "speed")
+            DiagnosticLog.i("BtMpv", "Playback options speed=${options.speed} actualSpeed=$actual aspect=${options.aspect}")
         }
         if (replacement == null && !seekInProgress) position = readTime("time-pos") ?: position
         val (audioId, audioOrdinal, audioConfirmed) = if (loaded) readSelectedAudioTrack() else Triple(null, 0, false)
@@ -240,8 +245,8 @@ internal class MpvBackend private constructor(
 
     override suspend fun options(speed: Float, aspect: AspectMode, subtitleDelayMs: Long, subtitleScale: Float) =
         withContext(Dispatchers.IO) {
-            requestedOptions = Options(speed, aspect, subtitleDelayMs, subtitleScale)
-            if (loaded) applyOptions()
+            requestedOptions = MpvOptions(speed, aspect, subtitleDelayMs, subtitleScale)
+            if (loaded) optionState.apply(requestedOptions, secondary != null, reload = false, set = ::setting)
         }
 
     suspend fun setSubtitleAppearance(value: SubtitleRenderStyle) = withContext(Dispatchers.IO) {
@@ -264,21 +269,6 @@ internal class MpvBackend private constructor(
         val flags = if (isHttp && !EXACT_HTTP_SEEK) "absolute+keyframes" else "absolute+exact"
         command("seek", (positionMs / 1000.0).toString(), flags)
         seekInProgress = true
-    }
-
-    private fun applyOptions() {
-        val (speed, aspect, delayMs, scale) = requestedOptions
-        setting("speed", speed.toString())
-        setting("keepaspect", if (aspect == AspectMode.STRETCH) "no" else "yes")
-        setting("panscan", if (aspect == AspectMode.FILL) "1" else "0")
-        setting("video-aspect-override", when (aspect) {
-            AspectMode.RATIO_16_9 -> "16:9"
-            AspectMode.RATIO_4_3 -> "4:3"
-            else -> "-1"
-        })
-        applySubtitleDelay(delayMs, secondary != null, ::setting)
-        setting("sub-scale", scale.toString())
-        DiagnosticLog.i("BtMpv", "Playback options speed=$speed actualSpeed=${bridge.get(handle, "speed")} aspect=$aspect")
     }
 
     override suspend fun externalSubtitles(): Map<Long, File> = withContext(Dispatchers.IO) {
