@@ -24,6 +24,7 @@ internal class BandwidthCoordinator(
         val paused: Boolean,
         val continuousPlayableMs: Long?,
         val blockedOnMissingPiece: Boolean,
+        val verifiedToEnd: Boolean = false,
     )
 
     data class TaskLimitAccessor(
@@ -60,14 +61,17 @@ internal class BandwidthCoordinator(
         playbacks: Collection<PlaybackDemandSnapshot>,
         tasks: Collection<TaskLimitAccessor>,
     ): PolicyStatus {
-        val activePlaybacks = playbacks.filter { it.activeStreaming && !it.paused }
-        val activeIds = activePlaybacks.mapTo(mutableSetOf()) { it.torrentId }
+        // A few verified seconds can be the entire rest of the film. Keep that task exempt
+        // from throttling, but don't restrict other tasks for it unless a read actually blocks.
+        val playing = playbacks.filter { it.activeStreaming && !it.paused }
+        val activeIds = playing.mapTo(mutableSetOf()) { it.torrentId }
+        val activePlaybacks = playing.filter { !it.verifiedToEnd || it.blockedOnMissingPiece }
         val liveTaskIds = tasks.mapTo(mutableSetOf()) { it.torrentId }
 
         // Drop state for removed/rebuilt tasks.
         overrides.keys.retainAll(liveTaskIds)
 
-        // When disabled or no active unpaused streaming playback exists, immediately restore all saved limits.
+        // Restore immediately when no playing session needs the network.
         if (!enabled || activePlaybacks.isEmpty()) {
             level = ThrottleLevel.UNRESTRICTED
             healthySinceMs = null

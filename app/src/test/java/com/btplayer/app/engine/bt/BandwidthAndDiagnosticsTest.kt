@@ -13,6 +13,29 @@ import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.ui.formatMegabytesPerSecond
 
 class BandwidthAndDiagnosticsTest {
+    fun verifiedTailReleasesBandwidthWithoutMaskingOtherPlaybackOrBlockedReads() {
+        val coordinator = BandwidthCoordinator()
+        var limit = 0
+        val task = BandwidthCoordinator.TaskLimitAccessor("background", true, { limit }, { limit = it })
+        val gap = BandwidthCoordinator.PlaybackDemandSnapshot("film", true, false, 2_000L, false)
+        val tail = gap.copy(verifiedToEnd = true)
+        fun apply(now: Long, vararg sessions: BandwidthCoordinator.PlaybackDemandSnapshot) =
+            coordinator.evaluate(true, now, sessions.toList(), listOf(task))
+
+        apply(0, gap)
+        assertEquals(64 * 1024, limit)
+        assertEquals(setOf("film"), apply(1, tail).activePlaybackIds)
+        assertEquals(0, limit)
+        apply(2, tail.copy(blockedOnMissingPiece = true))
+        assertEquals(64 * 1024, limit)
+        apply(3, tail.copy(continuousPlayableMs = null))
+        assertEquals(0, limit)
+        apply(10_000, tail, gap.copy(torrentId = "other"))
+        assertEquals(64 * 1024, limit)
+        apply(10_001, tail, gap.copy(torrentId = "other", paused = true))
+        assertEquals(0, limit)
+    }
+
     fun bandwidthCoordinatorHysteresisRestoreAndUserOverrideSafety() {
         val coordinator = BandwidthCoordinator(
             urgentBufferMs = 5_000L,

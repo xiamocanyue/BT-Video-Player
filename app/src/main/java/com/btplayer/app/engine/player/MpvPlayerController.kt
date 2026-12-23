@@ -300,7 +300,9 @@ class MpvPlayerController(
         postDualTrackPlan(item, force = true)
         (item.target as? PlaybackTarget.Torrent)?.let { t ->
             coordinator.reportPlaybackMetrics(t.file, paused = userPaused || focusPaused,
-                continuousPlayableMs = item.lastPlayableResult?.playableMs, blockedOnMissingPiece = false)
+                continuousPlayableMs = item.lastPlayableResult?.playableMs, blockedOnMissingPiece = false,
+                verifiedToEnd = item.lastPlayableResult?.coversEnd(item.position, item.duration) == true,
+            )
         }
         if (!paused && mutableState.value.phase == PlaybackPhase.ENDED) {
             val resumeAt = item.duration?.let { d -> if (d > 0 && item.position >= d - 2_000L) 0L else item.position }
@@ -1263,6 +1265,7 @@ class MpvPlayerController(
                     paused = userPaused || focusPaused,
                     continuousPlayableMs = playable?.playableMs,
                     blockedOnMissingPiece = waitingForPiece || activeBlocked != null,
+                    verifiedToEnd = playable?.coversEnd(item.position, item.duration) == true,
                 )
             }
         }

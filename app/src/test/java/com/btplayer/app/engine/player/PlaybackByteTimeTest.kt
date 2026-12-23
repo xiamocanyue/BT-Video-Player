@@ -371,6 +371,17 @@ internal fun containerIndexHandlesTwoEntryElstSampleAAndFallbacks() = runBlockin
     check(mkvIndex != null && !mkvIndex.exact && mkvIndex.primaryVideo?.isClusterOnly == true)
 }
 
+internal fun verifiedTailNeedsExactCoverageOfRemainingPlayback() {
+    val tail = ContinuousPlayableResult(2_000, false, 60_000, 60_000, null, null)
+    check(tail.coversEnd(58_000, 60_000))
+    check(!tail.coversEnd(57_999, 60_000))
+    check(!tail.coversEnd(58_000, null))
+    check(!tail.coversEnd(58_000, 0))
+    check(!tail.copy(estimated = true).coversEnd(58_000, 60_000))
+    check(!tail.copy(playableMs = null).coversEnd(58_000, 60_000))
+    check(!tail.copy(blockingRole = PieceTrackRole.AUDIO, blockingPiece = 17).coversEnd(58_000, 60_000))
+}
+
 internal fun continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek() {
     val mib = 1024 * 1024
     val fileSize = 600L * mib

@@ -70,6 +70,7 @@ import com.btplayer.app.engine.preview.coverLuminanceHasPicture
 import com.btplayer.app.engine.player.containerIndexHandlesTwoEntryElstSampleAAndFallbacks
 import com.btplayer.app.engine.player.largeTailMoovUsesBoundedReadsAndExactOffsets
 import com.btplayer.app.engine.player.continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek
+import com.btplayer.app.engine.player.verifiedTailNeedsExactCoverageOfRemainingPlayback
 import com.btplayer.app.engine.player.offsetAtInvertsTimeInterpolation
 import com.btplayer.app.engine.player.playbackInterpolationIsMonotonic
 import com.btplayer.app.engine.player.readsContainerKeyframePositions
@@ -288,6 +289,8 @@ object EngineJvmChecks {
             ::containerIndexHandlesTwoEntryElstSampleAAndFallbacks,
             ::largeTailMoovUsesBoundedReadsAndExactOffsets,
             ::continuousPlayableTruncatesAtAudioGapAndCoversKeyframeOnSeek,
+            ::verifiedTailNeedsExactCoverageOfRemainingPlayback,
+            BandwidthAndDiagnosticsTest()::verifiedTailReleasesBandwidthWithoutMaskingOtherPlaybackOrBlockedReads,
             ::previewSlotSchedulerSkipsBlockedSlot370AndAutoFillsWhenVerified,
             ::previewSlotYieldRetryCapIndependentAndFixedSlotMapping,
             ::previewDecoderFailuresRetryOnlyMissingSlots,
