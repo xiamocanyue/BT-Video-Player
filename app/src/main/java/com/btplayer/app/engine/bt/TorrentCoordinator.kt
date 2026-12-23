@@ -3069,6 +3069,7 @@ class TorrentCoordinator internal constructor(
         publishCards()
     }
 
+    /** The same partial piece sample feeds both the diagnostic report and pending probe reads. */
     private fun sampleTargetDiagnostics(task: Task, nowNs: Long) {
         val scheduler = task.scheduler ?: return
         val prevSampleNs = task.lastTargetSampleNs
@@ -3081,6 +3082,7 @@ class TorrentCoordinator internal constructor(
 
         val targets = scheduler.targetPieceSnapshots()
         if (targets.isEmpty() || task.pieceCount <= 0) {
+            for (waiter in task.pieceWaits.keys) waiter.probeTail?.sample(null, null, nowNs)
             task.lastTargetPieces = emptyList()
             task.previousPlayableMs = null
             task.playableDeltaMsPerSec = null
@@ -3116,6 +3118,11 @@ class TorrentCoordinator internal constructor(
         // Piece availability from libtorrent4j binding; null if unavailable (NEVER substitute numPeers/numSeeds).
         val availability: IntArray? = runCatching { task.handle.pieceAvailability() }.getOrNull()
             ?.takeIf { it.size >= task.pieceCount }
+        // Sample the actual blocked probe before the diagnostic display limit is applied.
+        for ((waiter, wait) in task.pieceWaits) {
+            val piece = wait.report.piece
+            waiter.probeTail?.sample(blockCounts[piece], availability?.getOrNull(piece), nowNs)
+        }
         val waitByPiece = task.pieceWaits.values.associate { it.report.piece to it.at(nowNs).waitedMs }
         val priorityVal = Priority.TOP_PRIORITY.swig().toInt()
         task.lastTargetPieces = targets.take(24).map { (piece, role, deadline) ->

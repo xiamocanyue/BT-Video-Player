@@ -364,6 +364,8 @@ object EngineJvmChecks {
             PiecePoolTest()::evictsOnlyWhenNewBufferFitsWithinByteLimit,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
+            ProbeBudgetTest()::probeTailNeedsRecentProgressAndAnotherSource,
+            ProbeBudgetTest()::probeTailReusesOneWaitAndHonorsCancellation,
             ProbeBudgetTest()::probeAllowsLocatedIndexButBoundsOtherReads,
             ResumePeersTest()::onlyRecentPublicDownloadsRestorePeers,
             ResumePeersTest()::resumeRequiresSustainedPayloadWithoutFailures,
