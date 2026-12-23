@@ -454,6 +454,8 @@ object EngineJvmChecks {
             OnlinePlaybackTest()::historyKeepsWorkAndOriginButNotTemporaryUrls,
             OnlinePlaybackTest()::templateAndVideoTagsKeepRequestsWithinConfiguredHosts,
             OnlinePlaybackTest()::resumeFetchesANewManifestForTheSameWork,
+            OnlinePlaybackTest()::onlyDistinctVideosRequireAChoice,
+            OnlinePlaybackTest()::cancelledVideoChoicesCannotStartTheNextPlayback,
             OnlineHlsTest()::rewritesRedirectedVodAndLoadsOnlyRequestedSegments,
             OnlineHlsTest()::rejectsUnsafeOrUnsupportedPlaylists,
             OnlineHlsTest()::rejectsNonTransportStreamAndTruncation,
