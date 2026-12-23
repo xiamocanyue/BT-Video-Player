@@ -7,8 +7,9 @@ import com.btplayer.app.domain.SubtitleQuery
 import com.btplayer.app.domain.SubtitleSearchApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -23,6 +24,7 @@ internal class SubtitleSearchReport(
 // Keep the source order and labels from the start of the search, even if settings change later.
 internal suspend fun SubtitleSearchApi.searchAllSubtitles(
     query: String, sources: Map<String, String>, durationMs: Long? = null,
+    onPartial: ((SubtitleSearchReport) -> Unit)? = null,
 ): SubtitleSearchReport = coroutineScope {
     val keyword = query.trim()
     require(keyword.length in 1..160)
@@ -39,21 +41,45 @@ internal suspend fun SubtitleSearchApi.searchAllSubtitles(
                 }
             }
         }
-    }
-    val responses = pending.filterKeys { it != SUBTITLE_CAT }.values.awaitAll().toMutableList()
-    pending[SUBTITLE_CAT]?.let { supplement ->
-        // A slow HTML page must not hold up an already usable result for the whole site timeout.
-        val ready = responses.any { (_, result) -> result is SourceResult.Success && result.value.isNotEmpty() }
-        val extra = if (ready) withTimeoutOrNull(1_200L) { supplement.await() } else supplement.await()
-        if (extra == null) supplement.cancel() else responses.add(extra)
-    }
-    val failures = mutableMapOf<String, SourceError>()
-    val candidates = buildList {
-        for ((id, response) in responses) when (response) {
-            is SourceResult.Success -> addAll(response.value)
-            is SourceResult.Failure -> failures[id] = response.error
+    }.toMutableMap()
+
+    // Receive whichever source is ready first, but keep the original display order
+    // and leave SubtitleCat after the primary sources. IDs are provider-local.
+    val order = sources.keys.sortedBy { it == SUBTITLE_CAT }
+    val completed = mutableMapOf<String, SourceResult<List<SubtitleCandidate>>>()
+    fun snapshot(): SubtitleSearchReport {
+        val failures = mutableMapOf<String, SourceError>()
+        val candidates = buildList {
+            for (id in order) when (val response = completed[id]) {
+                is SourceResult.Success -> addAll(response.value)
+                is SourceResult.Failure -> failures[id] = response.error
+                null -> Unit
+            }
         }
+        return SubtitleSearchReport(keyword, sources, candidates, failures)
     }
-    // Candidate IDs are provider-local. Keep matching IDs from different providers.
-    SubtitleSearchReport(keyword, sources, candidates, failures)
+
+    var hasResults = false
+    while (pending.isNotEmpty()) {
+        val response = if (hasResults && pending.keys.singleOrNull() == SUBTITLE_CAT) {
+            // Preserve the grace period for the optional HTML supplement.
+            val supplement = pending.getValue(SUBTITLE_CAT)
+            val extra = withTimeoutOrNull(1_200L) { supplement.await() }
+            if (extra == null) {
+                supplement.cancel()
+                break
+            }
+            extra
+        } else select<Pair<String, SourceResult<List<SubtitleCandidate>>>> {
+            for (source in pending.values) source.onAwait { it }
+        }
+        ensureActive()
+        val (id, result) = response
+        pending.remove(id)
+        completed[id] = result
+        if (result is SourceResult.Success && result.value.isNotEmpty()) hasResults = true
+        // Do not report an empty search while a different source can still supply matches.
+        if (hasResults && pending.isNotEmpty()) onPartial?.invoke(snapshot())
+    }
+    snapshot()
 }

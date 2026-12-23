@@ -38,7 +38,10 @@ import com.btplayer.app.ui.settings.SubtitleSourcesDialog
 import com.btplayer.app.ui.theme.LocalBtPalette
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 
 internal enum class SubtitleTab { SEARCH, DOWNLOADS }
@@ -89,10 +92,16 @@ internal fun OnlineSubtitleSheet(
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
     var job by remember { mutableStateOf<Job?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
     var canCancel by remember { mutableStateOf(true) }
     val idle = status == null
 
+    fun stopSearch() {
+        searchJob?.cancel()
+        searchJob = null
+    }
     fun reset() {
+        stopSearch()
         report = null
         savedFormat = null
         error = null
@@ -100,6 +109,7 @@ internal fun OnlineSubtitleSheet(
     }
     fun runRequest(label: String, cancellable: Boolean = true, action: suspend () -> Unit) {
         if (status != null) return
+        stopSearch()
         canCancel = cancellable
         focus.clearFocus()
         status = label
@@ -120,12 +130,27 @@ internal fun OnlineSubtitleSheet(
     fun search() {
         val sources = providers
         val keyword = query.trim()
-        if (keyword.isBlank() || !idle || sources.isEmpty()) return
+        if (keyword.isBlank() || !idle || searchJob != null || sources.isEmpty()) return
         autoSearchPending = false
         reset()
-        runRequest("正在搜索 ${sources.size} 个字幕源…") {
-            report = api.searchAllSubtitles(keyword, sources, durationMs)
+        focus.clearFocus()
+        // Keep downloads available while slower providers are still searching.
+        val task = scope.launch(start = CoroutineStart.LAZY) {
+            try {
+                val complete = api.searchAllSubtitles(keyword, sources, durationMs) {
+                    if (isActive) report = it
+                }
+                if (isActive) report = complete
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (isActive) error = "搜索失败，请检查网络或字幕源"
+            } finally {
+                if (searchJob === coroutineContext.job) searchJob = null
+            }
         }
+        searchJob = task
+        task.start()
     }
     suspend fun loadFile(file: File) {
         try {
@@ -221,7 +246,7 @@ internal fun OnlineSubtitleSheet(
     }
 
     ModalBottomSheet(
-        onDismissRequest = { job?.cancel(); dismiss() },
+        onDismissRequest = { stopSearch(); job?.cancel(); dismiss() },
         containerColor = palette.cardSurface,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
@@ -229,17 +254,19 @@ internal fun OnlineSubtitleSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (offline) "已下载字幕" else "在线字幕", Modifier.weight(1f),
                     color = palette.inkPrimary, style = MaterialTheme.typography.titleLarge)
-                TextButton(onClick = { settings = true }, enabled = idle) { Text("管理源") }
-                TextButton(onClick = { offline = !offline; error = null; focus.clearFocus() }, enabled = idle) {
+                TextButton(onClick = { stopSearch(); settings = true }, enabled = idle) { Text("管理源") }
+                TextButton(onClick = { stopSearch(); offline = !offline; error = null; focus.clearFocus() }, enabled = idle) {
                     Text(if (offline) "在线搜索" else "已下载")
                 }
-                IconButton(onClick = { job?.cancel(); dismiss() }) { Icon(Icons.Outlined.Close, "关闭") }
+                IconButton(onClick = { stopSearch(); job?.cancel(); dismiss() }) { Icon(Icons.Outlined.Close, "关闭") }
             }
-            status?.let { message ->
+            val progress = status ?: searchJob?.let { if (results.isNullOrEmpty()) "正在搜索字幕…" else "正在搜索其他字幕源…" }
+            progress?.let { message ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     Text(message, Modifier.weight(1f).padding(start = 10.dp))
-                    if (canCancel) TextButton(onClick = { job?.cancel() }) { Text("取消") }
+                    if (searchJob != null) TextButton(onClick = { stopSearch() }) { Text("取消") }
+                    else if (canCancel) TextButton(onClick = { job?.cancel() }) { Text("取消") }
                 }
             }
             savedFormat?.let { format ->
@@ -291,7 +318,7 @@ internal fun OnlineSubtitleSheet(
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { search() }),
                             trailingIcon = {
-                                TextButton(onClick = { search() }, enabled = idle && query.isNotBlank() && providers.isNotEmpty()) {
+                                TextButton(onClick = { search() }, enabled = idle && searchJob == null && query.isNotBlank() && providers.isNotEmpty()) {
                                     Icon(Icons.Outlined.Search, null, Modifier.size(18.dp))
                                     Text("搜索")
                                 }
@@ -303,13 +330,14 @@ internal fun OnlineSubtitleSheet(
                             enabled = idle && pendingMedia == null && query.isNotBlank(),
                             onClick = {
                                 focus.clearFocus()
+                                stopSearch()
                                 pendingMedia = mediaKey
                                 browser.launch(BrowserActivity.subtitleIntent(context, query))
                             },
                         ) { Text("浏览器搜 SubtitleCat") }
                     }
                     val response = report
-                    if (response == null && idle && error == null) {
+                    if (response == null && idle && searchJob == null && error == null) {
                         item { Hint("输入片名或番号，搜索所有已启用的字幕源。") }
                     } else if (response != null && response.candidates.isEmpty()) {
                         item {

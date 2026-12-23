@@ -17,6 +17,7 @@ import com.btplayer.app.engine.player.SubtitleAppearanceTest
 import com.btplayer.app.core.model.ShortMagnetTest
 import com.btplayer.app.engine.source.BuiltinRulesTest
 import com.btplayer.app.engine.source.SearchRuleExtensionTest
+import com.btplayer.app.engine.source.SubtitleSearchTest
 import com.btplayer.app.engine.source.SubtitleServiceTest
 import com.btplayer.app.engine.source.SubtitleLibraryTest
 import com.btplayer.app.ui.AggregateSearchTest
@@ -116,6 +117,9 @@ object EngineJvmChecks {
             SubtitleLibraryTest()::confirmedRemovalRejectsChangedOrForeignFilesAndPreservesOtherVideos,
             SubtitleServiceTest()::downloadedMinuteSrtReplaysFromOriginalBytes,
             SubtitleServiceTest()::onlineSrtWithWholeStartAndFractionalEndKeepsOriginalBytes,
+            SubtitleSearchTest()::earlySubtitleResultsKeepProviderOrderAndSnapshotIdentity,
+            SubtitleSearchTest()::cancellingSubtitleSearchStopsWaitingSourcesAndKeepsMatches,
+            SubtitleSearchTest()::emptySubtitleResultsWaitForEverySourceAndKeepFailures,
             SubtitleServiceTest()::allEnabledSubtitleSourcesKeepTheirOwnResultsAndFailures,
             SubtitleServiceTest()::xunleiDoesNotSendCredentialsOrRetryOnRateLimit,
             SubtitleServiceTest()::subtitleCatFollowsOnlyTwoResultPagesAndExistingFiles,
