@@ -113,6 +113,33 @@ import kotlin.math.roundToLong
 
 private enum class DragGestureAxis { NONE, BRIGHTNESS, VOLUME, SEEK }
 
+internal enum class DownloadHintPlacement { BELOW_TITLE, FLOATING }
+
+internal fun downloadHintPlacement(
+    pausedWhileStreaming: Boolean,
+    phase: PlaybackPhase,
+    gestureHint: String?,
+    hudVisible: Boolean,
+    locked: Boolean,
+    topBarHeight: Int,
+): DownloadHintPlacement? = when {
+    !pausedWhileStreaming || phase != PlaybackPhase.PLAYING || gestureHint != null -> null
+    // The title still draws during fade-out. Its measured height resets when the bar leaves composition.
+    !locked && (hudVisible || topBarHeight > 0) -> DownloadHintPlacement.BELOW_TITLE
+    else -> DownloadHintPlacement.FLOATING
+}
+
+@Composable
+private fun StreamingDownloadHint(modifier: Modifier = Modifier) {
+    Text(
+        text = "仅下载播放所需分片",
+        color = Color(0xFFFBBF24),
+        fontSize = 11.sp,
+        lineHeight = 16.sp,
+        modifier = modifier,
+    )
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerScreen(
@@ -519,12 +546,11 @@ internal fun PlayerScreen(
             }
         }
 
-        // Download paused while streaming banner
-        if (isDownloadPausedWhileStreaming && state.phase == PlaybackPhase.PLAYING && centerHint == null) {
-            Text(
-                text = "仅下载播放所需分片",
-                color = Color(0xFFFBBF24),
-                fontSize = 11.sp,
+        val downloadHint = downloadHintPlacement(
+            isDownloadPausedWhileStreaming, state.phase, centerHint, hudVisible, isLocked, topBarHeight,
+        )
+        if (downloadHint == DownloadHintPlacement.FLOATING) {
+            StreamingDownloadHint(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .statusBarsPadding()
@@ -560,15 +586,18 @@ internal fun PlayerScreen(
                         IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Color.White)
                         }
-                        Text(
-                            text = title,
-                            color = Color.White,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = title,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (downloadHint == DownloadHintPlacement.BELOW_TITLE) StreamingDownloadHint()
+                        }
                         if (!isPinnedToBookshelf) {
                             CompactPillButton(
                                 label = "存到书架",
