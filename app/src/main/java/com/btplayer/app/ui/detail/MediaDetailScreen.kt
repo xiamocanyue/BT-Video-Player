@@ -7,6 +7,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.core.model.ActorCandidate
+import com.btplayer.app.core.model.PlaybackMediaKey
+import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.domain.DetailResult
 import com.btplayer.app.domain.MediaDetail
 import com.btplayer.app.domain.SourceError
@@ -32,6 +34,9 @@ internal fun MediaDetailScreen(
     rawQuery: String? = null,
     onSearchRelated: (String) -> Unit,
     onSearchLiteral: ((String) -> Unit)? = null,
+    onlineConfiguration: Pair<String, String> = "" to "",
+    saveOnlineSource: suspend (String, String) -> Unit = { _, _ -> },
+    onPlayOnline: (PlaybackTarget.Online) -> Unit = {},
 ) {
     val media = (result as? DetailResult.Success)?.media
     val state by magnetPager.state.collectAsState()
@@ -82,6 +87,13 @@ internal fun MediaDetailScreen(
                     SourceErrorRow(null, result.error) { onSourceError(result.error) }
                 }
                 is DetailResult.Success -> item { MediaHeader(result.media, sourceName, onOpenActor, onSearchRelated) }
+            }
+            val work = (code ?: media?.code)?.takeIf { PlaybackMediaKey.Online.validCode(it) }
+            if (work != null) item(key = "online-$work") {
+                OnlinePlayButton(onlineConfiguration, saveOnlineSource) { source ->
+                    onPlayOnline(PlaybackTarget.Online(PlaybackMediaKey.Online(source.host, work),
+                        media?.title?.takeIf { it.isNotBlank() } ?: work, media?.coverRef))
+                }
             }
         }
     }

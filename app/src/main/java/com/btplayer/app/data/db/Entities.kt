@@ -106,10 +106,11 @@ data class PlaybackHistoryEntity(
     init {
         require(positionMs >= 0 && (durationMs == null || durationMs >= 0))
         require((torrentId == null) == (fileIndex == null))
-        require((torrentId == null) != (localUri == null))
+        require(torrentId == null || localUri == null)
         when {
             torrentId != null -> require(PlaybackMediaKey.parse(mediaKey) == PlaybackMediaKey.Bt(torrentId, requireNotNull(fileIndex)))
-            else -> require(PlaybackMediaKey.parse(mediaKey) is PlaybackMediaKey.Local && !localUri.isNullOrBlank())
+            localUri != null -> require(PlaybackMediaKey.parse(mediaKey) is PlaybackMediaKey.Local && localUri.isNotBlank())
+            else -> require(PlaybackMediaKey.parse(mediaKey) is PlaybackMediaKey.Online && torrentMagnet == null)
         }
     }
 }

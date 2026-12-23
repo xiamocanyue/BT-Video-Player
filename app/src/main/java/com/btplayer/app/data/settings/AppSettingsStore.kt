@@ -63,6 +63,17 @@ class AppSettingsStore(context: Context) {
     private val store = context.applicationContext.userSettings
 
     val settings: Flow<AppSettings> = store.data.map(::decode)
+    private val onlineTemplate = stringPreferencesKey("online_playback_template")
+    private val onlineHosts = stringPreferencesKey("online_playback_hosts")
+    internal val onlineSource = store.data.map { it[onlineTemplate].orEmpty() to it[onlineHosts].orEmpty() }
+
+    internal suspend fun saveOnlineSource(template: String, hosts: String) {
+        store.edit {
+            it[onlineTemplate] = template.trim()
+            it[onlineHosts] = hosts.trim()
+        }
+    }
+
     internal val recentSourceSearches: Flow<List<String>> = store.data.map { readRecentSourceSearches(it[recentSearchKey]) }
 
     internal suspend fun rememberSourceSearch(query: String) {
