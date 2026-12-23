@@ -152,8 +152,9 @@ class MpvPlayerController internal constructor(
 
     override suspend fun open(target: PlaybackTarget, resumeAtMs: Long) = openInternal(target, resumeAtMs)
 
-    internal suspend fun openForHost(host: Any, target: PlaybackTarget, resumeAtMs: Long, paused: Boolean) =
-        openInternal(target, resumeAtMs, host, paused)
+    internal suspend fun openForHost(
+        host: Any, target: PlaybackTarget, resumeAtMs: Long, paused: Boolean, picker: OnlineVideoPicker,
+    ) = openInternal(target, resumeAtMs, host, paused, picker)
 
     // For BT playback Media.title is the selected file's basename, even when streaming over HTTP.
     internal suspend fun torrentFileName(host: Any, target: PlaybackTarget.Torrent): String? = operation {
@@ -165,6 +166,7 @@ class MpvPlayerController internal constructor(
         resumeAtMs: Long,
         host: Any? = null,
         paused: Boolean = false,
+        picker: OnlineVideoPicker? = null,
     ) = operation {
         require(resumeAtMs >= 0)
         closeMedia(save = true)
@@ -216,7 +218,7 @@ class MpvPlayerController internal constructor(
                 is PlaybackTarget.Online -> {
                     // Resolve outside the playback lock so surface changes and closing stay responsive.
                     onlineOpen = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
-                        resolveOnline(target, resumeAtMs)
+                        resolveOnline(target, resumeAtMs, picker)
                     }
                     onlineOpen?.start()
                     return@operation
@@ -266,7 +268,9 @@ class MpvPlayerController internal constructor(
         }
     }
 
-    private suspend fun resolveOnline(target: PlaybackTarget.Online, resumeAtMs: Long) {
+    private suspend fun resolveOnline(
+        target: PlaybackTarget.Online, resumeAtMs: Long, picker: OnlineVideoPicker?,
+    ) {
         val request = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[Job])
         var pending: OnlineHlsTicket? = null
         try {
@@ -275,13 +279,19 @@ class MpvPlayerController internal constructor(
             if (source == null || source.host != target.mediaKey.host) {
                 throw PlaybackFailure("ONLINE_SOURCE", "请在番号结果页设置来源 ${target.mediaKey.host} 后重试")
             }
-            val url = source.resolve(sourceNetwork, target.mediaKey)
+            var position = resumeAtMs
+            val url = source.resolve(sourceNetwork, target.mediaKey) { labels ->
+                val choice = picker?.select(labels, resumeAtMs)
+                    ?: throw PlaybackFailure("ONLINE_CHOICE", "此页面需要手动选片")
+                position = choice.positionMs
+                choice.index
+            }
             val ticket = streams.issueOnlineTicket(sourceNetwork, source.host, url, source.hosts)
             pending = ticket
             operation {
                 if (onlineOpen !== request) return@operation
                 val item = Media(target, MediaInput.Http(ticket.url), target.title, onlineCoverValue(target.cover),
-                    null, resumeAtMs, onlineTicket = ticket)
+                    null, position, onlineTicket = ticket)
                 media = item
                 pending = null
                 restoreSubtitleSettings(item)

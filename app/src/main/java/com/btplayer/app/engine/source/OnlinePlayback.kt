@@ -53,7 +53,10 @@ internal class OnlineSource private constructor(
 
     override fun toString() = "OnlineSource"
 
-    suspend fun resolve(network: NetworkStack, key: PlaybackMediaKey.Online): String {
+    suspend fun resolve(
+        network: NetworkStack, key: PlaybackMediaKey.Online,
+        choose: suspend (List<String>) -> Int,
+    ): String {
         if (key.host != host) throw IOException("来源已变更")
         val policy = SourceNetworkPolicy(allowedHosts = hosts)
         val url = policy.url(template.replace("{code}", key.code))
@@ -64,26 +67,46 @@ internal class OnlineSource private constructor(
         return withContext(Dispatchers.Default) {
             val text = page.decodeText()
             if (text.removePrefix("\uFEFF").startsWith("#EXTM3U")) return@withContext page.url.toString()
-            findPlaylist(page.url, text) ?: throw IOException("播放页没有可用的 HLS 清单")
+            findPlaylist(page.url, text, choose) ?: throw IOException("播放页没有可用的 HLS 清单")
         }
     }
 
-    internal fun findPlaylist(base: HttpUrl, html: String): String? {
+    // A <video> may offer several quality/format alternatives for the same film.
+    // Only hand the UI display labels, keeping signed URLs inside this request.
+    internal suspend fun findPlaylist(
+        base: HttpUrl, html: String, choose: suspend (List<String>) -> Int,
+    ): String? {
         val policy = SourceNetworkPolicy(allowedHosts = hosts)
-        for (node in Jsoup.parse(html).select("video[src], video source[src]")) {
-            val raw = node.attr("src").trim()
-            if (raw.isEmpty() || raw.any { it == '\\' || it.isWhitespace() || it.isISOControl() }) continue
-            val url = base.resolve(raw) ?: continue
-            if (!url.encodedPath.endsWith(".m3u8", true) &&
-                node.attr("type").substringBefore(';').lowercase() !in
-                setOf("application/vnd.apple.mpegurl", "application/x-mpegurl")) continue
-            try {
-                return policy.check(url).toString()
-            } catch (_: UnsafeSourceAddress) {
-                continue
-            }
+        val options = linkedMapOf<HttpUrl, String>()
+        for (video in Jsoup.parse(html).select("video")) {
+            val nodes = sequenceOf(video) + video.children().asSequence().filter { it.normalName() == "source" }
+            val selected = nodes.firstNotNullOfOrNull { node ->
+                val raw = node.attr("src").trim()
+                if (raw.isEmpty() || raw.any { it == '\\' || it.isWhitespace() || it.isISOControl() }) {
+                    return@firstNotNullOfOrNull null
+                }
+                val url = base.resolve(raw) ?: return@firstNotNullOfOrNull null
+                if (!url.encodedPath.endsWith(".m3u8", true) &&
+                    node.attr("type").substringBefore(';').trim().lowercase() !in
+                    setOf("application/vnd.apple.mpegurl", "application/x-mpegurl")) {
+                    return@firstNotNullOfOrNull null
+                }
+                try {
+                    policy.check(url).newBuilder().fragment(null).build()
+                } catch (_: UnsafeSourceAddress) {
+                    null
+                }
+            } ?: continue
+            if (selected in options) continue
+            val label = video.attr("title").ifBlank { video.attr("aria-label") }.trim()
+                .takeIf { it.length in 1..100 && !it.contains("://") && '?' !in it && '=' !in it &&
+                    it.none { c -> c.isISOControl() || c.category == CharCategory.FORMAT } }
+            val number = options.size + 1
+            options[selected] = if (label == null) "视频 $number" else "$number · $label"
         }
-        return null
+        if (options.isEmpty()) return null
+        val index = if (options.size == 1) 0 else choose(options.values.toList())
+        return options.keys.elementAtOrNull(index)?.toString()
     }
 }
 

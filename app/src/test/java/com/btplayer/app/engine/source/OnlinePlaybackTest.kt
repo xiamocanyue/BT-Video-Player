@@ -5,6 +5,10 @@ import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.data.db.PlaybackHistoryEntity
+import com.btplayer.app.engine.player.OnlineVideoPicker
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import java.io.IOException
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -33,7 +37,9 @@ class OnlinePlaybackTest {
         check(entry.copy(mediaKey = "LOCAL:ok", localUri = "content://example/file").localUri != null)
     }
 
-    fun templateAndVideoTagsKeepRequestsWithinConfiguredHosts() {
+    private val unexpectedChoice: suspend (List<String>) -> Int = { error("unexpected picker") }
+
+    fun templateAndVideoTagsKeepRequestsWithinConfiguredHosts() = runBlocking {
         for (bad in listOf("http://video.example/{code}", "https://{code}.example/watch",
             "https://127.0.0.1/{code}", "$template?secret=x", "$template/{code}", "https://x:y@video.example/{code}")) {
             check(OnlineSource.parse(bad, "") == null)
@@ -47,9 +53,52 @@ class OnlinePlaybackTest {
         val html = "<video src='http://cdn.example/bad.m3u8'></video><video>" +
             "<source src='//other.example/unknown.m3u8'><source src='file:///tmp/a.m3u8'>" +
             "<source src='//cdn.example/ok.m3u8?x=1&amp;y=2'></video>"
-        check(source.findPlaylist(base, html) == "https://cdn.example/ok.m3u8?x=1&y=2")
-        check(source.findPlaylist(base, "<video src='hls.m3u8'>") == "https://video.example/movie/hls.m3u8")
-        check(source.findPlaylist(base, "<a href='ad.m3u8'>") == null)
+        check(source.findPlaylist(base, html, unexpectedChoice) == "https://cdn.example/ok.m3u8?x=1&y=2")
+        check(source.findPlaylist(base, "<video src='hls.m3u8'>", unexpectedChoice) == "https://video.example/movie/hls.m3u8")
+        check(source.findPlaylist(base, "<a href='ad.m3u8'>", unexpectedChoice) == null)
+    }
+
+    fun onlyDistinctVideosRequireAChoice() = runBlocking {
+        val source = checkNotNull(OnlineSource.parse(template, "cdn.example"))
+        val base = "https://video.example/watch/DEMO-001".toHttpUrl()
+        val one = """<video title="预告">
+            <source src="https://blocked.example/1.m3u8">
+            <source src="/1.m3u8?token=secret">
+            <source src="/2.m3u8">
+            </video>
+            <video src="/1.m3u8?token=secret#preview"></video>
+            <video src="http://video.example/3.m3u8"></video>"""
+        check(source.findPlaylist(base, one, unexpectedChoice) == "https://video.example/1.m3u8?token=secret")
+        val many = one + """<video aria-label="正片" src="https://cdn.example/movie.m3u8"></video>
+            <video title="https://cdn.example/4.m3u8?key=secret" src="/4.m3u8"></video>"""
+        var prompts = 0
+        val chosen = source.findPlaylist(base, many) { labels ->
+            prompts++
+            check(labels == listOf("1 · 预告", "2 · 正片", "视频 3"))
+            1
+        }
+        check(chosen == "https://cdn.example/movie.m3u8" && prompts == 1)
+        check(source.findPlaylist(base, many) { 3 } == null)
+    }
+
+    fun cancelledVideoChoicesCannotStartTheNextPlayback() = runBlocking {
+        val picker = OnlineVideoPicker()
+        val labels = listOf("A", "B")
+        val old = async(start = CoroutineStart.UNDISPATCHED) { picker.select(labels, 1234L) }
+        val first = checkNotNull(picker.pending.value)
+        old.cancelAndJoin()
+        check(picker.pending.value == null)
+        for (resume in listOf(true, false)) {
+            val result = async(start = CoroutineStart.UNDISPATCHED) { picker.select(labels, 1234L) }
+            val next = checkNotNull(picker.pending.value)
+            check(!first.choose(0, resume))
+            check(!next.choose(-1, resume) && !next.choose(2, resume))
+            check(next.choose(1, resume))
+            check(!next.choose(0, resume))
+            val choice = result.await()
+            check(choice.index == 1 && choice.positionMs == if (resume) 1234L else 0L)
+            check(picker.pending.value == null)
+        }
     }
 
     fun resumeFetchesANewManifestForTheSameWork() = runBlocking {
@@ -64,11 +113,11 @@ class OnlinePlaybackTest {
         try {
             val network = NetworkStack.forTesting(flowOf(SourceNetworkSettings()), client)
             val source = checkNotNull(OnlineSource.parse(template, ""))
-            check(source.resolve(network, key).endsWith("ticket=1"))
-            check(source.resolve(network, key).endsWith("ticket=2"))
-            check(runCatching { source.resolve(network, key.copy(host = "other.example")) }.exceptionOrNull() is IOException)
+            check(source.resolve(network, key, unexpectedChoice).endsWith("ticket=1"))
+            check(source.resolve(network, key, unexpectedChoice).endsWith("ticket=2"))
+            check(runCatching { source.resolve(network, key.copy(host = "other.example"), unexpectedChoice) }.exceptionOrNull() is IOException)
             val direct = checkNotNull(OnlineSource.parse("$template.m3u8", ""))
-            check(direct.resolve(network, key) == "https://video.example/watch/DEMO-001.m3u8")
+            check(direct.resolve(network, key, unexpectedChoice) == "https://video.example/watch/DEMO-001.m3u8")
             check(count == 2)
         } finally {
             client.connectionPool.evictAll()

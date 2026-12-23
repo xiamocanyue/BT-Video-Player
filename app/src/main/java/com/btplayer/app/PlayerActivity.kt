@@ -38,10 +38,12 @@ import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
 import com.btplayer.app.engine.player.AspectMode
 import com.btplayer.app.engine.player.IncompleteSubtitleZip
+import com.btplayer.app.engine.player.OnlineVideoPicker
 import com.btplayer.app.engine.player.PlaybackEngine
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.UnsupportedSubtitleArchive
 import com.btplayer.app.ui.player.OnlineSubtitleSheet
+import com.btplayer.app.ui.player.OnlineVideoDialog
 import com.btplayer.app.ui.player.SubtitleTab
 import com.btplayer.app.ui.player.PlayerScreen
 import com.btplayer.app.ui.player.SubtitleEncodingDialog
@@ -55,6 +57,7 @@ import kotlinx.coroutines.launch
 class PlayerActivity : ComponentActivity() {
     private val container get() = (application as BtPlayerApp).container
     private val playbackHost = Any()
+    private val videoPicker = OnlineVideoPicker()
     private var hasPlaybackTarget = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,7 +82,7 @@ class PlayerActivity : ComponentActivity() {
         val audioManager = getSystemService(AudioManager::class.java)
 
         lifecycleScope.launch {
-            container.playerController.openForHost(playbackHost, target, resumeAtMs, paused)
+            container.playerController.openForHost(playbackHost, target, resumeAtMs, paused, videoPicker)
         }
 
         setContent {
@@ -194,6 +197,8 @@ class PlayerActivity : ComponentActivity() {
                 themeMode = settings.themeMode,
                 accentKey = settings.accentKey,
             ) {
+                val pendingVideo by videoPicker.pending.collectAsState()
+                pendingVideo?.let { OnlineVideoDialog(it, onCancel = ::finish) }
                 subtitleTab?.let { tab ->
                     OnlineSubtitleSheet(
                         initialQuery = onlineKeyword,
@@ -282,7 +287,9 @@ class PlayerActivity : ComponentActivity() {
                     onBack = { finish() },
                     onRetry = {
                         scope.launch {
-                            container.playerController.openForHost(playbackHost, target, playbackState.positionMs, paused = false)
+                            container.playerController.openForHost(
+                                playbackHost, target, playbackState.positionMs, paused = false, picker = videoPicker,
+                            )
                             container.playerController.setSpeed(playbackSpeed)
                             container.playerController.setAspectMode(AspectMode.FIT)
                         }
