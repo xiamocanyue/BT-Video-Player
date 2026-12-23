@@ -1,6 +1,7 @@
 package com.btplayer.app.engine
 
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.engine.stream.OnlineHlsTest
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
@@ -449,6 +450,10 @@ object EngineJvmChecks {
             ::samplingKeepsBothAxesStrictlyMonotonic,
             ::snapSegmentsTrimPieceAndUseKeyframe,
             ::offsetAtInvertsTimeInterpolation,
+            OnlineHlsTest()::rewritesRedirectedVodAndLoadsOnlyRequestedSegments,
+            OnlineHlsTest()::rejectsUnsafeOrUnsupportedPlaylists,
+            OnlineHlsTest()::rejectsNonTransportStreamAndTruncation,
+            OnlineHlsTest()::revocationCancelsPendingSegment,
             ::staleBlockedReadCancelsOnlyWhenWaitingPastGrace,
             ::verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery,
             ::completedReadsAreNotCutDuringASeekRecheck,
