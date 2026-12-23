@@ -312,6 +312,7 @@ object EngineJvmChecks {
             ::periodicDownloadSamplesAreRateLimitedAndReportIsNumeric,
             ::tailMoovSchedulesHeadAndActualIndexTogether,
             ::splitPreviewSamplingPreservesPreviousOutput,
+            PlaybackPieceWindowTest()::missingTailAndBlockedReadsStayUrgentAcrossBitfieldBoundaries,
             PlaybackPieceWindowTest()::bookendsCoverFourMiBEvenWhenFileIsUnaligned,
             PlaybackPieceWindowTest()::previewExpandsOnlyForMissingBookends,
             PlaybackPieceWindowTest()::playbackWindowUsesBitrateWithinByteBoundsAndAtLeastThreePieces,

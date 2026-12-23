@@ -12,6 +12,48 @@ import kotlinx.coroutines.Job
 import org.libtorrent4j.Priority
 
 class PlaybackPieceWindowTest {
+    fun missingTailAndBlockedReadsStayUrgentAcrossBitfieldBoundaries() {
+        val size = 8 * MIB
+        for (count in listOf(16, 31, 32, 33, 48, 64, 1064)) {
+            val last = count - 1
+            val scheduler = PieceScheduler(size)
+            TorrentReadRef(TorrentFileRef("fixture", 0), count.toLong() * size, 1, 1, Job(), release = {}).use { ref ->
+                val bookends = listOf(0..0, last..last)
+                scheduler.openPlayback(ref.id, 0, last, bookends)
+                scheduler.updatePlaybackStartup(ref.id, bookends)
+                scheduler.apply(true, false, { false }, { _, _, _ -> }, { _, _ -> })
+                val waiter = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, 4L * size, 1)
+                waiter.key = PieceKey("fixture", 1, 4)
+                scheduler.demand(waiter, size, false)
+                var targets = emptySet<Int>()
+                var replayed = false
+                val deadlines = mutableMapOf<Int, Int>()
+                fun refresh(snapshotSize: Int, allSet: Boolean, verified: (Int) -> Boolean) {
+                    scheduler.apply(
+                        true, false, { it < snapshotSize && verified(it) },
+                        { _, pieces, replay -> targets = pieces; replayed = replay },
+                        { piece, delay -> if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay },
+                        lastMissingPiece = playbackScanEnd(count, snapshotSize, allSet),
+                    )
+                }
+
+                refresh(count, false) { false }
+                assertEquals(setOf(0, 4, 5, 6, last), targets)
+                assertEquals(0, deadlines[4])
+                check(replayed) // The head and tail lost startup deadlines but still need top priority.
+                refresh(count, false) { false }
+                check(!replayed)
+                refresh(count, false) { it != last }
+                assertEquals(setOf(last), targets)
+                check(4 !in deadlines)
+                refresh(last, true) { true }
+                assertEquals(setOf(last), targets)
+                refresh(count, true) { error("complete snapshot should skip per-piece checks") }
+                check(targets.isEmpty() && deadlines.isEmpty())
+            }
+        }
+    }
+
     fun previewExpandsOnlyForMissingBookends() {
         val piece = 32 * 1024 * 1024
         assertEquals(null, expandedHeadTailBudget(null, listOf(piece, piece)))

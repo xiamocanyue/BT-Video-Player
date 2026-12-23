@@ -432,7 +432,10 @@ internal class PieceScheduler(private val pieceLength: Int) {
         // Never restrict a preview, the grace period, or a session with no timed work left.
         restrictToPlayback = next.isNotEmpty() && (blockedPlayback || playbackWindows.values.any { it.underPressure })
         for (piece in active.keys - next.keys) update(piece, null)
-        applyPriorities(focused, preferred, force)
+        // resetPieceDeadline lowers the native priority even when a startup piece
+        // remains in the window. Replay the priority plan on that transition.
+        val restorePriority = active.keys.any { it !in next && it in preferred }
+        applyPriorities(focused, preferred, force || restorePriority)
         // Quantize / diff deadlines so minor polling drift does not reset libtorrent piece deadlines every tick.
         val committed = mutableMapOf<Int, Int>()
         for ((piece, rawDelay) in next) {
