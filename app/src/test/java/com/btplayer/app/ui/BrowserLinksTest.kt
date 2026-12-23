@@ -4,6 +4,45 @@ import com.btplayer.app.ui.browser.*
 import java.net.InetAddress
 
 class BrowserLinksTest {
+    fun snifferRecognizesMagnetPathsWithoutChangingNavigation() {
+        val hash = "ab".repeat(20)
+        val detail = "https://example.org/en/magnet/" + hash.uppercase() + "/?tr=private#fragment"
+        val result = checkNotNull(sniffedBrowserLink(detail, "下载", "Demo\n1.5 GiB", false))
+        check(!result.isTorrent && result.title == "Demo" && result.sizeHint == "1.5 GiB")
+        check(result.link == "magnet:?xt=urn:btih:$hash")
+        check(browserLink(detail) == null)
+        for (raw in listOf(
+            "https://example.org/magnet/${hash}0", "https://example.org/notmagnet/$hash",
+            "https://example.org/magnet/$hash/file", "https://example.org/?url=/magnet/$hash",
+            "https://example.org/#/magnet/$hash", "https://127.0.0.1/magnet/$hash",
+            "http://example.org/magnet/$hash", "https://user@example.org/magnet/$hash",
+        )) check(sniffedBrowserLink(raw, "", "", true) == null) { raw }
+        val torrent = "https://example.org/demo.torrent?path=/magnet/$hash"
+        check(sniffedBrowserLink(torrent, "", "", false)?.link == torrent)
+    }
+
+    fun snifferRequiresExactHashFieldsAndNormalizesDuplicates() {
+        val hash = "a1".repeat(20)
+        val magnet = "magnet:?xt=urn:btih:$hash"
+        val links = listOf(
+            sniffedBrowserLink(hash.uppercase(), "", "", true),
+            sniffedBrowserLink(hash, "Info Hash:", "Info Hash:\n$hash\nDemo", false),
+            sniffedBrowserLink(hash, "种子哈希值：", "", false),
+            sniffedBrowserLink(hash, "BTIH", "", false),
+            sniffedBrowserLink("https://example.org/magnet/$hash", "", "", false),
+            sniffedBrowserLink("$magnet&tr=private", "", "", false),
+        )
+        check(links.map { it?.link }.distinct() == listOf(magnet))
+        check(links[1]?.title == "Demo")
+        check(sniffedBrowserLink(hash, "BTIH", "Info Hash: $hash", false)?.title == "磁力链接")
+        check(sniffedBrowserLink(hash, "", "Demo $hash", true)?.title == "Demo $hash")
+        check(sniffedBrowserLink(hash, "", "", false) == null)
+        check(sniffedBrowserLink(hash, "SHA-1", "", true) == null)
+        for (bad in listOf(hash.drop(1), hash + "0", "g" + hash.drop(1), "token=$hash", "a".repeat(64))) {
+            check(sniffedBrowserLink(bad, "BTIH", "", true) == null)
+        }
+    }
+
     fun snifferUsesLocalTitleAndOneUnambiguousSize() {
         val url = "https://example.org/files/42.torrent?token=private"
         val file = checkNotNull(browserLink(url, "下载", "示例影片 第 2 集\n1.25 GiB\n种子文件"))

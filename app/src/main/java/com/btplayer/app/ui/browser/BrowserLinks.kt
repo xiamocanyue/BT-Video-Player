@@ -142,8 +142,35 @@ private val unsafeLabel = Regex("""(?i)://|magnet:|[?&]\w+=|[\u202a-\u202e\u2066
 private fun String.pageText(): String = trim().takeUnless(unsafeLabel::containsMatchIn)
     ?.filterNot { it.isISOControl() }.orEmpty()
 
+private val magnetPath = Regex("""/magnet/([0-9a-f]{40})/?$""", RegexOption.IGNORE_CASE)
+private val bareInfoHash = Regex("[0-9a-fA-F]{40}")
+private val infoHashLabel = Regex("""(?:info[ _-]?hash|btih|种子哈希值?)\s*[:：=]?""", RegexOption.IGNORE_CASE)
+
+private fun String.isHashField(): Boolean {
+    if (infoHashLabel.matches(this)) return true
+    if (!bareInfoHash.matches(takeLast(40))) return false
+    val prefix = dropLast(40).trim()
+    return prefix.isEmpty() || infoHashLabel.matches(prefix)
+}
+
+// Interpret web paths as magnets only in scan results. Tapping a detail link still opens its page.
+internal fun sniffedBrowserLink(raw: String, label: String, context: String, allowBareHash: Boolean): BrowserLink? {
+    if (bareInfoHash.matches(raw)) {
+        val labelled = infoHashLabel.matches(label.trim())
+        if (!labelled && (label.isNotBlank() || !allowBareHash)) return null
+        return browserLink("magnet:?xt=urn:btih:$raw", context = context)
+    }
+    if (raw.startsWith("https://", true) && raw.contains("/magnet/", true)) {
+        val url = browserUrl(raw) ?: return null
+        val hash = magnetPath.find(url.encodedPath)?.groupValues?.get(1)
+        if (hash != null) return browserLink("magnet:?xt=urn:btih:$hash", label, context)
+    }
+    return browserLink(raw, label, context)
+}
+
 private fun String.usefulTitle(): String? = take(120).trim().takeIf {
-    it.length >= 2 && it.any(Char::isLetter) && !genericLinkTitle.matches(it) && !pageSize.matches(it)
+    it.length >= 2 && it.any(Char::isLetter) && !genericLinkTitle.matches(it) && !pageSize.matches(it) &&
+        !it.isHashField()
 }
 
 internal fun browserLink(raw: String, label: String = "", context: String = ""): BrowserLink? {

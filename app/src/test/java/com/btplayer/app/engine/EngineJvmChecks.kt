@@ -275,6 +275,8 @@ object EngineJvmChecks {
             ::subtitleLabelsRespectScriptBeforeRegion,
             ::chineseSubtitleFiltersPreserveUnspecifiedResults,
             ::compactChineseSubtitleTagsStayInFilters,
+            BrowserLinksTest()::snifferRecognizesMagnetPathsWithoutChangingNavigation,
+            BrowserLinksTest()::snifferRequiresExactHashFieldsAndNormalizesDuplicates,
             BrowserLinksTest()::snifferUsesLocalTitleAndOneUnambiguousSize,
             BrowserLinksTest()::snifferDropsAmbiguousSizesAndUnsafeLabels,
             BrowserLinksTest()::browserRejectsUnsafeRoutesAndEncodesTemplateQueries,

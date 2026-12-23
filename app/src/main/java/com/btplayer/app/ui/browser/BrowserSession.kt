@@ -326,13 +326,17 @@ internal class BrowserSession(
         if (subtitleMode) return
         val web = view ?: return
         val epoch = generation
-        web.evaluateJavascript(SCAN_PUBLIC_LINKS) { response ->
+        val allowBareHash = current?.host?.removePrefix("www.")?.let(::isPublicDhtHost) == true
+        val script = SCAN_PUBLIC_LINKS + if (allowBareHash) "(true)" else "(false)"
+        web.evaluateJavascript(script) { response ->
             if (generation != epoch || view !== web || response == null || response.length > MAX_BROWSER_TEXT) return@evaluateJavascript
             val rows = runCatching { JSONArray(response) }.getOrNull() ?: return@evaluateJavascript
             val seen = linkedMapOf<String, BrowserLink>()
             for (i in 0 until minOf(rows.length(), MAX_BROWSER_LINKS)) {
                 val row = rows.optJSONArray(i) ?: continue
-                val item = browserLink(row.optString(0), row.optString(1), row.optString(2)) ?: continue
+                val item = sniffedBrowserLink(
+                    row.optString(0), row.optString(1), row.optString(2), allowBareHash,
+                ) ?: continue
                 seen.putIfAbsent(item.link, item)
             }
             links = seen.values.toList()
@@ -342,8 +346,9 @@ internal class BrowserSession(
 
 // Fixed app code only, no string interpolation, injected callbacks, page source or form fields.
 private const val SCAN_PUBLIC_LINKS = """
-(function(){
+(function(allowBareHash){
   var out=[], seen=new Set(), budget=24000;
+  var infoLabel=/^(?:info[ _-]?hash|btih|种子哈希值?)\s*[:：=]?$/i;
   var excluded='script,style,form,input,textarea,select,[contenteditable],[hidden],[aria-hidden="true"]';
   function visible(el){
     return el && !el.closest(excluded) && el.getClientRects().length && getComputedStyle(el).visibility==='visible';
@@ -370,19 +375,34 @@ private const val SCAN_PUBLIC_LINKS = """
   var anchors=document.links;
   for(var i=0;i<anchors.length && i<1500 && out.length<50;i++){
     var a=anchors[i], href=a.href;
-    if(typeof href==='string' && (/^magnet:\?/i.test(href)||/\.torrent(?:[?#]|$)/i.test(href))){
-      if(visible(a)) add(href,[a.title,a.getAttribute('aria-label'),a.innerText].filter(Boolean).join('\n'),a);
+    if(typeof href!=='string')continue;
+    var pathLink=a.protocol==='https:' && /\/magnet\/[0-9a-f]{40}\/?$/i.test(a.pathname);
+    if(pathLink || /^magnet:\?/i.test(href) || /\.torrent(?:[?#]|$)/i.test(href)){
+      if(visible(a)) add(pathLink?href.split(/[?#]/,1)[0]:href,
+        [a.title,a.getAttribute('aria-label'),a.innerText].filter(Boolean).join('\n'),a);
     }
   }
   if(document.body){
-    var walker=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var walker=document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), previousLabel='';
     for(var j=0;j<2500 && out.length<50;j++){
       var n=walker.nextNode(); if(!n)break;
       var text=n.nodeValue.slice(0,4096), p=n.parentElement;
+      var value=text.trim();
+      if(!value)continue;
+      var prefix=previousLabel;
+      previousLabel='';
+      if(infoLabel.test(value) && visible(p))previousLabel=value;
+      // Accept an entire hash field, including a label in the preceding table cell.
+      if(n.nodeValue.length<=4096 && /[a-f0-9]{40}$/i.test(value)){
+        var field=value.slice(0,-40).trim();
+        if((field?infoLabel.test(field):prefix||allowBareHash) && visible(p)){
+          add(value.slice(-40),field||prefix,p);
+        }
+      }
       if(!/magnet:\?/i.test(text)||!visible(p))continue;
       (text.match(/magnet:\?[^\s<>"'，；。、,;]+/ig)||[]).forEach(function(u){add(u,'',p);});
     }
   }
   return out;
-})()
+})
 """
