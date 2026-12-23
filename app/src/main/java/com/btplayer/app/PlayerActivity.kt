@@ -27,6 +27,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.btplayer.app.core.model.PlaybackTarget
+import com.btplayer.app.engine.source.onlineCoverValue
+import com.btplayer.app.engine.source.onlineTarget
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.RetentionIntent
 import com.btplayer.app.core.model.TorrentFileRef
@@ -376,7 +378,8 @@ class PlayerActivity : ComponentActivity() {
                     },
                     onOpenSubtitleTab = { query, tab ->
                         if (!subtitleBusy) scope.launch {
-                            onlineKeyword = if (torrentTarget == null) subtitleKeyword(query) else {
+                            onlineKeyword = if (target is PlaybackTarget.Online) target.mediaKey.code
+                            else if (torrentTarget == null) subtitleKeyword(query) else {
                                 val name = container.playerController.torrentFileName(playbackHost, torrentTarget)
                                 torrentSubtitleKeyword(name, query, torrentTarget.file.torrentId, torrentCard?.title)
                             }
@@ -427,6 +430,8 @@ class PlayerActivity : ComponentActivity() {
         private const val EXTRA_KIND = "btplayer.kind"
         private const val EXTRA_TORRENT_ID = "btplayer.torrentId"
         private const val EXTRA_FILE_INDEX = "btplayer.fileIndex"
+        private const val EXTRA_ONLINE_KEY = "btplayer.onlineKey"
+        private const val EXTRA_ONLINE_COVER = "btplayer.onlineCover"
         private const val EXTRA_LOCAL_ID = "btplayer.localId"
         private const val EXTRA_LOCAL_URI = "btplayer.localUri"
         private const val EXTRA_TITLE = "btplayer.title"
@@ -448,6 +453,11 @@ class PlayerActivity : ComponentActivity() {
                     putExtra(EXTRA_TORRENT_ID, target.file.torrentId)
                     putExtra(EXTRA_FILE_INDEX, target.file.fileIndex)
                 }
+                is PlaybackTarget.Online -> {
+                    putExtra(EXTRA_KIND, "ONLINE")
+                    putExtra(EXTRA_ONLINE_KEY, target.mediaKey.encoded)
+                    putExtra(EXTRA_ONLINE_COVER, onlineCoverValue(target.cover))
+                }
                 is PlaybackTarget.Local -> {
                     putExtra(EXTRA_KIND, "LOCAL")
                     putExtra(EXTRA_LOCAL_ID, target.importId)
@@ -464,6 +474,8 @@ class PlayerActivity : ComponentActivity() {
                     val fileIndex = intent.getIntExtra(EXTRA_FILE_INDEX, -1).takeIf { it >= 0 } ?: return null
                     PlaybackTarget.Torrent(TorrentFileRef(torrentId, fileIndex))
                 }
+                "ONLINE" -> onlineTarget(intent.getStringExtra(EXTRA_ONLINE_KEY),
+                    intent.getStringExtra(EXTRA_TITLE).orEmpty(), intent.getStringExtra(EXTRA_ONLINE_COVER))
                 "LOCAL" -> {
                     val importId = intent.getStringExtra(EXTRA_LOCAL_ID)?.takeIf { it.isNotBlank() } ?: return null
                     val uriText = intent.getStringExtra(EXTRA_LOCAL_URI)?.takeIf { it.isNotBlank() } ?: return null

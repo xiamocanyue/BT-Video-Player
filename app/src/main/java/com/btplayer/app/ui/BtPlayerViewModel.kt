@@ -83,6 +83,10 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         container.settings.update { it.copy(subtitleAppearance = style) }
     }
 
+    internal val onlineSource = container.settings.onlineSource
+    internal suspend fun saveOnlineSource(template: String, hosts: String) =
+        container.settings.saveOnlineSource(template, hosts)
+
     val settings: StateFlow<AppSettings> = container.settings.settings.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -780,14 +784,15 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
                 val key = PlaybackMediaKey.parse(entity.mediaKey) as? PlaybackMediaKey.Local ?: return null
                 PlaybackTarget.Local(key.importId, Uri.parse(entity.localUri))
             }
-            else -> return null
+            else -> com.btplayer.app.engine.source.onlineTarget(entity.mediaKey, entity.title, entity.coverPath)
+                ?: return null
         }
         return PlaybackHistoryItem(
             target = target,
             positionMs = entity.positionMs,
             durationMs = entity.durationMs,
             title = entity.title,
-            coverPath = entity.coverPath,
+            coverPath = if (target is PlaybackTarget.Online) null else entity.coverPath,
             updatedAt = entity.updatedAt,
         )
     }

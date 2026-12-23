@@ -22,6 +22,7 @@ import com.btplayer.app.engine.source.SubtitleSearchTest
 import com.btplayer.app.engine.source.SubtitleServiceTest
 import com.btplayer.app.engine.source.SubtitleCancellationTest
 import com.btplayer.app.engine.source.SubtitleLibraryTest
+import com.btplayer.app.engine.source.OnlinePlaybackTest
 import com.btplayer.app.ui.AggregateSearchTest
 import com.btplayer.app.ui.player.chineseSubtitleFiltersPreserveUnspecifiedResults
 import com.btplayer.app.ui.player.compactChineseSubtitleTagsStayInFilters
@@ -450,6 +451,9 @@ object EngineJvmChecks {
             ::samplingKeepsBothAxesStrictlyMonotonic,
             ::snapSegmentsTrimPieceAndUseKeyframe,
             ::offsetAtInvertsTimeInterpolation,
+            OnlinePlaybackTest()::historyKeepsWorkAndOriginButNotTemporaryUrls,
+            OnlinePlaybackTest()::templateAndVideoTagsKeepRequestsWithinConfiguredHosts,
+            OnlinePlaybackTest()::resumeFetchesANewManifestForTheSameWork,
             OnlineHlsTest()::rewritesRedirectedVodAndLoadsOnlyRequestedSegments,
             OnlineHlsTest()::rejectsUnsafeOrUnsupportedPlaylists,
             OnlineHlsTest()::rejectsNonTransportStreamAndTruncation,

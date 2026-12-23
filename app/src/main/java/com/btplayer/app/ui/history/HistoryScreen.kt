@@ -122,6 +122,7 @@ fun HistoryScreen(
                     val kindTag = when (item.target) {
                         is PlaybackTarget.Torrent -> "BT"
                         is PlaybackTarget.Local -> "本地"
+                        is PlaybackTarget.Online -> "在线"
                     }
                     val fraction = progressFraction(item.positionMs, item.durationMs)
                     BtSectionCard(
@@ -143,6 +144,7 @@ fun HistoryScreen(
                             Box(modifier = Modifier.width(62.dp)) {
                                 PosterCoverBox(
                                     coverPathOrUrl = item.coverPath,
+                                    sourceCover = (item.target as? PlaybackTarget.Online)?.cover,
                                     codeBadge = kindTag,
                                     placeholderTitle = item.title,
                                     colorSeed = torrentTarget?.file?.torrentId ?: item.mediaKey.encoded,
@@ -153,7 +155,9 @@ fun HistoryScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Text(
-                                    text = item.title,
+                                    text = (item.target as? PlaybackTarget.Online)?.let {
+                                        "${it.mediaKey.code} · ${it.mediaKey.host}\n${item.title}"
+                                    } ?: item.title,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = palette.inkPrimary,
                                     maxLines = 2,

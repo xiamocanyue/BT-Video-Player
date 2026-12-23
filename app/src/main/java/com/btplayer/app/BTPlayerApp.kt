@@ -108,7 +108,7 @@ class AppContainer(context: Context) {
             val subtitles = SubtitleService(sourceNetwork, catalog.activeRules,
                 mirrors, subtitleCharsetHelper, storage.btSubtitleWrites) { key ->
                 when (key) {
-                    is PlaybackMediaKey.Local -> storage.subtitleDirectory(key)
+                    is PlaybackMediaKey.Local, is PlaybackMediaKey.Online -> storage.subtitleDirectory(key)
                     is PlaybackMediaKey.Bt -> {
                         val task = torrents.find(key.torrentId)?.takeUnless { it.forgetRequested }
                             ?: throw java.io.IOException("Task unavailable")
@@ -161,7 +161,7 @@ class AppContainer(context: Context) {
     val rangeServer by lazy { LocalRangeServer(engineScope, torrentEngine) }
     val subtitleCharsetHelper = SubtitleCharsetHelper()
     private val playerInstance = lazy {
-        MpvPlayerController(app, engineScope, rangeServer, torrentEngine, torrents, storage, subtitleCharsetHelper, settings, snapshots)
+        MpvPlayerController(app, engineScope, rangeServer, torrentEngine, torrents, storage, subtitleCharsetHelper, settings, snapshots, sourceNetwork)
     }
     val playerController by playerInstance
     val previewEngine by lazy {

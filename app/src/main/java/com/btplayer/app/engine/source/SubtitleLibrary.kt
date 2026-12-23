@@ -59,7 +59,8 @@ internal class SubtitleLibrary(
     suspend fun scan(): SubtitleInventory = withContext(Dispatchers.IO) {
         val groups = mutableListOf<SubtitleGroup>()
         val titles = repository.observeHistory().first().mapNotNull { history ->
-            val key = PlaybackMediaKey.parse(history.mediaKey) as? PlaybackMediaKey.Local ?: return@mapNotNull null
+            val key = PlaybackMediaKey.parse(history.mediaKey) ?: return@mapNotNull null
+            if (key is PlaybackMediaKey.Bt) return@mapNotNull null
             storage.mediaStorageKey(key) to history.title
         }.toMap()
         var incomplete = false
