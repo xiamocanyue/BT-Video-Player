@@ -7,6 +7,57 @@ import java.io.IOException
 import java.nio.file.Files
 
 class PlatformSrtTest {
+    fun normalSpeedAfterPauseResetsTheVideoAndSubtitleClock() {
+        val srt = PlatformSrt("1\n00:00:14,000 --> 00:00:18,000\n下一站".lineSequence())
+        val remaining = checkNotNull(srt.frameAt(11_000).nextChangeMs) - 11_000
+        for (initial in listOf(2f, 0.75f)) {
+            val speed = PlatformPlaybackSpeed()
+            var actual = 1f
+            speed.target = initial
+            speed.sync(actual) { actual = it }
+            check(actual == initial)
+            check(speed.subtitleWaitMs(remaining) == if (initial == 2f) 1_500L else 4_000L)
+
+            // The picker changes while paused. The player retains its old rate until resume.
+            speed.target = 1f
+            check(actual == initial)
+            speed.sync(actual) { actual = it }
+            check(actual == 1f && speed.subtitleWaitMs(remaining) == 3_000L)
+        }
+    }
+
+    fun longWaitRechecksTheMediaClockBeforeChangingTheCue() {
+        val speed = PlatformPlaybackSpeed()
+        val srt = PlatformSrt("1\n00:00:14,000 --> 00:00:18,000\n下一站".lineSequence())
+        fun waitAt(position: Long): Long {
+            val frame = srt.frameAt(position)
+            check(frame.text == null)
+            return speed.nextSubtitleCheckMs(checkNotNull(frame.nextChangeMs) - position)
+        }
+        check(waitAt(11_000L) == 2_500L)
+        // Re-read the clock after a forward or backward correction, without advancing the cue early.
+        check(waitAt(13_850L) == 150L)
+        check(waitAt(13_200L) == 800L)
+        check(srt.frameAt(14_000L).text == "下一站")
+        speed.target = 2f
+        check(waitAt(11_000L) == 1_000L)
+        check(waitAt(13_000L) == 500L)
+    }
+
+    fun speedSyncUsesTheCurrentDecoderRateAndSkipsRedundantWrites() {
+        val speed = PlatformPlaybackSpeed()
+        speed.sync(1f) { error("Already playing at normal speed") }
+        speed.target = 1.25f
+        val writes = mutableListOf<Float>()
+        speed.sync(2f) { writes.add(it) }
+        speed.sync(1.25f) { writes.add(it) }
+        // A decoder may reset to its default after a seek.
+        speed.sync(1f) { writes.add(it) }
+        check(writes == listOf(1.25f, 1.25f))
+        check(speed.subtitleWaitMs(2_500L) == 2_000L)
+        check(speed.subtitleWaitMs(1L) == 10L)
+    }
+
     fun cuesClearInGapsAndFollowSeeksInBothDirections() {
         val srt = PlatformSrt((
             "\uFEFF1\r\n00:00:20,010 --> 00:03:40,000\r\n下一站\r\n\r\n" +
