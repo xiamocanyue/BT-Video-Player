@@ -415,6 +415,18 @@ class SubtitleCharsetTest {
         assertEquals("<b> &lt; & 中文", plainSubtitleText("&lt;b&gt; &amp;lt; &amp; &#x4e2d;&#25991;"))
     }
 
+    fun systemPlayerDistinguishesMissingSrtFromDamagedZip() {
+        val text = cue("对白").toByteArray()
+        val zip = archive("sub/a.ass" to text, "sub/b.vtt" to text)
+        assertThrows<MissingSrtInZip> { helper.readSource(zip.inputStream(), "mix.zip", true) }
+        assertThrows<IncompleteSubtitleZip> {
+            helper.readSource(zip.copyOf(zip.size - 1).inputStream(), "mix.zip", true)
+        }
+        assertEquals("sub/a.ass", helper.readSource(zip.inputStream(), "mix.zip", false).name)
+        val mixed = archive("sub/a.ass" to text, "sub/b.SRT" to text)
+        assertEquals("sub/b.SRT", helper.readSource(mixed.inputStream(), "mix.zip", true).name)
+    }
+
     fun zipPreviewPreservesEntryAndChecksRemainder() {
         val first = cue("等等").toByteArray(charset("Big5"))
         val second = cue("片尾").toByteArray(charset("GBK"))
