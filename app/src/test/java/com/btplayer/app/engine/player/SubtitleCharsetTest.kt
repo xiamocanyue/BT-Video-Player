@@ -269,6 +269,59 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun srtFractionsKeepMillisecondBoundariesAcrossImportAndSeek() = runBlocking {
+        val directory = Files.createTempDirectory("srt-fractions").toFile()
+        try {
+            for (fraction in listOf("5432", "54321", "543210")) {
+                val raw = "标题\r\n\r\n17\r\n00:00:00,000000 --> 00:01:20.$fraction X1:10\r\n" +
+                    "第一句 2.123456\r\n\r\n18\r\n01:20,$fraction-->00:03:40.9\r\n第二句\r\n"
+                val original = raw.toByteArray()
+                assertEquals("srt", helper.detectFormat(raw))
+                assertEquals("第一句 2.123456\n第二句", subtitlePreview(raw))
+                val copy = helper.convert(original.inputStream(), "test.srt", directory)
+                val playback = copy.readText()
+                assertEquals("17\r\n00:00:00,000 --> 00:01:20,543 X1:10\r\n第一句 2.123456\r\n\r\n" +
+                    "18\r\n00:01:20,543 --> 00:03:40,900\r\n第二句\r\n", playback)
+                assertEquals(playback, helper.playbackSrt(playback))
+                val timeline = PlatformSrt(playback.lineSequence())
+                assertEquals("第二句", timeline.frameAt(90_000).text)
+                assertEquals("第一句 2.123456", timeline.frameAt(80_542).text)
+                assertEquals("第二句", timeline.frameAt(80_543).text)
+                assertEquals(null, timeline.frameAt(220_900).text)
+                check(original.contentEquals(raw.toByteArray()))
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    fun srtAllowsUnpaddedFieldsWithoutAcceptingBrokenClocks() {
+        val raw = "0:0:0.1 --> 0:1:2.000999\n开始\n\n0:1:2.000999 --> 0:1:5.9000\n下一句"
+        assertEquals("srt", helper.detectFormat(raw))
+        assertEquals("开始\n下一句", subtitlePreview(raw))
+        assertEquals("1\n00:00:00,100 --> 00:01:02,000\n开始\n\n2\n00:01:02,000 --> 00:01:05,900\n下一句",
+            helper.playbackSrt(raw))
+        for (range in listOf("0:60:0 --> 0:61:0", "0:0:0 --> 0:0:60", "1:2 --> 2:3",
+            "00:01.1234567 --> 00:02.5", "00:01.0001 --> 00:01.0009", "01:01.123456 --> 01:01.1234")) {
+            val invalid = "1\n$range\n台词"
+            assertEquals(null, helper.detectFormat(invalid))
+            assertEquals(invalid, helper.playbackSrt(invalid))
+        }
+        assertEquals(null, helper.detectFormat("WEBVTT\n\n00:00.000000 --> 00:02.555555\n台词"))
+        assertEquals(null, helper.detectFormat("00:00:00,000000 --> 00:00:05,123456\n"))
+    }
+
+    fun dottedSrtIndicesStayOutOfDialogue() {
+        val raw = "17.\n00:00:01,000 --> 00:00:02,000\n年份\n2026.\n\n" +
+            "18.\n00:00:02,000 --> 00:00:03,000\n2."
+        val expected = raw.replace("17.\n", "17\n").replace("18.\n", "18\n")
+        assertEquals(expected, helper.playbackSrt(raw))
+        assertEquals("年份\n2026.\n2.", subtitlePreview(raw))
+        val timeline = PlatformSrt(expected.lineSequence())
+        assertEquals("年份\n2026.", timeline.frameAt(1_999).text)
+        assertEquals("2.", timeline.frameAt(2_000).text)
+    }
+
     fun numberedSrtPadsShortFractionsWithoutRewritingDialogue() {
         val line = "00:00:02,05 --> 00:00:20.9 X1:20 X2:100"
         val file = "27\r\n$line\r\n<i>时间 00:00:02,05 --> 00:00:20.9</i>\r\n\r\n" +

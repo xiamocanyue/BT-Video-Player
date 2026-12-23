@@ -42,24 +42,37 @@ internal class SubtitleSource(val name: String, val bytes: ByteArray, val archiv
 internal class DecodedSubtitle(val text: String, val charset: Charset)
 
 // Accept the short mm:ss.fraction form used by some downloads, but not bare clock ranges in dialogue.
-private const val SRT_TIME = """(\d{1,3}:[0-5]\d:[0-5]\d|[0-5]\d:[0-5]\d(?=[,.]))(?:[,.](\d{1,3}))?"""
+private const val SRT_TIME = """(\d{1,3}:[0-5]?\d:[0-5]?\d|[0-5]\d:[0-5]\d(?=[,.]))(?:[,.](\d{1,6}))?"""
+private val paddedSrtClock = Regex("""\d{1,3}:\d\d:\d\d""")
 // A few editors insert a BOM between concatenated cues. Never match a line break as padding.
 internal const val SRT_SPACE = """[\t\p{Zs}\uFEFF\u200B]"""
 private const val SRT_EOL = """(?:\r\n?|\n)"""
+private const val SRT_INDEX = """$SRT_SPACE*([0-9]+)\.?$SRT_SPACE*($SRT_EOL)"""
 private const val SRT_TIMING = """$SRT_SPACE*$SRT_TIME($SRT_SPACE*-->$SRT_SPACE*)$SRT_TIME($SRT_SPACE+.*)?"""
 internal val srtTimingLine = Regex("""(?m)^$SRT_TIMING$""")
 
 // Only treat a number as an index at a block boundary. A numeric line of dialogue
 // immediately before an unnumbered timestamp must keep its original spacing.
 private val srtHeader = Regex(
-    """(?m)(?:(\A|^$SRT_SPACE*$SRT_EOL)$SRT_SPACE*([0-9]+)$SRT_SPACE*($SRT_EOL))?^$SRT_TIMING$""",
+    """(?m)(?:(\A|^$SRT_SPACE*$SRT_EOL)$SRT_INDEX)?^$SRT_TIMING$""",
 )
 
-private val firstSrtIndex = Regex("""(?m)^$SRT_SPACE*([0-9]+)$SRT_SPACE*($SRT_EOL)$SRT_SPACE*\z""")
+private val firstSrtIndex = Regex("""(?m)^$SRT_INDEX$SRT_SPACE*\z""")
 
-// libmpv treats ,90 as 90 milliseconds. A decimal fraction of .90 means 900 ms.
-private fun srtTimestamp(clock: String, fraction: String): String =
-    (if (clock.length == 5) "00:$clock" else clock) + "," + fraction.padEnd(3, '0')
+// libmpv reads the digits as milliseconds. Normalize decimal fractions to the
+// same millisecond boundary for detection, both players and adjacent cues.
+private fun srtTimestamp(clock: String, fraction: String): String {
+    val fields = clock.split(':')
+    val hours = if (fields.size == 3) fields.first().padStart(2, '0') else "00"
+    val minutes = fields[fields.lastIndex - 1].padStart(2, '0')
+    val seconds = fields.last().padStart(2, '0')
+    return "$hours:$minutes:$seconds," + fraction.take(3).padEnd(3, '0')
+}
+
+internal fun increasingSrt(line: String): Boolean {
+    val (start, from, _, end, to) = srtTimingLine.matchEntire(line)?.destructured ?: return false
+    return increasing(srtTimestamp(start, from), srtTimestamp(end, to))
+}
 
 private fun normalizeSrtTimes(text: String): String {
     var copied = 0
@@ -70,7 +83,7 @@ private fun normalizeSrtTimes(text: String): String {
         val prefix = blank + index + newline
         val suffix = if (settings.isEmpty() || settings.startsWith(' ')) settings else " " + settings.drop(1)
         if (cue.value.startsWith(prefix + start) && arrow == " --> " && suffix == settings &&
-            start.length > 5 && end.length > 5 && from.length == 3 && to.length == 3
+            from.length == 3 && to.length == 3 && paddedSrtClock.matches(start) && paddedSrtClock.matches(end)
         ) continue
         val begin = srtTimestamp(start, from)
         val finish = srtTimestamp(end, to)
@@ -125,6 +138,8 @@ class SubtitleCharsetHelper {
 
     // Some online SRTs start with an empty, whole-second cue. It breaks libmpv's format probe.
     internal fun playbackSrt(text: String): String {
+        // Leave incomplete ranges and files without any playable dialogue untouched.
+        if (!hasTimedCue(text, webVtt = false)) return text
         val body = stripSrtPreamble(text).replaceFirst(emptyLeadingCue, "")
         val seconds = wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
         val normalized = normalizeSrtTimes(seconds)
