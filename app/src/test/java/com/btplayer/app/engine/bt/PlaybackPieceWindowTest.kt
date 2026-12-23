@@ -299,6 +299,75 @@ class PlaybackPieceWindowTest {
         assertEquals(mapOf(41 to 6_000), deadlines)
     }
 
+    fun unregisteredDualTrackReadsNeverClaimDeadlines() {
+        val scheduler = PieceScheduler(8 * MIB)
+        val video = TrackPieceNeed(18, PieceTrackRole.VIDEO, 0, true)
+        val audio = TrackPieceNeed(29, PieceTrackRole.AUDIO, 5_500, true)
+        scheduler.openPlayback(1, 0, 47, emptyList())
+        scheduler.updatePlaybackPlan(1, DualTrackPlan(0, 1, 15_000, listOf(video), listOf(audio)))
+
+        // advanceSeek can be followed by a disconnect or a rejected read before demand().
+        scheduler.observePlaybackRead(1, 23, 0, PieceUse.PLAYBACK, null)
+        scheduler.observePlaybackRead(1, 29, 0, PieceUse.PLAYBACK, null)
+        val deadlines = mutableMapOf<Int, Int?>()
+        scheduler.apply(true, false, { false }, { _, pieces, _ ->
+            assertEquals(setOf(18, 29), pieces)
+        }, { piece, delay -> deadlines[piece] = delay })
+        assertEquals(mapOf(18 to 0, 29 to 5_500), deadlines)
+    }
+
+    fun cancelledDualTrackReadsReleaseOnlyTheirExtraDeadlines() {
+        val size = 8 * MIB
+        val scheduler = PieceScheduler(size)
+        val video = TrackPieceNeed(18, PieceTrackRole.VIDEO, 0, true)
+        val future = TrackPieceNeed(19, PieceTrackRole.VIDEO, 5_500, true)
+        val audio = TrackPieceNeed(29, PieceTrackRole.AUDIO, 0, true)
+        val plan = DualTrackPlan(0, 1, 15_000, listOf(video, future), listOf(audio))
+        val deadlines = mutableMapOf<Int, Int>()
+        var preferred = emptySet<Int>()
+        fun apply() = scheduler.apply(true, false, { false }, { _, pieces, _ -> preferred = pieces },
+            { piece, delay -> if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay })
+
+        // Each Range response borrows its parent playback session's window.
+        val session = 1L
+        scheduler.openPlayback(session, 0, 47, emptyList())
+        scheduler.updatePlaybackPlan(session, plan)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 48L * size, 2, 1, Job(), probeBudgetId = session, release = {}).use { ref ->
+            fun block(piece: Int): PieceWaiter {
+                val waiter = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, piece.toLong() * size, 1)
+                waiter.key = PieceKey("fixture", 1, piece)
+                scheduler.demand(waiter, size, false)
+                return waiter
+            }
+
+            val first = block(23)
+            val duplicate = block(23)
+            val prefetch = block(19)
+            apply()
+            check(deadlines[23] == 0 && deadlines[19] == 0)
+            scheduler.remove(first)
+            apply()
+            check(deadlines[23] == 0 && 23 in preferred)
+            scheduler.remove(duplicate)
+            scheduler.remove(prefetch)
+            apply()
+            check(23 !in preferred && 23 !in deadlines)
+            assertEquals(mapOf(18 to 0, 19 to 5_500, 29 to 0), deadlines)
+
+            // A new audio selection can arrive without a seek or backend replacement.
+            val oldAudio = block(29)
+            apply()
+            assertEquals(PieceTrackRole.AUDIO, scheduler.roleForPiece(29))
+            scheduler.updatePlaybackPlan(session, plan.copy(audioPieces = listOf(audio.copy(piece = 30))))
+            apply()
+            check(deadlines[29] == 0 && deadlines[30] == 0)
+            scheduler.remove(oldAudio)
+            apply()
+            check(29 !in preferred)
+            assertEquals(mapOf(18 to 0, 19 to 5_500, 30 to 0), deadlines)
+        }
+    }
+
     /**
      * Reproduces Sample B (4966160 at 546.9..556.9s): video pieces 334..341, audio pieces 474..483,
      * verifying both 336 & 477 stay prioritized at 550s, alternating GETs never evict the other track,
