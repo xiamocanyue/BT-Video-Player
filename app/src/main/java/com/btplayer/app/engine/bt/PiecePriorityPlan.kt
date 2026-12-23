@@ -35,22 +35,34 @@ internal fun sameStemCompanions(files: List<TorrentFileLayout>, index: Int): Lis
     // Episode.alt.zh.srt belongs to Episode.alt.mkv if present, otherwise it can
     // accompany Episode.mkv. Match complete dot-delimited stems, not partial words.
     val otherStems = files.asSequence().filter {
-        !it.isPadding && it.sizeBytes > 0 && it.relativePath.startsWith(prefix) &&
+        !it.isPadding && it.sizeBytes > 0 && it.relativePath.startsWith(prefix, ignoreCase = true) &&
+            it.relativePath.substringBeforeLast('/', "") == directory &&
             it.relativePath.substringAfterLast('.', "").lowercase() in videoExtensions
     }.map { it.relativePath.substringBeforeLast('.') }.filter { it != stem }.toHashSet()
 
-    fun matches(name: String): Boolean {
-        if (name == stem) return true
-        if (!name.startsWith(prefix)) return false
-        if (otherStems.isEmpty()) return true
+    fun matcher(siblings: Set<String>, ignoreCase: Boolean) = fun(name: String): Boolean {
+        if (name.equals(stem, ignoreCase)) return true
+        if (!name.startsWith(prefix, ignoreCase)) return false
+        if (siblings.isEmpty()) return true
         var candidate = name
         while (candidate.length > stem.length) {
-            if (candidate in otherStems) return false
+            if (candidate in siblings) return false
             candidate = candidate.substringBeforeLast('.')
         }
         return true
     }
+
+    // A sibling differing only in case requires exact spelling. Longer stems still
+    // reserve their subtitles even if their case is ambiguous.
+    val subtitleStems = otherStems.toSortedSet(String.CASE_INSENSITIVE_ORDER)
+    val subtitleMatches = matcher(subtitleStems, ignoreCase = stem !in subtitleStems)
+    val exactMatches = matcher(otherStems, ignoreCase = false)
     return files.filter {
+        if (!it.relativePath.startsWith(prefix, ignoreCase = true)) return@filter false
+        val matches = when (it.relativePath.substringAfterLast('.', "").lowercase()) {
+            "srt", "ass", "ssa", "vtt" -> subtitleMatches
+            else -> exactMatches
+        }
         val name = it.relativePath.substringBeforeLast('.')
         !it.isPadding && isCompanion(it.relativePath.substringAfterLast('.', "").lowercase(), it.sizeBytes) &&
             name.substringBeforeLast('/', "") == directory && matches(name)

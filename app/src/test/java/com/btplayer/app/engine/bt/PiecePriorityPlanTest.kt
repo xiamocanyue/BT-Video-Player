@@ -67,6 +67,23 @@ class PiecePriorityPlanTest {
         assertEquals(listOf(1), sameStemCompanions(files, 4))
     }
 
+    fun mixedCaseSubtitlesUseTheMostSpecificUnambiguousVideo() {
+        val files = listOf(
+            "S/Clip.mkv", "S/clip.srt", "S/CLIP.01.mp4", "S/Clip.01.zh.srt", "S/clip.01.en.ass",
+            "S/clip.jpg", "S/clip.sup", "s/clip.mp4", "S/Clip.01.jpg", "S/clip.mp4",
+            "S/Clip.srt", "S/CLIP.srt", "S/clip.01.mkv", "S/CLIP.01.srt",
+        ).mapIndexed { index, path -> TorrentFileLayout(index, path, 1024) }
+        // Without a same-directory case collision, only text subtitles get the fallback.
+        val unique = files.take(9)
+        assertEquals(listOf(1, 8), sameStemCompanions(unique, 0))
+        assertEquals(listOf(3, 4), sameStemCompanions(unique, 2))
+        // A third spelling belongs to neither sibling, nor to the shorter video.
+        assertEquals(listOf(8, 10), sameStemCompanions(files, 0))
+        assertEquals(listOf(1, 5, 6), sameStemCompanions(files, 9))
+        assertEquals(listOf(13), sameStemCompanions(files, 2))
+        assertEquals(listOf(4), sameStemCompanions(files, 12))
+    }
+
     fun playbackFileOutranksOtherFilesAndRestoresAfterPlayback() {
         val priorities = arrayOf(Priority.DEFAULT, Priority.DEFAULT, Priority.TOP_PRIORITY)
         val plan = PiecePriorityPlan(priorities, emptySet(), setOf(0, 1))

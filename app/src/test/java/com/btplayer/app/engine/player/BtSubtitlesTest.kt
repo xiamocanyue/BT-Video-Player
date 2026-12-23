@@ -63,6 +63,15 @@ class BtSubtitlesTest {
         assertEquals(31, limited.first().file.fileIndex)
     }
 
+    fun mixedCaseSubtitleNamesKeepLanguageOrderAndExactDirectory() {
+        val matches = candidates(
+            "Season/show.01.en.srt", "Season/SHOW.01.chs.ASS", "Season/sHow.01.cht.ssa",
+            "Season/shOW.01.vtt", "season/Show.01.srt", "Season/SHOW.010.zh.srt",
+            "Season/Show.01.zh-CN.srt", "Season/show.01.zh-cn.mp4",
+        )
+        assertEquals(listOf(2, 3, 4, 1), matches.map { it.file.fileIndex })
+    }
+
     fun platformFiltersUnsupportedFilesBeforeRankingAndCapping() {
         val unsupported = (1..12).map { "Show.chs.$it." + listOf("ass", "SSA", "vtt")[it % 3] }
         val paths = listOf("Show.mp4") + unsupported + listOf("Show.en.srt", "Show.cht.srt", "Show.chs.SRT")
