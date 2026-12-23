@@ -5,6 +5,7 @@ import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.engine.bt.TorrentCoordinator
+import com.btplayer.app.engine.bt.TorrentReadRef
 import com.btplayer.app.engine.bt.sameStemCompanions
 import java.io.File
 import java.io.IOException
@@ -116,6 +117,18 @@ internal fun completedBtSubtitles(
     }
 }
 
+internal suspend fun readPartFileSubtitle(
+    name: String,
+    ref: TorrentReadRef,
+    helper: SubtitleCharsetHelper,
+    readVerified: suspend (TorrentReadRef, Long, Int) -> ByteArray,
+): SubtitleSource? = ref.use {
+    if (!ref.lifetime.isActive || ref.sizeBytes !in 1L..SubtitleCharsetHelper.MAX_FILE.toLong()) return null
+    val bytes = readVerified(ref, 0L, ref.sizeBytes.toInt())
+    if (!ref.lifetime.isActive || bytes.size.toLong() != ref.sizeBytes) return null
+    helper.readSource(bytes.inputStream(), name, false).takeIf { it.bytes.size == bytes.size && ref.lifetime.isActive }
+}
+
 // Cached ranges are only a notification. Re-check verified bytes and hold a read reference
 // while reading. A piece can become available just before the disk write finishes.
 internal suspend fun TorrentCoordinator.readBtSubtitle(
@@ -124,7 +137,14 @@ internal suspend fun TorrentCoordinator.readBtSubtitle(
 ): SubtitleSource = withContext(Dispatchers.IO) {
     for (attempt in 0..4) {
         if (attempt > 0) delay(250L * attempt)
-        val payload = acquireCompletedPayload(file) {} ?: continue
+        val payload = acquireCompletedPayload(file) {}
+        if (payload == null) {
+            // Paused downloads can have every subtitle byte without a standalone file.
+            val (name, ref) = acquirePartFile(file, SubtitleCharsetHelper.MAX_FILE) ?: continue
+            val source = readPartFileSubtitle(name, ref, helper, ::verifiedBytesForRef)
+            if (source != null) return@withContext source
+            continue
+        }
         payload.ref.use { ref ->
             val source = payload.file.inputStream().use { helper.readSource(it, payload.file.name, false) }
             if (ref.lifetime.isActive && source.bytes.size.toLong() == ref.sizeBytes) return@withContext source

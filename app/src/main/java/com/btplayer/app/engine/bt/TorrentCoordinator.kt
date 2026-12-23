@@ -390,6 +390,33 @@ class TorrentCoordinator internal constructor(
         }
     }
 
+    /** An ignored file can still be fully present in libtorrent's part file via shared pieces. */
+    internal suspend fun acquirePartFile(file: TorrentFileRef, maxBytes: Int): Pair<String, TorrentReadRef>? {
+        val id = sequence.incrementAndGet()
+        try {
+            return call {
+                val task = activeTask(file.torrentId) ?: return@call null
+                val entry = task.files.getOrNull(file.fileIndex) ?: return@call null
+                val layout = entry.layout
+                if (layout.isPadding || layout.sizeBytes !in 1L..maxBytes.toLong() ||
+                    task.handle.filePriority(file.fileIndex) != Priority.IGNORE
+                ) return@call null
+                val first = pieceAt(task, entry, 0L)
+                val last = pieceAt(task, entry, layout.sizeBytes - 1)
+                val complete = withPieceSnapshot(task) { bits ->
+                    last < bits.size() && (first..last).all { bits.getBit(it) }
+                }
+                if (!complete) return@call null
+                val ref = TorrentReadRef(file, layout.sizeBytes, id, task.generation, Job(), release = ::releaseRef)
+                registerRef(task, ref, preview = false, onRevoke = {})
+                layout.relativePath.substringAfterLast('/') to ref
+            }
+        } catch (error: Throwable) {
+            releaseRef(id)
+            throw error
+        }
+    }
+
     private suspend fun findCompletedTask(file: TorrentFileRef): Task? {
         ensureInitialized()
         if (file.torrentId in cleanup || repo.find(file.torrentId)?.lifecycle != TorrentLifecycle.READY) return null

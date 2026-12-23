@@ -6,8 +6,10 @@ import com.btplayer.app.core.model.TorrentFileRef
 import com.btplayer.app.data.settings.BtSubtitlePreference
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.engine.bt.TorrentReadRef
 import java.nio.file.Files
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -193,6 +195,36 @@ class BtSubtitlesTest {
         assertEquals("srt", helper.detectFormat("1\n00:00:01 --> 00:00:03\n字幕\n"))
         assertEquals("vtt", helper.detectFormat("WEBVTT\n\n00:01.000 --> 00:03.000\nhello"))
         assertEquals("ass", helper.detectFormat("[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,你好"))
+    }
+
+    fun verifiedPartFileKeepsTheOriginalSubtitleNameAndBytes() = runBlocking {
+        val cue = "1\n00:00:01,000 --> 00:00:03,000\n中文字幕\n".toByteArray(charset("GB18030"))
+        var released = 0
+        val ref = TorrentReadRef(TorrentFileRef("sample", 1), cue.size.toLong(), 1, 1, Job(), release = { released++ })
+        val source = readPartFileSubtitle("Show.chs.srt", ref, SubtitleCharsetHelper()) { active, offset, count ->
+            check(active === ref && active.lifetime.isActive)
+            assertEquals(0L, offset)
+            assertEquals(cue.size, count)
+            cue
+        }
+        assertEquals("Show.chs.srt", requireNotNull(source).name)
+        check(source.bytes.contentEquals(cue))
+        assertEquals(1, released)
+    }
+
+    fun partFileRejectsInvalidSizesShortReadsAndRevokedReferences() = runBlocking {
+        val helper = SubtitleCharsetHelper()
+        var released = 0
+        fun ref(size: Long) = TorrentReadRef(TorrentFileRef("sample", 1), size, 1, 1, Job(), release = { released++ })
+        for (size in listOf(0L, SubtitleCharsetHelper.MAX_FILE + 1L)) {
+            assertEquals(null, readPartFileSubtitle("s.srt", ref(size), helper) { _, _, _ -> error("Invalid read") })
+        }
+        assertEquals(null, readPartFileSubtitle("s.srt", ref(10), helper) { _, _, _ -> ByteArray(9) })
+        assertEquals(null, readPartFileSubtitle("s.srt", ref(10), helper) { active, _, _ ->
+            active.lifetime.cancel()
+            ByteArray(10)
+        })
+        assertEquals(4, released)
     }
 
     fun changingEncodingRetainsTheVerifiedFileReference() = runBlocking {

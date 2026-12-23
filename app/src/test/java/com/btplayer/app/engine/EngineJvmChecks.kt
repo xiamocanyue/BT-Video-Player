@@ -188,6 +188,8 @@ object EngineJvmChecks {
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
             BtSubtitlesTest()::platformFiltersUnsupportedFilesBeforeRankingAndCapping,
             BtSubtitlesTest()::ignoresDisguisedAndEmptyFilesBeforeAttaching,
+            BtSubtitlesTest()::verifiedPartFileKeepsTheOriginalSubtitleNameAndBytes,
+            BtSubtitlesTest()::partFileRejectsInvalidSizesShortReadsAndRevokedReferences,
             BtSubtitlesTest()::changingEncodingRetainsTheVerifiedFileReference,
             AssSubtitleFontsTest()::bundledFontCoversChineseAndMatchesMpvFamily,
             SubtitleAppearanceTest()::storedStyleDefaultsAndValuesRoundTrip,
