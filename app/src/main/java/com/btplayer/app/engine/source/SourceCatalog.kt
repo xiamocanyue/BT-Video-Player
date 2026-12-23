@@ -41,9 +41,8 @@ import okhttp3.HttpUrl
 private fun List<SourceRuleEntity>.inSearchOrder() = sortedBy { row ->
     if (row.originKind != SourceOriginKind.BUILTIN) return@sortedBy 0
     when (row.sourceId) {
-        "btplayer/knaben" -> -2
-        "jackett/thepiratebay", "jackett/torrentkitty", "jackett/u3c3", "jackett/sukebeinyaasi" -> -1
-        "jackett/dmhy", "jackett/mikan", "jackett/nyaasi" -> 1
+        "jackett/sukebeinyaasi" -> -2
+        "jackett/torrentkitty" -> -1
         else -> 0
     }
 }

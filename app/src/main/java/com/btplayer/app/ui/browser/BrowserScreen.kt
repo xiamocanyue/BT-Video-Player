@@ -735,7 +735,7 @@ private fun TemplateEditor(
                 OutlinedTextField(name, { name = it.take(40) }, label = { Text("站点名称") }, singleLine = true)
                 OutlinedTextField(path, { path = it.take(2048) }, label = { Text("HTTPS 搜索模板") }, maxLines = 4)
                 Text(
-                    text = "用 {keyword} 代替关键词，例如：https://knaben.org/search/{keyword}/0/1/seeders",
+                    text = "用 {keyword} 代替关键词，例如：https://btdig.com/search?q={keyword}",
                     style = MaterialTheme.typography.bodySmall,
                     color = palette.inkMuted,
                 )

@@ -86,7 +86,7 @@ class BrowserLinksTest {
         check(target.queryParameter("q") == text && target.querySize == 1 && target.fragment == null)
         check(browserTemplate("https://example.org/{keyword}", "..") == null)
         check(browserTemplate("https://example.org/{keyword}", text)?.pathSegments == listOf(text))
-        check(DEFAULT_BROWSER_TEMPLATES.size >= 15)
+        check(DEFAULT_BROWSER_TEMPLATES.size == 9)
         DEFAULT_BROWSER_TEMPLATES.forEach { site ->
             check(browserTemplate(site.path, "test") != null) { "Invalid default template: ${site.name}" }
             check(browserTemplateOrOrigin(site.path, "") != null) { "Invalid default origin: ${site.name}" }
@@ -98,9 +98,24 @@ class BrowserLinksTest {
         check(sites.distinctBy { it.path }.size == sites.size)
         check(sites.first().category == SiteCategory.GENERAL)
         check(sites.take(6).map { it.category }.toSet() == setOf(SiteCategory.GENERAL, SiteCategory.CODE))
-        val firstAnime = sites.indexOfFirst { it.category == SiteCategory.ANIME }
-        check(firstAnime > sites.indexOfLast { it.category == SiteCategory.CODE || it.category == SiteCategory.GENERAL })
-        check(SiteCategory.entries.indexOf(SiteCategory.CODE) < SiteCategory.entries.indexOf(SiteCategory.ANIME))
+        check(sites.map { it.name } == listOf("BTDig", "TorrentKitty", "U3C3", "Sukebei", "BT4G",
+            "JavDB", "JavBus", "OneJAV", "Bing 网页"))
+        check(sites.take(6).none { it.external })
+        check(SiteCategory.entries.map { it.name } == listOf("GENERAL", "CODE", "WEB"))
+    }
+
+    fun savedSitesDropOnlyUnmodifiedRetiredDefaults() {
+        val old = "https://nyaa.si/?f=0&c=0_0&q={keyword}"
+        check(savedBrowserSite("Nyaa", old, false, "ANIME", true) == null)
+        check(savedBrowserSite("1337x", "https://1337x.to/search/{keyword}/1/", false, "GENERAL", true) == null)
+        check(savedBrowserSite("我的站", old, false, "ANIME", true)?.category == SiteCategory.GENERAL)
+        check(savedBrowserSite("Nyaa", old + "&s=id", false, "ANIME", true) != null)
+        check(savedBrowserSite("Nyaa", old, true, "ANIME", true)?.external == true)
+        check(savedBrowserSite("Nyaa", old, false, "CODE", true)?.category == SiteCategory.CODE)
+        check(savedBrowserSite("1337x", "https://1337x.to/search/{keyword}/1/", false, "GENERAL", false) != null)
+        for (site in DEFAULT_BROWSER_TEMPLATES) {
+            check(savedBrowserSite(site.name, site.path, site.external, site.category.name, true) == site)
+        }
     }
 
     fun browserKeepsOriginalKeywordWhenSwitchingSites() {

@@ -10,9 +10,9 @@ internal val prowlarrOrigin = RuleOrigin("https://github.com/Prowlarr/Indexers",
 private val metatubeOrigin = RuleOrigin("https://github.com/metatube-community/metatube-sdk-go",
     "7c837fb35b9db85a8d614e1c9aacda3271570f63", "Apache-2.0")
 
-private val publicIndexers = listOf("sukebeinyaasi", "onejav", "torrentkitty", "1337x", "thepiratebay", "xxxclub", "u3c3")
+internal val publicIndexers = listOf("sukebeinyaasi", "onejav", "torrentkitty", "u3c3")
 
-private val builtinIndexers = setOf("sukebeinyaasi", "thepiratebay", "torrentkitty", "u3c3")
+private val builtinIndexers = setOf("sukebeinyaasi", "torrentkitty")
 private val verifiedMirrors = mapOf("torrentkitty" to setOf("www.torrentkitty.cam", "www.torrentkitty.ink"))
 
 /** Development entry point. Archives are opened as data without checking files out or executing their contents. */
@@ -29,11 +29,10 @@ object RuleImportTool {
             for (id in publicIndexers) {
                 val file = "$id.yml"
                 val bytes = readPinned(zip, root, "src/Jackett.Common/Definitions/$file")
-                var result = importCardigann(file, bytes, jackettOrigin, verifiedMirrors[id])
-                if (id == "thepiratebay" && result.rule == null) result = translatePirateBay(bytes, result.manual)
+                val result = importCardigann(file, bytes, jackettOrigin, verifiedMirrors[id])
                 val published = if (id !in builtinIndexers && result.rule != null) {
                     ImportResult(file, converted = result.converted, manual = result.manual,
-                        skipped = "查询可转写，待 P2-27 验收")
+                        skipped = "未验证可直接返回匹配磁力，暂不内置")
                 } else result
                 results += jackettOrigin to published
             }
@@ -121,29 +120,4 @@ private fun archiveRoot(origin: RuleOrigin) = "${origin.repo.substringAfterLast(
 private fun readPinned(zip: ZipFile, root: String, file: String): ByteArray {
     val entry = zip.getEntry(root + file) ?: error("Pinned archive is missing a selected rule")
     return zip.getInputStream(entry).use(::readRuleBytes)
-}
-
-private fun translatePirateBay(bytes: ByteArray, unsupported: List<String>): ImportResult {
-    val file = "thepiratebay.yml"
-    val evidence = bytes.toString(Charsets.UTF_8)
-    if (listOf("default: apibay.org", "q.php?q=", "selector: info_hash",
-            "selector: seeders", "selector: name", "selector: size").any { it !in evidence }) {
-        return ImportResult(file, skipped = "固定版本缺少查询与字段映射所需证据")
-    }
-    val list = RuleList(RuleSelector(json = "$[*]"), mapOf(
-        "title" to RuleSelector(json = "$.name"),
-        "code" to RuleSelector(json = "$.name", regex = IMPORT_CODE_CAPTURE),
-        "infoHash" to RuleSelector(json = "$.info_hash"),
-        "seeders" to RuleSelector(json = "$.seeders"),
-        "size" to RuleSelector(json = "$.size"),
-    ))
-    val rule = RuleV1(
-        1, "jackett/thepiratebay", jackettOrigin.commit.take(12), "The Pirate Bay", setOf(RuleKind.MAGNET),
-        jackettOrigin, RuleDomains(listOf("https://apibay.org/")), RuleAccess(setOf(RuleAccessMode.OKHTTP)),
-        endpoints = mapOf(
-            "search" to RuleEndpoint("/q.php?q={query}&cat=", "magnets", RuleFormat.JSON),
-        ), lists = mapOf("magnets" to list),
-    )
-    return verified(file, rule, listOf("人工转写 GET JSON 查询", "标题、番号、infohash、大小和做种数"),
-        unsupported + listOf("无关键词的 recent 分支（未转换）", "分类和上传者可选过滤", "原标题改写与 Unix 日期"))
 }

@@ -35,8 +35,9 @@ class SearchRuleExtensionTest {
         }
     """.trimIndent().encodeToByteArray())
 
-    private fun builtin(name: String): RuleV1 {
-        val path = "src/main/assets/rules/builtin/$name.json"
+    private fun fixtureRule(name: String): RuleV1 {
+        val path = if (name == "jackett-sukebeinyaasi") "src/main/assets/rules/builtin/$name.json"
+        else "src/test/resources/legacy-rules/$name.json"
         return RuleCodec.decode(listOf(File("app/$path"), File(path)).first(File::isFile).readBytes())
     }
 
@@ -117,7 +118,7 @@ class SearchRuleExtensionTest {
     }
 
     fun lazyDetailsStayOnOrigin() = checkWithNetwork {
-        val rule = builtin("jackett-1337x")
+        val rule = fixtureRule("jackett-1337x")
         fun row(path: String) = """<tr><td class="coll-1"><a href="$path">Ubuntu</a></td></tr>"""
         val table = "<table>" + row("/torrent/1/#x") + row("/torrent/2/") + "</table>"
         var calls = 0
@@ -142,7 +143,7 @@ class SearchRuleExtensionTest {
     }
 
     fun newSearchSourcesExtractExpectedFields() {
-        val api = builtin("btplayer-knaben")
+        val api = fixtureRule("btplayer-knaben")
         val url = engine.endpointUrl(api, "search", api.domains.candidates.single().toHttpUrl(),
             mapOf("query" to "A+B", "page" to "3"))
         check(url.queryParameter("f") == "60" && url.queryParameter("q") == "A+B")
@@ -154,18 +155,18 @@ class SearchRuleExtensionTest {
         val nyaa = """<table><tr class="default"><td></td><td><a>Linux</a></td><td><a href="$uri"></a></td>
             </tr></table><ul class="pagination"><li class="next"><a href="?p=2">Next</a></li></ul>"""
         for (name in listOf("jackett-nyaasi", "jackett-sukebeinyaasi")) {
-            val page = results(builtin(name), nyaa)
+            val page = results(fixtureRule(name), nyaa)
             check(page.feed.hasMore && page.magnets.single().title == "Linux")
         }
         val dmhy = """<table><tr><td><a href="/topics/view/1">中文</a><a href="$uri"></a></td></tr></table>
             <a href="/topics/list/page/2">下一頁</a>"""
-        val page = results(builtin("jackett-dmhy"), dmhy)
+        val page = results(fixtureRule("jackett-dmhy"), dmhy)
         check(page.feed.hasMore && page.magnets.single().title == "中文")
         val mikan = """<table class="table-striped"><tr><td><a href="/Home/Episode/1">Linux</a>
             <a data-clipboard-text="$uri"></a></td></tr></table>"""
-        check(results(builtin("jackett-mikan"), mikan).magnets.single().uri == uri)
+        check(results(fixtureRule("jackett-mikan"), mikan).magnets.single().uri == uri)
         val club = """<div class="browsetableinside"><ul><li></li><li>
             <a href="/torrents/details/1">ABC-123</a></li></ul></div>"""
-        check(results(builtin("jackett-xxxclub"), club).magnets.single().detailUrl != null)
+        check(results(fixtureRule("jackett-xxxclub"), club).magnets.single().detailUrl != null)
     }
 }

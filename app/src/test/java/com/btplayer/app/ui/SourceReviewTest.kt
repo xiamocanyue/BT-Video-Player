@@ -41,9 +41,8 @@ class SourceReviewTest {
         val rule = FakeSourceServices().sources.value.first().rule
         val capabilities = SourceCapabilities(magnetSearch = true)
         val groups = mapOf(
-            "综合磁力" to listOf("btplayer/knaben", "jackett/1337x", "jackett/thepiratebay", "jackett/torrentkitty"),
-            "番号" to listOf("jackett/sukebeinyaasi", "jackett/u3c3", "jackett/xxxclub"),
-            "动漫" to listOf("jackett/dmhy", "jackett/mikan", "jackett/nyaasi"),
+            "综合磁力" to listOf("jackett/torrentkitty"),
+            "番号" to listOf("jackett/sukebeinyaasi"),
         )
         for ((label, ids) in groups) for (id in ids) {
             val builtin = rule.copy(sourceId = id, originKind = SourceOriginKind.BUILTIN)
