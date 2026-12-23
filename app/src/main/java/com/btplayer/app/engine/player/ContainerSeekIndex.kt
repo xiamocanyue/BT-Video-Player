@@ -107,7 +107,6 @@ internal class ContainerTrackIndex(
             minOf(startMs, kf?.timeRangeMs?.first ?: startMs)
         } else startMs
 
-        // Find first segment with segEndMs >= effectiveStart.
         val firstIndex = firstSegmentCovering(effectiveStart)
         if (firstIndex >= segStartMs.size) return emptyList()
         val result = ArrayList<TrackSampleWindow>()
@@ -115,7 +114,7 @@ internal class ContainerTrackIndex(
             val sStart = segStartMs[i]
             val sEnd = segEndMs[i]
             if (sStart > endMs) break
-            if (sEnd < effectiveStart) continue
+            if (endedBy(i, effectiveStart)) continue
             result.add(
                 TrackSampleWindow(
                     trackId = trackId,
@@ -158,6 +157,7 @@ internal class ContainerTrackIndex(
 
         var reachedMs = fromMs
         for (i in firstIndex until segStartMs.size) {
+            if (endedBy(i, effectiveStart)) continue
             val offset = segOffsets[i]
             val len = segLengths[i].toLong().coerceAtLeast(1L)
             val clampedEnd = (offset + len - 1L).coerceIn(offset, fileSize - 1L)
@@ -175,12 +175,18 @@ internal class ContainerTrackIndex(
         return TrackContiguousResult(maxOf(reachedMs, durationMs), null)
     }
 
+    // MP4 ends are PTS + duration, MKV cluster ends are the next cue time. At that instant
+    // the previous segment is over. Keep a point at its own timestamp when duration is unknown
+    // (e.g. the last MKV cue) or rounds to zero milliseconds.
+    private fun endedBy(index: Int, timeMs: Long): Boolean =
+        segEndMs[index] < timeMs || (segEndMs[index] == timeMs && segStartMs[index] < timeMs)
+
     private fun firstSegmentCovering(timeMs: Long): Int {
         var low = 0
         var high = segEndMs.size
         while (low < high) {
             val mid = (low + high) ushr 1
-            if (segEndMs[mid] < timeMs) low = mid + 1 else high = mid
+            if (endedBy(mid, timeMs)) low = mid + 1 else high = mid
         }
         // Step back slightly in case of minor composition-time reordering near chunk boundaries.
         var idx = low

@@ -170,6 +170,10 @@ class PlaybackPieceWindowTest {
             { piece, dl -> if (dl == null) deadlines.remove(piece) else deadlines[piece] = dl },
         )
         apply()
+        // At exactly 550s neither track should prefetch the segment that just ended.
+        assertEquals(336, plan550.videoPieces.first().piece)
+        assertEquals(477, plan550.audioPieces.first().piece)
+        check(335 !in prioritized && 335 !in deadlines && 475 !in prioritized && 475 !in deadlines)
         // Both video 336 and audio 477 MUST be prioritized and timed!
         check(336 in prioritized && 336 in deadlines) { "video 336 missing: $prioritized" }
         check(477 in prioritized && 477 in deadlines) { "audio 477 missing: $prioritized" }

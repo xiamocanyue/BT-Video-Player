@@ -124,12 +124,56 @@ internal fun readsContainerKeyframePositions() = runBlocking {
         element("1654ae6b", element("ae", uint("d7", 1), uint("83", 1))),
         element("1c53bb6b", cue(5, 5), cue(75, 20)),
     )
-    suspend fun read(input: ByteArray, extension: String) =
-        ContainerSeekIndex(input.size.toLong()) { offset, length ->
-            input.copyOfRange(offset.toInt(), offset.toInt() + length)
-        }.load(extension)
-    assertEquals(listOf(ByteTimePoint(28, 1_000), ByteTimePoint(100, 2_000)), read(mp4, "mp4"))
-    assertEquals(listOf(ByteTimePoint(15, 5), ByteTimePoint(30, 75)), read(mkv, "mkv"))
+    fun index(input: ByteArray) = ContainerSeekIndex(input.size.toLong()) { offset, length ->
+        input.copyOfRange(offset.toInt(), offset.toInt() + length)
+    }
+    assertEquals(listOf(ByteTimePoint(28, 1_000), ByteTimePoint(100, 2_000)), index(mp4).load("mp4"))
+    assertEquals(listOf(ByteTimePoint(15, 5), ByteTimePoint(30, 75)), index(mkv).load("mkv"))
+
+    val video = requireNotNull(index(mp4).loadMedia("mp4")?.primaryVideo)
+    assertEquals(28L, video.byteRangesForWindow(1_999, 1_999, true).single().byteOffset)
+    assertEquals(100L, video.byteRangesForWindow(2_000, 2_000, true).single().byteOffset)
+    // The final MKV cue has no duration. It is still needed at its own start.
+    val clusters = requireNotNull(index(mkv).loadMedia("mkv")?.primaryVideo)
+    assertEquals(30L, clusters.byteRangesForWindow(75, 75, true).single().byteOffset)
+}
+
+internal fun seekBoundarySkipsFinishedSegmentsButKeepsTheRequiredKeyframe() {
+    val piece = 16 * 1024
+    val video = ContainerTrackIndex(
+        trackId = 1, type = ContainerTrackType.VIDEO, durationMs = 3_000,
+        syncTimesMs = longArrayOf(0, 1_000), syncOffsets = longArrayOf(0, piece.toLong()),
+        syncLengths = intArrayOf(100, 100),
+        segStartMs = longArrayOf(0, 1_000, 2_000), segEndMs = longArrayOf(1_000, 2_000, 3_000),
+        segOffsets = longArrayOf(0, piece.toLong(), 2L * piece), segLengths = intArrayOf(piece, piece, piece),
+    )
+    val audio = ContainerTrackIndex(
+        trackId = 2, type = ContainerTrackType.AUDIO, durationMs = 3_000,
+        syncTimesMs = longArrayOf(), syncOffsets = longArrayOf(), syncLengths = intArrayOf(),
+        segStartMs = longArrayOf(0, 1_000, 2_000), segEndMs = longArrayOf(1_000, 2_000, 3_000),
+        segOffsets = longArrayOf(3L * piece, 4L * piece, 5L * piece), segLengths = intArrayOf(piece, piece, piece),
+    )
+    val media = ContainerMediaIndex(
+        container = IndexedContainer.MP4, durationMs = 3_000, videoTracks = listOf(video),
+        audioTracks = listOf(audio), exact = true,
+    )
+    fun seek(position: Long, missing: Set<Int>) = computeContinuousPlayable(
+        position, 3_000, media, 0, 6L * piece, piece, { it !in missing }, requireLeadingKeyframe = true,
+    )
+
+    val cached = seek(1_000, setOf(0, 3))
+    assertEquals(2_000L, cached.playableMs)
+    check(cached.blockingPiece == null && cached.blockingRole == null)
+    assertEquals(0L, seek(999, setOf(0, 3)).playableMs)
+    // A seek between keyframes still needs video piece 1, but not audio that ended at 2s.
+    assertEquals(1_000L, seek(2_000, setOf(0, 3, 4)).playableMs)
+    val missingKeyframe = seek(2_000, setOf(1))
+    assertEquals(0L, missingKeyframe.playableMs)
+    assertEquals(PieceTrackRole.VIDEO, missingKeyframe.blockingRole)
+    assertEquals(1, missingKeyframe.blockingPiece)
+    val missingAudio = seek(1_000, setOf(0, 3, 4))
+    assertEquals(PieceTrackRole.AUDIO, missingAudio.blockingRole)
+    assertEquals(4, missingAudio.blockingPiece)
 }
 
 internal fun thinsDenseKeyframeIndexEvenly() = runBlocking {
