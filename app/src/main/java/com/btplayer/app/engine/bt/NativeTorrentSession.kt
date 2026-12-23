@@ -145,6 +145,7 @@ internal object SessionTuning {
 
 internal class NativeTorrentSession(
     private val pool: PiecePool,
+    private val snapshotLimit: (Long) -> BandwidthCoordinator.TemporaryLimit?,
     post: (NativeEvent) -> Unit,
 ) {
     private val manager = SessionManager()
@@ -352,10 +353,10 @@ internal class NativeTorrentSession(
         maxPayloadBytes: Int,
         flush: Boolean,
         peers: List<TcpEndpoint>,
-        throttle: BandwidthCoordinator.TemporaryLimit?,
     ) {
         val id = handle.swig().id()
-        resumeRequests[id] = ResumeRequest(maxPayloadBytes, peers, throttle)
+        // Capture on the coordinator mailbox. The alert thread only sees the immutable request.
+        resumeRequests[id] = ResumeRequest(maxPayloadBytes, peers, snapshotLimit(id))
         try {
             if (flush) handle.saveResumeData(TorrentHandle.FLUSH_DISK_CACHE) else handle.saveResumeData()
         } catch (error: Exception) {

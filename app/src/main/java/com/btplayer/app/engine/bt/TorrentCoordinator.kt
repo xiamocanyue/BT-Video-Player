@@ -176,7 +176,9 @@ class TorrentCoordinator internal constructor(
     private val downloadLog = DownloadLogSampler()
     private val bandwidthCoordinator = BandwidthCoordinator()
     private val mediaIndexCache = java.util.concurrent.ConcurrentHashMap<MediaIndexCacheKey, ContainerMediaIndex>()
-    private val native by lazy { NativeTorrentSession(pool) { event -> post { receive(event) } } }
+    private val native by lazy {
+        NativeTorrentSession(pool, ::snapshotLimit) { event -> post { receive(event) } }
+    }
     private val tasks = mutableMapOf<String, Task>()
     private val refs = mutableMapOf<Long, Reference>()
     private val pending = mutableSetOf<PieceWaiter>()
@@ -2743,6 +2745,11 @@ class TorrentCoordinator internal constructor(
         }
     }
 
+    private fun snapshotLimit(handleId: Long): BandwidthCoordinator.TemporaryLimit? {
+        val task = tasks.values.firstOrNull { it.nativeId == handleId } ?: return null
+        return bandwidthCoordinator.activeOverride(task.record.torrentId)
+    }
+
     private fun requestSnapshot(task: Task, coalesce: Boolean = true, flush: Boolean = false) {
         if (task.files.isEmpty() || task.deleteRequested || task.removalPosted || !task.handle.isValid) return
         if (task.fileProgress.none { it > 0L }) return
@@ -2756,10 +2763,7 @@ class TorrentCoordinator internal constructor(
                 task.record.userRunIntent == UserRunIntent.RUN && !task.downloadFinished()
             ) runCatching { task.handle.sampleResumePeers() }.getOrDefault(emptyList()) else emptyList()
             task.peerSampleMs = if (peers.isEmpty()) 0L else time()
-            native.saveResumeData(
-                task.handle, resumeStore.maxPayloadBytes(task.identity), flush, peers,
-                bandwidthCoordinator.activeOverride(task.record.torrentId),
-            )
+            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush, peers)
             task.resumePending = true
             task.snapshotPendingBytes = task.fileProgress.sum()
             task.lastSnapshotRequestMs = SystemClock.elapsedRealtime()
