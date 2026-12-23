@@ -245,6 +245,37 @@ class SubtitleCharsetTest {
         assertEquals("vtt", helper.detectFormat(header + "chapter\n00:02.250 --> 00:03.000 align:start\nNOTE 1"))
     }
 
+    fun webVttRepairsHeaderAndTimestampsOnlyInPlaybackCopy() = runBlocking {
+        val text = " \r\twebvtt - Chinese\r00:00:00 --> 00:00:08,5 line:80%\r你好\r\r" +
+            "part 2\r00:08,50 --> 00:13.125 align:start\r再见\r"
+        val bytes = text.toByteArray(charset("GBK"))
+        val dir = Files.createTempDirectory("bt-vtt-playback").toFile()
+        try {
+            assertEquals("vtt", helper.detectFormat(text))
+            assertEquals("你好\n再见", subtitlePreview(text))
+            val output = helper.convert(bytes.inputStream(), "test.VTT", dir, charset("GBK"))
+            val expected = "WEBVTT - Chinese\n\n00:00:00.000 --> 00:00:08.500 line:80%\n你好\n\n" +
+                "part 2\n00:08.500 --> 00:13.125 align:start\n再见\n"
+            assertEquals(expected, output.readText())
+            assertEquals(expected, playbackWebVtt(expected))
+            assertEquals(text, helper.decode(bytes, charset("GBK")))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun webVttPlaybackPreservesMetadataAndCueText() {
+        val range = "00:00:01 --> 00:00:02"
+        val notes = "WEBVTT\nKind: captions\nLanguage: zh\n\nNOTE editor\n$range\n\n" +
+            "STYLE\n::cue { color: lime; }\n\nREGION\nid:bottom\n\n"
+        val body = "intro\n00:01.100 --> 00:03.900 position:50%\n<v 主持人>向左 --> 向右\n\u00a0\n保留第二句\n$range\n"
+        val canonical = notes + body
+        assertEquals(canonical, playbackWebVtt(canonical.replace("\n", "\r\n")))
+        assertEquals("", playbackWebVtt(""))
+        assertEquals(range, playbackWebVtt(range))
+        assertEquals("WEBVTT2\n$range", playbackWebVtt("WEBVTT2\n$range"))
+    }
+
     fun assNeedsTimedDialogueInTheEventsSection() {
         val prefix = "[Script Info]\nTitle: Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,标题\n[Events]\n"
         val valid = "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,你好,世界"

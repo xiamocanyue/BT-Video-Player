@@ -221,6 +221,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::traditionalChineseAndManualOverrideUseOriginalBytes,
             SubtitleCharsetTest()::detectsOnlyCompleteIncreasingRangesWithDialogue,
             SubtitleCharsetTest()::webVttNotesAndStyleBlocksCannotSupplyCues,
+            SubtitleCharsetTest()::webVttRepairsHeaderAndTimestampsOnlyInPlaybackCopy,
+            SubtitleCharsetTest()::webVttPlaybackPreservesMetadataAndCueText,
             SubtitleCharsetTest()::assNeedsTimedDialogueInTheEventsSection,
             SubtitleCharsetTest()::lateDialogueAfterLongMetadataIsStillDetected,
             SubtitleServiceTest()::longSubtitleHeadersSurviveDownloadAndOfflineReuse,
