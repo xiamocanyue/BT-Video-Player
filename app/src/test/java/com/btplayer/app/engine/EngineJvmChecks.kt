@@ -241,6 +241,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::detectsOnlyCompleteIncreasingRangesWithDialogue,
             SubtitleCharsetTest()::webVttNotesAndStyleBlocksCannotSupplyCues,
             SubtitleCharsetTest()::webVttRepairsHeaderAndTimestampsOnlyInPlaybackCopy,
+            SubtitleCharsetTest()::webVttSeparatesPaddedBlocksAndKeepsCueIds,
+            SubtitleCharsetTest()::webVttKeepsDialogueAfterVisualSpacing,
             SubtitleCharsetTest()::webVttPlaybackPreservesMetadataAndCueText,
             SubtitleCharsetTest()::assNeedsTimedDialogueInTheEventsSection,
             SubtitleCharsetTest()::lateDialogueAfterLongMetadataIsStillDetected,

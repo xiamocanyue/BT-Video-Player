@@ -32,6 +32,7 @@ import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
 import com.btplayer.app.engine.player.plainSubtitleText
 import com.btplayer.app.engine.player.srtTimingLine
+import com.btplayer.app.engine.player.webVttLines
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.CancellationException
@@ -178,7 +179,7 @@ internal fun subtitlePreview(text: String): String {
     val lines = source.lineSequence().map { it.trim() }
     val webVtt = source.startsWith("WEBVTT", ignoreCase = true)
     val dialogue = when {
-        webVtt -> previewWebVtt(lines)
+        webVtt -> previewWebVtt(webVttLines(source))
         source.startsWith("Dialogue:", true) -> previewAss(lines)
         // A literal [Events] in the body of a timed cue is dialogue, even on its own line.
         lines.takeWhile { !isPreviewTiming(it) }.any { it.equals("[Events]", true) } ->
@@ -232,9 +233,10 @@ private val vttBlock = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 private fun previewWebVtt(lines: Sequence<String>): Sequence<String> = sequence {
     var metadata = false
     var inCue = false
-    for (line in lines) {
+    for (raw in lines) {
+        val line = raw.trim()
         when {
-            line.isEmpty() -> {
+            raw.isEmpty() -> {
                 metadata = false
                 inCue = false
             }

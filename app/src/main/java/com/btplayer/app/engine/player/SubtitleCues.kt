@@ -19,14 +19,51 @@ internal fun increasing(start: String, end: String): Boolean {
     return to > from
 }
 
+// Spaces and tabs can be layout inside a cue. Buffer only those lines until
+// the next block is identifiable, including a possible ID before its timestamp.
+internal fun webVttLines(text: String): Sequence<String> = sequence {
+    val padding = StringBuilder()
+    val lines = text.lineSequence().iterator()
+    var raw = lines.next()
+    while (true) {
+        val next = if (lines.hasNext()) lines.next() else null
+        if (raw.isNotEmpty() && raw.all { it == ' ' || it == '\t' }) {
+            if (padding.isNotEmpty()) padding.append('\n')
+            padding.append(raw)
+        } else {
+            if (padding.isNotEmpty()) {
+                val newBlock = vttMetadata.matches(raw.trim()) || isWebVttTiming(raw) ||
+                    (next != null && isWebVttTiming(next))
+                when {
+                    raw.isEmpty() -> Unit // Already followed by a real separator.
+                    newBlock -> yield("")
+                    else -> yieldAll(padding.lineSequence())
+                }
+                padding.clear()
+            }
+            yield(raw)
+        }
+        raw = next ?: break
+    }
+    if (padding.isNotEmpty()) yieldAll(padding.lineSequence())
+}
+
+private fun isWebVttTiming(raw: String): Boolean {
+    if ("-->" !in raw) return false
+    val range = cueRange.matchEntire(raw.trim()) ?: return false
+    return increasing(range.groupValues[1], range.groupValues[2])
+}
+
 /** A time range alone may be an empty lead-in. Keep looking until a cue has a body. */
 internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
     val timing = if (webVtt) cueRange else srtRange
     var skipBlock = false
     var timed = false
-    for (raw in text.lineSequence()) {
+    val lines = if (webVtt) webVttLines(text) else text.lineSequence()
+    for (raw in lines) {
         val line = raw.trim()
         if (line.isEmpty()) {
+            if (webVtt && raw.isNotEmpty()) continue
             skipBlock = false
             timed = false
             continue
@@ -52,7 +89,7 @@ private fun webVttTime(value: String): String {
 // libmpv probes the signature at byte zero and can silently skip cues with no
 // fractional seconds, comma decimals, or a missing blank line after the header.
 internal fun playbackWebVtt(text: String): String {
-    val lines = text.trimStart().lineSequence().iterator()
+    val lines = webVttLines(text.trimStart()).iterator()
     val signature = lines.next()
     if (!signature.startsWith("WEBVTT", ignoreCase = true) ||
         (signature.length > 6 && signature[6] !in " \t")
