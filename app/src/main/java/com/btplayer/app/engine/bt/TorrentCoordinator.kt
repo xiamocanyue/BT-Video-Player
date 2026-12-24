@@ -409,6 +409,15 @@ class TorrentCoordinator internal constructor(
                     last < bits.size() && (first..last).all { bits.getBit(it) }
                 }
                 if (!complete) return@call null
+                val restored = task.restoredBoundaries.keys
+                if (restored.isNotEmpty()) {
+                    // A native read of an unindexed slot would fail the entire torrent.
+                    val parts = File(task.dirs.payload, ".${task.handle.infoHash().toHex()}.parts")
+                    val available = withContext(Dispatchers.IO) {
+                        restoredPartSlotsAvailable(parts, task.pieceCount, task.pieceLength, first..last, restored)
+                    }
+                    if (!available) throw PieceUnavailable("Missing restored part file index")
+                }
                 val ref = TorrentReadRef(file, layout.sizeBytes, id, task.generation, Job(), release = ::releaseRef)
                 registerRef(task, ref, preview = false, onRevoke = {})
                 layout.relativePath.substringAfterLast('/') to ref

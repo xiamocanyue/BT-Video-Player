@@ -2,6 +2,7 @@ package com.btplayer.app.engine.bt
 
 import com.btplayer.app.core.model.TorrentFileLayout
 import com.btplayer.app.engine.assertEquals
+import java.io.DataOutputStream
 import java.io.EOFException
 import java.nio.file.Files
 
@@ -28,6 +29,35 @@ class SharedFilePieceTest {
         val mixed = listOf(file(0, 0, 12), file(1, 12, 2), file(2, 14, 7), file(3, 21, 3, true))
         val active = setOf(0, 2)
         assertEquals(mapOf(1 to active), restoredFileBoundaries(mixed, 8, active, active::contains) { true })
+    }
+
+    fun restoredSubtitleChecksOnlyPersistedSharedSlots() {
+        val dir = Files.createTempDirectory("subtitle-index").toFile()
+        try {
+            val parts = dir.resolve(".fixture.parts")
+            fun write(vararg values: Int) {
+                DataOutputStream(parts.outputStream()).use { out -> values.forEach(out::writeInt) }
+            }
+            fun available(vararg restored: Int) =
+                restoredPartSlotsAvailable(parts, 4, 2_097_152, 1..2, restored.toSet())
+
+            check(available() && available(0, 3)) // A live download need not have flushed yet.
+            check(!available(1))
+            write(0, 0, 0, 0, 0, 0)
+            check(!available(1))
+            write(4, 2_097_152, -1, 0, -1, 1)
+            check(available(1, 3) && !available(1, 2))
+            write(4, 2_097_152, -1, 0)
+            check(!available(2))
+            write(4, 2_097_152, -1, 0, 4, 1)
+            check(!available(2))
+            write(4, 1_048_576, -1, 0, 2, 1)
+            check(!available(1))
+            write(4, 2_097_152, -1, 0, 2, 1)
+            check(available(1, 2))
+        } finally {
+            dir.deleteRecursively()
+        }
     }
 
     fun readOnlyTargetBytesAndRejectTruncation() {

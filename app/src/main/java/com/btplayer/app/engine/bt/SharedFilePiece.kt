@@ -5,6 +5,7 @@ import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
 import java.nio.file.Files
+import java.nio.file.LinkOption
 
 internal data class NativeFile(val layout: TorrentFileLayout, val offset: Long)
 
@@ -42,6 +43,37 @@ internal fun restoredFileBoundaries(
         }
     }
     return candidates.filterKeys { it in skipped && verified(it) }
+}
+
+/**
+ * libtorrent 2.1 stores a big-endian piece count, piece length and one slot per piece
+ * (-1 for absent). A restored have-bit alone does not make an ignored subtitle readable.
+ * Check only shared pieces from the snapshot. New slots may still be in memory.
+ */
+internal fun restoredPartSlotsAvailable(
+    partFile: File,
+    pieceCount: Int,
+    pieceLength: Int,
+    pieces: IntRange,
+    restored: Set<Int>,
+): Boolean {
+    if (restored.isEmpty() || pieces.none { it in restored }) return true
+    return try {
+        if (!Files.isRegularFile(partFile.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
+        RandomAccessFile(partFile, "r").use { input ->
+            if (input.readInt() != pieceCount || input.readInt() != pieceLength) return false
+            for (piece in pieces) {
+                if (piece !in restored) continue
+                input.seek(8L + 4L * piece)
+                if (input.readInt() !in 0 until pieceCount) return false
+            }
+            true
+        }
+    } catch (_: IOException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
 }
 
 /** Fill only the requested file's intersection with the piece, at the usual piece-relative offset. */

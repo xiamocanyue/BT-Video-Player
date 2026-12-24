@@ -338,6 +338,7 @@ object EngineJvmChecks {
             TorrentCardStateTest()::retainsSelectedRecordsOnlyWhileTheyExist,
             SharedFilePieceTest()::snapshotsFlushOnlyWhenFilesCanUsePartStorage,
             SharedFilePieceTest()::onlyVerifiedSharedBoundariesWithBackingFilesQualify,
+            SharedFilePieceTest()::restoredSubtitleChecksOnlyPersistedSharedSlots,
             SharedFilePieceTest()::readOnlyTargetBytesAndRejectTruncation,
             SharedFilePieceTest()::partialBuffersCannotSatisfyAnotherFileOrCaptureNativeAlerts,
             SharedFilePieceTest()::interleavedNativeErrorsAreRateLimitedIndependently,
