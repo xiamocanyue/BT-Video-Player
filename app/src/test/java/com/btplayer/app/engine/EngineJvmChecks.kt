@@ -216,6 +216,7 @@ object EngineJvmChecks {
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
             SubtitleAppearanceTest()::landscapeControlsLeaveBothMpvTracksAndPlatformCaptionsInPlace,
+            SubtitleAppearanceTest()::landscapeLongCaptionsKeepTheirLockInsetWhenControlsFade,
             SubtitleAppearanceTest()::returningToPortraitRestoresControlAvoidanceInsideThePicture,
             SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,
             SubtitleAppearanceTest()::platformCaptionsFollowThePictureThroughRotation,

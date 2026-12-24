@@ -57,7 +57,19 @@ data class SubtitleAppearance(
     }
 }
 
-internal data class PlatformSubtitleArea(val top: Int, val height: Int)
+internal data class PlatformSubtitleArea(val top: Int, val height: Int) {
+    // In landscape use the same space for long captions with or without the HUD.
+    fun lockBounds(
+        playerWidth: Int, playerHeight: Int, videoWidth: Int,
+        lockWidth: Int, lockHeight: Int, lockInLayout: Boolean,
+    ): SubtitleLockBounds? {
+        if (playerWidth <= playerHeight && !lockInLayout) return null
+        val overlap = lockWidth - (playerWidth - videoWidth) / 2
+        if (overlap <= 0 || lockHeight <= 0) return null
+        val lockTop = (playerHeight - lockHeight) / 2 - (top + height)
+        return SubtitleLockBounds(overlap, lockTop, lockTop + lockHeight)
+    }
+}
 
 /** Start edge occupied by the lock, relative to the bottom of the caption area. */
 internal data class SubtitleLockBounds(val width: Int, val top: Int, val bottom: Int) {

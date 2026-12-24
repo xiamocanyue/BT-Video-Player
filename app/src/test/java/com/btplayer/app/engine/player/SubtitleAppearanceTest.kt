@@ -58,6 +58,22 @@ class SubtitleAppearanceTest {
         }
     }
 
+    fun landscapeLongCaptionsKeepTheirLockInsetWhenControlsFade() {
+        val area = SubtitleAppearance(position = SubtitlePosition.HIGH).platformArea(720, 666, 0, 0, 16)
+        for (shown in listOf(false, true, false)) {
+            val lock = checkNotNull(area.lockBounds(1184, 720, 1184, 124, 96, shown))
+            assertEquals(92, lock.sideInset(150, 32, 1044, 1088))
+            assertEquals(0, lock.sideInset(150, 32, 600, 1088))
+            assertEquals(0, lock.sideInset(40, 32, 1044, 1088))
+            // A narrow video leaves the button entirely in the side bar.
+            assertEquals(null, area.lockBounds(1184, 720, 900, 124, 96, shown))
+        }
+        assertEquals(null, area.lockBounds(1184, 720, 1184, 0, 0, false))
+        val portrait = PlatformSubtitleArea(188, 755)
+        assertEquals(null, portrait.lockBounds(720, 1184, 720, 124, 96, false))
+        assertEquals(SubtitleLockBounds(124, -399, -303), portrait.lockBounds(720, 1184, 720, 124, 96, true))
+    }
+
     fun returningToPortraitRestoresControlAvoidanceInsideThePicture() {
         val saved = SubtitleAppearance()
         val visible = SubtitleBarInsets.forPlayer(720, 1184, 188, 216)

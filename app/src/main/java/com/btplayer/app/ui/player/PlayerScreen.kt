@@ -91,7 +91,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.data.settings.SubtitleBarInsets
-import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.domain.CachedRangeSegment
 import com.btplayer.app.domain.PlaybackPhase
@@ -200,7 +199,9 @@ internal fun PlayerScreen(
     var videoSize by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableIntStateOf(0) }
     var topBarHeight by remember { mutableIntStateOf(0) }
+    // Keep the measured footprint across HUD fades, including rotations while hidden.
     var lockSize by remember { mutableStateOf(IntSize.Zero) }
+    var lockInLayout by remember { mutableStateOf(false) }
     val subtitleInsets = SubtitleBarInsets.forPlayer(playerSize.width, playerSize.height, topBarHeight, controlsHeight)
     val subtitleStyle = subtitleAppearance.renderStyle(playerSize.height, subtitleInsets.bottom)
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
@@ -310,11 +311,9 @@ internal fun PlayerScreen(
                 playerSize.height, videoSize.height, subtitleInsets.top, subtitleInsets.bottom,
                 with(density) { 8.dp.roundToPx() },
             )
-            val lockOverlap = lockSize.width - (playerSize.width - videoSize.width) / 2
-            val lock = if (lockOverlap > 0) {
-                val top = (playerSize.height - lockSize.height) / 2 - (area.top + area.height)
-                SubtitleLockBounds(lockOverlap, top, top + lockSize.height)
-            } else null
+            val lock = area.lockBounds(
+                playerSize.width, playerSize.height, videoSize.width, lockSize.width, lockSize.height, lockInLayout,
+            )
             // BasicText can reuse the smaller font for an unchanged cue after a resize.
             key(videoSize, area, lock) {
                 StyledSubtitle(
@@ -837,7 +836,10 @@ internal fun PlayerScreen(
                 }
 
                 // Screen Lock Toggle on left center
-                DisposableEffect(Unit) { onDispose { lockSize = IntSize.Zero } }
+                DisposableEffect(Unit) {
+                    lockInLayout = true
+                    onDispose { lockInLayout = false }
+                }
                 IconButton(
                     onClick = { isLocked = !isLocked },
                     modifier = Modifier
