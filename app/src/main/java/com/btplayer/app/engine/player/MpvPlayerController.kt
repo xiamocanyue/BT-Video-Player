@@ -354,11 +354,15 @@ class MpvPlayerController(
         }
         item.ticket?.let {
             val hint = seekHint(item)
-            streams.updatePlaybackDemand(it.playbackSessionId, generation, playbackBitrate(item), probing = false,
-                seekOffset = hint?.offset)
+            val retainedOffset = streams.publishPlaybackDemand(
+                it.playbackSessionId, generation, playbackBitrate(item), probing = false, seekOffset = hint?.offset,
+            )
+            // The keyframe has already been sent. The range reader and scheduler must
+            // both keep the waiter at the first missing byte, not reprioritize the keyframe.
+            val readHint = retainedOffset?.let { offset -> SeekHint(offset, indexed = false) } ?: hint
             // Must be posted before backend.seek: the coordinator mailbox is FIFO, so the hint is processed before
             // mpv's next GET can create a real read window that a same-generation hint would clear.
-            postPlaybackSeek(item, generation, position, hint)
+            postPlaybackSeek(item, generation, position, readHint)
             postDualTrackPlan(item, force = true, targetPosMs = position, generationOverride = generation)
         }
         val current = backend

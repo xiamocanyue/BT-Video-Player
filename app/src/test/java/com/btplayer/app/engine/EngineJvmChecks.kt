@@ -3,6 +3,8 @@ package com.btplayer.app.engine
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.samePieceSeekRetainsCommittedRead
+import com.btplayer.app.engine.stream.committedSeekInsideDeliveredBytesKeepsTheWaitingResponse
+import com.btplayer.app.engine.stream.deliveredSeekRangeIsHalfOpenAndResponseRelative
 import com.btplayer.app.engine.stream.continuationStopsAtReplacementOrEpochChange
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
@@ -457,6 +459,8 @@ object EngineJvmChecks {
             ::completedReadsAreNotCutDuringASeekRecheck,
             ::committedReadRecoveryRequiresAllConditions,
             ::samePieceSeekRetainsCommittedRead,
+            ::committedSeekInsideDeliveredBytesKeepsTheWaitingResponse,
+            ::deliveredSeekRangeIsHalfOpenAndResponseRelative,
             ::continuationStopsAtReplacementOrEpochChange,
             ::staleReconnectRequiresSameOffsetWithinWindow,
             ::reopensAtMostOncePerSeek,

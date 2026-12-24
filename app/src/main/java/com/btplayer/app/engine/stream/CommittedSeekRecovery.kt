@@ -6,12 +6,16 @@ import com.btplayer.app.engine.bt.TorrentReadRef
 internal fun TorrentReadRef.seekPiece(offset: Long?): Int? =
     offset?.takeIf { it in 0 until sizeBytes }?.let(::pieceAt)
 
+/** [next] is the first byte still missing from this particular HTTP response. */
+internal fun deliveredSeekTarget(target: Long?, start: Long, next: Long): Boolean =
+    target != null && target >= start && target < next
+
 /** Only continue a response across a seek while the same URL is live and no replacement GET has arrived. */
 internal fun canContinueSeek(
     targetPiece: Int?, readingPiece: Int?, deliveredPiece: Int?,
-    generation: Long, latestGetGeneration: Long, sameEpoch: Boolean,
+    generation: Long, latestGetGeneration: Long, sameEpoch: Boolean, targetDelivered: Boolean = false,
 ): Boolean = sameEpoch && latestGetGeneration < generation && targetPiece != null &&
-    (targetPiece == readingPiece || targetPiece == deliveredPiece)
+    (targetDelivered || targetPiece == readingPiece || targetPiece == deliveredPiece)
 
 internal enum class StaleCommittedReadMode { OFF, CUT, REOPEN }
 
@@ -23,7 +27,8 @@ internal fun shouldRecoverCommittedRead(
     elapsedNs: Long,
     targetPiece: Int? = null,
     blockedPiece: Int? = null,
-): Boolean = (targetPiece == null || targetPiece != blockedPiece) &&
+    targetDelivered: Boolean = false,
+): Boolean = !targetDelivered && (targetPiece == null || targetPiece != blockedPiece) &&
     responseGeneration != null && responseGeneration < generation &&
     latestGetGeneration < generation && !playbackReady && elapsedNs >= STALE_BLOCKED_READ_GRACE_NS
 

@@ -16,6 +16,34 @@ internal fun samePieceSeekRetainsCommittedRead() {
     }
 }
 
+internal fun committedSeekInsideDeliveredBytesKeepsTheWaitingResponse() {
+    // The 29 s keyframe was sent but decoding at 29.9 s still needs the next piece.
+    val target = 255_774L
+    val blocked = 262_144L
+    val delivered = deliveredSeekTarget(target, 13_344L, blocked)
+    check(delivered)
+    check(!shouldRecoverCommittedRead(2, 0, 0, false, 1_500_000_000L, 0, 1, delivered))
+    check(canContinueSeek(0, 2, 1, 2, 0, true, delivered))
+    check(!canContinueSeek(0, 2, 1, 2, 2, true, delivered))
+    check(!canContinueSeek(0, 2, 1, 2, 0, false, delivered))
+    // A different GET starting after the keyframe cannot claim to have delivered it.
+    val unrelated = deliveredSeekTarget(target, target + 1, blocked)
+    check(!unrelated)
+    check(shouldRecoverCommittedRead(2, 0, 0, false, 1_500_000_000L, 0, 1, unrelated))
+}
+
+internal fun deliveredSeekRangeIsHalfOpenAndResponseRelative() {
+    val start = 1L shl 33
+    val end = start + 8192
+    check(!deliveredSeekTarget(null, start, end))
+    check(!deliveredSeekTarget(start - 1, start, end))
+    check(!deliveredSeekTarget(start, start, start))
+    check(deliveredSeekTarget(start, start, end))
+    check(deliveredSeekTarget(end - 1, start, end))
+    check(!deliveredSeekTarget(end, start, end))
+    check(!deliveredSeekTarget(end + 1, start, end))
+}
+
 internal fun continuationStopsAtReplacementOrEpochChange() {
     check(canContinueSeek(3, 3, 2, 5, 4, true))
     check(canContinueSeek(3, 4, 3, 5, 4, true))

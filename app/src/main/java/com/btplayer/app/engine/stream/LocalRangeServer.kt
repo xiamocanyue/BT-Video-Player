@@ -231,19 +231,37 @@ class LocalRangeServer internal constructor(
         probing: Boolean = false,
         seekOffset: Long? = null,
     ) {
+        publishPlaybackDemand(playbackSessionId, seekGeneration, bitrateBitsPerSecond, probing, seekOffset)
+    }
+
+    /** Return the missing byte to prioritize if mpv can seek inside an already delivered range. */
+    internal fun publishPlaybackDemand(
+        playbackSessionId: String, seekGeneration: Long, bitrateBitsPerSecond: Long?, probing: Boolean, seekOffset: Long?,
+    ): Long? {
+        var retainedOffset: Long? = null
         val watched = synchronized(ticketsLock) {
-            val session = tickets.values.firstOrNull { it.id == playbackSessionId } ?: return
+            val session = tickets.values.firstOrNull { it.id == playbackSessionId } ?: return null
             val previous = session.demand
             require(seekGeneration >= previous.generation)
             session.demand = Demand(seekGeneration, bitrateBitsPerSecond, probing, previous.epoch)
             if (seekGeneration > previous.generation) {
                 session.lastFailureNs = null
                 session.generationPublishedNs = System.nanoTime()
-                session.seekPiece = session.ref.seekPiece(seekOffset)
+                session.seekOffset = seekOffset
+                // A keyframe can precede the hole even when decoding the requested frame needs
+                // the next piece. Cutting the GET in that case turns the hole into a false EOF.
+                if (session.mpv && seekOffset != null) {
+                    retainedOffset = session.committedReads.entries.firstOrNull { (job, read) ->
+                        job.isActive && session.active[job]?.epoch == previous.epoch && !read.result.isCompleted &&
+                            deliveredSeekTarget(seekOffset, read.start, read.offset)
+                    }?.value?.offset
+                }
+                session.seekPiece = session.ref.seekPiece(retainedOffset ?: seekOffset)
             }
             session.takeIf { CANCEL_STALE_BLOCKED_READS && !it.preview && seekGeneration > previous.generation }
         }
         if (watched != null) watchStaleBlockedReads(watched, seekGeneration, System.nanoTime())
+        return retainedOffset
     }
 
     internal fun latestGetGeneration(playbackSessionId: String): Long = synchronized(ticketsLock) {
@@ -545,6 +563,7 @@ class LocalRangeServer internal constructor(
         val reason = if (code == 206) "Partial Content" else "OK"
         val extra = if (range is ByteRange.Partial) "Content-Range: bytes ${range.first}-${range.last}/$size\r\n" else ""
         val length = remaining
+        val responseStart = offset
         var committed = false
         var readDemand = demand
         var deliveredPiece: Int? = null
@@ -562,7 +581,9 @@ class LocalRangeServer internal constructor(
                     when {
                         latest.generation == readDemand.generation && latest.epoch == demand.epoch -> latest
                         !session.preview && canContinueSeek(session.seekPiece, readingPiece, deliveredPiece,
-                            latest.generation, session.latestGetGeneration, sameEpoch = latest.epoch == demand.epoch) -> latest
+                            latest.generation, session.latestGetGeneration, sameEpoch = latest.epoch == demand.epoch,
+                            targetDelivered = session.mpv && deliveredSeekTarget(session.seekOffset, responseStart, offset),
+                        ) -> latest
                         else -> readDemand
                     }
                 }
@@ -580,7 +601,9 @@ class LocalRangeServer internal constructor(
                     onWaitingForUnverifiedPiece = { piece, result ->
                         coordinator.recordRangeEvent(session.ref.file.torrentId, localWait = true)
                         if (committed) {
-                            session.committedReads[job] = CommittedRead(piece, offset, liveDemand.generation, System.nanoTime(), result)
+                            session.committedReads[job] = CommittedRead(
+                                piece, responseStart, offset, liveDemand.generation, System.nanoTime(), result,
+                            )
                             DiagnosticLog.i("BtRange", "Blocked committed read piece=$piece generation=${liveDemand.generation} epoch=${demand.epoch} offset=$offset")
                         } else {
                             session.blockedReads[job] = BlockedRead(piece, result)
@@ -685,7 +708,7 @@ class LocalRangeServer internal constructor(
     private class StaleBlockedReadCut : PieceUnavailable("Superseded blocked range read", PieceFailure.CANCELLED)
     private class StaleCommittedReadCut : PieceUnavailable("Superseded committed range read", PieceFailure.CANCELLED)
     private class CommittedRead(
-        val piece: Int, val offset: Long, val generation: Long, val sinceNs: Long,
+        val piece: Int, val start: Long, val offset: Long, val generation: Long, val sinceNs: Long,
         val result: CompletableDeferred<PieceSlice>,
     )
     /** V7-37: a response that has not sent its header and waits for a piece; [result] is that wait's pending result. */
@@ -712,6 +735,7 @@ class LocalRangeServer internal constructor(
         val committedReads = ConcurrentHashMap<Job, CommittedRead>()
         val recovery = OncePerSeekGeneration()
         var generationPublishedNs = 0L
+        var seekOffset: Long? = null
         var seekPiece: Int? = null
         var latestGetGeneration = -1L
         var staleReconnect: StaleReconnect? = null
@@ -722,6 +746,8 @@ class LocalRangeServer internal constructor(
             demand.generation == generation && shouldRecoverCommittedRead(
                 generation, blocked.generation, latestGetGeneration, ready, System.nanoTime() - generationPublishedNs,
                 seekPiece, blocked.piece,
+                // The waiter may have registered just after demand publication.
+                targetDelivered = mpv && deliveredSeekTarget(seekOffset, blocked.start, blocked.offset),
             )
 
         fun endCommittedRead(job: Job) {
