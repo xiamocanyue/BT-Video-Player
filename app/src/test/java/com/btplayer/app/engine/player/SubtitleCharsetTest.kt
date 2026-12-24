@@ -312,6 +312,35 @@ class SubtitleCharsetTest {
         assertEquals(null, helper.detectFormat("00:00:00,000000 --> 00:00:05,123456\n"))
     }
 
+    fun paddedBreaksBeforeSrtHeadersKeepNumbersAndRemoveInvisibleRows() {
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n"
+        val next = "00:00:02,000 --> 00:00:03,000\n终点"
+        for (pad in listOf(" ", "\t", "\u3000", "\u00A0", "\uFEFF", "\u200B", " \n\t\n\u3000")) {
+            for ((body, index) in listOf("第一句" to "22.\n", "年份\n2026" to "", "2" to "")) {
+                val raw = "$first$body\n$pad\n$index$next"
+                val copy = helper.playbackSrt(raw)
+                val expectedIndex = if (index.isEmpty()) "2" else "22"
+                assertEquals("$first$body\n\n$expectedIndex\n$next", copy)
+                assertEquals(copy, helper.playbackSrt(copy))
+                assertEquals("$body\n终点", subtitlePreview(raw))
+                for (text in listOf(raw, copy)) {
+                    val timeline = PlatformSrt(text.lineSequence())
+                    assertEquals(body, timeline.frameAt(1_999).text)
+                    assertEquals("终点", timeline.frameAt(2_000).text)
+                }
+            }
+            assertEquals(null, helper.detectFormat(first + pad))
+        }
+    }
+
+    fun paddedBreaksPreserveDialogueSpacingAndHandleLongRuns() {
+        val first = "1\r\n00:00:01,000 --> 00:00:02,000\r\n　第一句　\r\n"
+        val second = "2\r\n00:00:02,000 --> 00:00:03,000\r\n下一句"
+        val inside = "\u00A0\r\n  第二行　\r\n"
+        val raw = first + inside + "\t\r\n".repeat(10_000) + second
+        assertEquals(first + inside + "\r\n" + second, helper.playbackSrt(raw))
+    }
+
     fun packedDottedIndicesUseTheSameBoundariesInBothPlayersAndPreview() {
         for (eol in listOf("\n", "\r\n", "\r")) {
             val a = "00:00:01,000 --> 00:00:02,000"

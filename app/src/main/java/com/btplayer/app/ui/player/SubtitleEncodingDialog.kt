@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
+import com.btplayer.app.engine.player.isSrtBlank
 import com.btplayer.app.engine.player.plainSubtitleText
 import com.btplayer.app.engine.player.srtSequenceNumber
 import com.btplayer.app.engine.player.srtTimingLine
@@ -263,7 +264,7 @@ private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
             yield(pending)
             hasText = true
         }
-        if (timing || line.isEmpty()) {
+        if (timing || line.isSrtBlank()) {
             inCue = timing
             hasText = false
             index = number

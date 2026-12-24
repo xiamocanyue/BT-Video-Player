@@ -59,8 +59,20 @@ private val srtHeader = Regex(
 
 private val firstSrtIndex = Regex("""(?m)^$SRT_INDEX$SRT_SPACE*\z""")
 
+// Only clear padding before a new cue. Inside a caption, whitespace can affect layout.
+// Consume each run once, even when a long run isn't followed by a timing line.
+private val paddedSrtBreak = Regex("""(?m)^$SRT_SPACE++($SRT_EOL)(?:$SRT_SPACE*+$SRT_EOL)*+""")
+
+private fun normalizeSrtBreaks(text: String): String = paddedSrtBreak.replace(text) { block ->
+    if (srtHeader.matchAt(text, block.range.last + 1) != null) block.groupValues[1] else block.value
+}
+
+private fun isSrtSpace(ch: Char) = ch.isWhitespace() || ch == '\uFEFF' || ch == '\u200B'
+
+internal fun String.isSrtBlank() = all(::isSrtSpace)
+
 private fun srtIndexDigits(line: String): String? =
-    line.trim { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }.removeSuffix(".")
+    line.trim(::isSrtSpace).removeSuffix(".")
         .takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
 
 // Without a separator, a standalone number can be the entire dialogue. Only a
@@ -169,7 +181,7 @@ class SubtitleCharsetHelper {
         if (!hasTimedCue(text, webVtt = false)) return text
         val body = stripSrtPreamble(text).replaceFirst(emptyLeadingCue, "")
         val seconds = wholeSeconds.replace(body) { it.groupValues[1] + ",000 --> " + it.groupValues[2] + ",000" }
-        val normalized = normalizeSrtTimes(seconds)
+        val normalized = normalizeSrtTimes(normalizeSrtBreaks(seconds))
         // libmpv may reject an SRT starting directly with a timestamp. Only repair that
         // form, leaving numbered files, markup and the original source bytes untouched.
         val lines = normalized.lineSequence().dropWhile { it.isBlank() }

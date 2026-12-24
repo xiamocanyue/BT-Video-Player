@@ -68,7 +68,7 @@ internal class PlatformSrt(lines: Sequence<String>) {
                 if (text.isNotEmpty()) text.append('\n')
                 text.append(pending)
             }
-            if (next == null && line.isNotBlank()) {
+            if (next == null && !line.isSrtBlank()) {
                 pending = line
                 continue
             }
