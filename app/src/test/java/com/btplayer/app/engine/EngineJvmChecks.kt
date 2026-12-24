@@ -482,6 +482,7 @@ object EngineJvmChecks {
             ShortMagnetTest()::preservesV2Only,
             ShortMagnetTest()::preservesHybridSwarmAliases,
             SettingsLayoutTest()::portraitSettingsReserveTheFloatingBarAndAdaptToTextScale,
+            SettingsLayoutTest()::groupedRowsIncludeDividersAndOnlyPromoteWhenBothGroupsFit,
             SourceReviewTest()::magnetDatesParseStrictly,
             SourceReviewTest()::magnetSortUsesSeedersThenEpochDayStably,
             SourceReviewTest()::debugProviderUsesOnlyExistingFlagFile,
