@@ -1,5 +1,30 @@
 package com.btplayer.app.engine.stream
 
+import com.btplayer.app.core.model.TorrentFileRef
+import com.btplayer.app.engine.bt.TorrentReadRef
+import kotlinx.coroutines.Job
+
+internal fun samePieceSeekRetainsCommittedRead() {
+    val ref = TorrentReadRef(TorrentFileRef("fixture", 1), 1000, 1, 1, Job(),
+        fileOffset = 240, pieceLength = 256, release = {})
+    ref.use {
+        check(it.seekPiece(null) == null && it.seekPiece(-1) == null && it.seekPiece(1000) == null)
+        check(it.seekPiece(15) == 0 && it.seekPiece(16) == 1 && it.seekPiece(271) == 1)
+        val second = 1_000_000_000L
+        check(!shouldRecoverCommittedRead(5, 3, 3, false, 10 * second, it.seekPiece(271), 1))
+        check(shouldRecoverCommittedRead(6, 3, 3, false, second, it.seekPiece(272), 1))
+    }
+}
+
+internal fun continuationStopsAtReplacementOrEpochChange() {
+    check(canContinueSeek(3, 3, 2, 5, 4, true))
+    check(canContinueSeek(3, 4, 3, 5, 4, true))
+    check(!canContinueSeek(3, 4, 3, 5, 5, true))
+    check(!canContinueSeek(3, 3, 2, 5, 4, false))
+    check(!canContinueSeek(null, null, null, 5, 4, true))
+    check(!canContinueSeek(2, 4, 3, 5, 4, true))
+}
+
 internal fun committedReadRecoveryRequiresAllConditions() {
     val second = 1_000_000_000L
     check(shouldRecoverCommittedRead(8, 7, 7, false, second))

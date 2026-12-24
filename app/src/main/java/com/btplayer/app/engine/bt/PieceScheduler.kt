@@ -310,9 +310,15 @@ internal class PieceScheduler(private val pieceLength: Int) {
 
     fun stopTailRecovery() { tailRead = null }
 
+    // mpv may consume the same HTTP response after a seek. Keep its pending piece urgent until
+    // observePlaybackRead clears the hint on a replacement GET or the next slice.
+    private fun PlaybackWindow.accepts(waiter: PieceWaiter): Boolean =
+        waiter.seekGeneration == generation ||
+            (waiter.seekGeneration < generation && waiter.use == PieceUse.PLAYBACK && hint == waiter.key.index)
+
     private fun livePlaybackRead(waiter: PieceWaiter): Boolean = waiter.use == PieceUse.PLAYBACK &&
         waiter in demands && waiter.ref.lifetime.isActive && !waiter.result.isCompleted &&
-        playbackWindows[waiter.ref.probeBudgetId]?.generation == waiter.seekGeneration
+        playbackWindows[waiter.ref.probeBudgetId]?.accepts(waiter) == true
 
     fun canRetryPlayback(waiter: PieceWaiter): Boolean {
         if (tailRead != null || !livePlaybackRead(waiter)) return false
@@ -415,7 +421,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
             for (waiter in demands) {
                 if (waiter.use == PieceUse.PREVIEW || waiter.use == PieceUse.VERIFIED_ONLY) continue
                 val window = playbackWindows[waiter.ref.probeBudgetId]
-                if (window != null && waiter.seekGeneration < window.generation) continue
+                if (window != null && waiter.seekGeneration < window.generation && !window.accepts(waiter)) continue
                 val piece = waiter.key.index
                 val role = if (waiter.use == PieceUse.PROBE) PieceTrackRole.PROBE
                 else window?.supplementalReadRole(piece) ?: PieceTrackRole.UNKNOWN

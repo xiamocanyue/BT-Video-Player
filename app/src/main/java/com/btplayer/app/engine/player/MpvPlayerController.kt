@@ -353,10 +353,12 @@ class MpvPlayerController(
             DiagnosticLog.i("BtSeek", "Seek generation=$generation targetMs=$position")
         }
         item.ticket?.let {
-            streams.updatePlaybackDemand(it.playbackSessionId, generation, playbackBitrate(item), probing = false)
+            val hint = seekHint(item)
+            streams.updatePlaybackDemand(it.playbackSessionId, generation, playbackBitrate(item), probing = false,
+                seekOffset = hint?.offset)
             // Must be posted before backend.seek: the coordinator mailbox is FIFO, so the hint is processed before
             // mpv's next GET can create a real read window that a same-generation hint would clear.
-            postPlaybackSeek(item, generation, position)
+            postPlaybackSeek(item, generation, position, hint)
             postDualTrackPlan(item, force = true, targetPosMs = position, generationOverride = generation)
         }
         val current = backend
@@ -451,9 +453,8 @@ class MpvPlayerController(
     }
 
     /** Non-suspending trace + hint for a user seek; see [TorrentCoordinator.postPlaybackSeek]. */
-    private fun postPlaybackSeek(item: Media, generation: Long, targetMs: Long) {
+    private fun postPlaybackSeek(item: Media, generation: Long, targetMs: Long, hint: SeekHint?) {
         val target = item.target as? PlaybackTarget.Torrent ?: return
-        val hint = seekHint(item)
         try {
             coordinator.postPlaybackSeek(target.file, generation, targetMs, hint?.offset, hint?.indexed ?: false)
         } catch (error: Exception) {

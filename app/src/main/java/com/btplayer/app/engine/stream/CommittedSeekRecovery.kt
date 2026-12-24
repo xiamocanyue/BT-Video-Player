@@ -1,5 +1,18 @@
 package com.btplayer.app.engine.stream
 
+import com.btplayer.app.engine.bt.TorrentReadRef
+
+/** File-relative offsets must include the torrent file's (possibly unaligned) starting byte. */
+internal fun TorrentReadRef.seekPiece(offset: Long?): Int? =
+    offset?.takeIf { it in 0 until sizeBytes }?.let(::pieceAt)
+
+/** Only continue a response across a seek while the same URL is live and no replacement GET has arrived. */
+internal fun canContinueSeek(
+    targetPiece: Int?, readingPiece: Int?, deliveredPiece: Int?,
+    generation: Long, latestGetGeneration: Long, sameEpoch: Boolean,
+): Boolean = sameEpoch && latestGetGeneration < generation && targetPiece != null &&
+    (targetPiece == readingPiece || targetPiece == deliveredPiece)
+
 internal enum class StaleCommittedReadMode { OFF, CUT, REOPEN }
 
 internal fun shouldRecoverCommittedRead(
@@ -8,7 +21,10 @@ internal fun shouldRecoverCommittedRead(
     latestGetGeneration: Long,
     playbackReady: Boolean,
     elapsedNs: Long,
-): Boolean = responseGeneration != null && responseGeneration < generation &&
+    targetPiece: Int? = null,
+    blockedPiece: Int? = null,
+): Boolean = (targetPiece == null || targetPiece != blockedPiece) &&
+    responseGeneration != null && responseGeneration < generation &&
     latestGetGeneration < generation && !playbackReady && elapsedNs >= STALE_BLOCKED_READ_GRACE_NS
 
 /** A later seek can legitimately request the same offset before the reconnect window expires. */
