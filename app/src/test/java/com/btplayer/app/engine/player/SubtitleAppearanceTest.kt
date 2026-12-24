@@ -2,6 +2,7 @@ package com.btplayer.app.engine.player
 
 import com.btplayer.app.data.settings.PlatformSubtitleArea
 import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleBarInsets
 import com.btplayer.app.data.settings.SubtitleColor
 import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitlePosition
@@ -39,6 +40,34 @@ class SubtitleAppearanceTest {
         assertEquals(0, lock.copy(top = 0, bottom = 96).sideInset(353, 32, 576, 624))
         assertEquals(0, lock.sideInset(353, 130, 576, 624))
         assertEquals(20, lock.sideInset(353, 32, 40, 40))
+    }
+
+    fun landscapeControlsLeaveBothMpvTracksAndPlatformCaptionsInPlace() {
+        val picture = MpvSubtitleArea(720, 27, 27)
+        for (preset in SubtitlePosition.entries) {
+            val saved = SubtitleAppearance(position = preset)
+            val hidden = saved.platformArea(720, 666, 0, 0, 16)
+            for (panel in listOf(0, 210, 310, 600, 0)) {
+                val bars = SubtitleBarInsets.forPlayer(1184, 720, if (panel == 0) 0 else 188, panel)
+                val style = saved.renderStyle(720, bars.bottom)
+                assertEquals(saved.renderStyle(), style)
+                assertEquals(preset.percent, picture.primary(style))
+                assertEquals(SECONDARY_POSITION, picture.secondary(secondarySubtitlePosition(720, bars.top)))
+                assertEquals(hidden, saved.platformArea(720, 666, bars.top, bars.bottom, 16))
+            }
+        }
+    }
+
+    fun returningToPortraitRestoresControlAvoidanceInsideThePicture() {
+        val saved = SubtitleAppearance()
+        val visible = SubtitleBarInsets.forPlayer(720, 1184, 188, 216)
+        val hidden = SubtitleBarInsets.forPlayer(720, 1184, 0, 0)
+        assertEquals(81, saved.renderStyle(1184, visible.bottom).positionPercent)
+        assertEquals(31, secondarySubtitlePosition(1184, visible.top))
+        assertEquals(PlatformSubtitleArea(188, 764), saved.platformArea(1184, 1184, visible.top, visible.bottom, 16))
+        assertEquals(100, saved.renderStyle(1184, hidden.bottom).positionPercent)
+        assertEquals(SECONDARY_POSITION, secondarySubtitlePosition(1184, hidden.top))
+        assertEquals(visible, SubtitleBarInsets.forPlayer(720, 720, 188, 216))
     }
 
     fun platformTextFitsBetweenTheTitleAndPlaybackControls() {

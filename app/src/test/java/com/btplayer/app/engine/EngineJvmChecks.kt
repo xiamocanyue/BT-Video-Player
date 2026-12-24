@@ -215,6 +215,8 @@ object EngineJvmChecks {
             SubtitleAppearanceTest()::croppedOrUnknownPictureKeepsTheSurfaceLimits,
             SubtitleAppearanceTest()::mpvStylesAreReversibleWithoutOverridingAss,
             SubtitleAppearanceTest()::controlsOnlyLiftSubtitlesWhenTheyOverlap,
+            SubtitleAppearanceTest()::landscapeControlsLeaveBothMpvTracksAndPlatformCaptionsInPlace,
+            SubtitleAppearanceTest()::returningToPortraitRestoresControlAvoidanceInsideThePicture,
             SubtitleAppearanceTest()::platformTextFitsBetweenTheTitleAndPlaybackControls,
             SubtitleAppearanceTest()::platformCaptionsFollowThePictureThroughRotation,
             SubtitleAppearanceTest()::onlyCaptionsCrossingTheLockNeedAnInset,

@@ -90,6 +90,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.data.settings.SubtitleAppearance
+import com.btplayer.app.data.settings.SubtitleBarInsets
 import com.btplayer.app.data.settings.SubtitleLockBounds
 import com.btplayer.app.data.settings.SubtitleRenderStyle
 import com.btplayer.app.domain.CachedRangeSegment
@@ -198,9 +199,10 @@ internal fun PlayerScreen(
     var playerSize by remember { mutableStateOf(IntSize.Zero) }
     var videoSize by remember { mutableStateOf(IntSize.Zero) }
     var controlsHeight by remember { mutableIntStateOf(0) }
-    var platformTopHeight by remember { mutableIntStateOf(0) }
+    var topBarHeight by remember { mutableIntStateOf(0) }
     var lockSize by remember { mutableStateOf(IntSize.Zero) }
-    val subtitleStyle = subtitleAppearance.renderStyle(playerSize.height, controlsHeight)
+    val subtitleInsets = SubtitleBarInsets.forPlayer(playerSize.width, playerSize.height, topBarHeight, controlsHeight)
+    val subtitleStyle = subtitleAppearance.renderStyle(playerSize.height, subtitleInsets.bottom)
     LaunchedEffect(subtitleStyle) { applySubtitleStyle(subtitleStyle) }
     var isLocked by remember { mutableStateOf(false) }
     var showSubtitleSheet by remember { mutableStateOf(false) }
@@ -216,10 +218,8 @@ internal fun PlayerScreen(
     var previewSnappedToCached by remember { mutableStateOf(false) }
     var hudOverlayHint by remember { mutableStateOf<String?>(null) }
 
-    var overlayHeight by remember { mutableIntStateOf(0) }
-    var topBarHeight by remember { mutableIntStateOf(0) }
     if (subtitleTracks.any { it.isSecondary }) {
-        val position = secondarySubtitlePosition(overlayHeight, topBarHeight)
+        val position = secondarySubtitlePosition(playerSize.height, subtitleInsets.top)
         LaunchedEffect(position) { onSecondaryPosition(position) }
     }
 
@@ -307,7 +307,8 @@ internal fun PlayerScreen(
         // libmpv draws its own captions. Constrain the platform overlay to the measured Surface.
         if (!platformSubtitle.isNullOrBlank()) {
             val area = subtitleAppearance.platformArea(
-                playerSize.height, videoSize.height, platformTopHeight, controlsHeight, with(density) { 8.dp.roundToPx() },
+                playerSize.height, videoSize.height, subtitleInsets.top, subtitleInsets.bottom,
+                with(density) { 8.dp.roundToPx() },
             )
             val lockOverlap = lockSize.width - (playerSize.width - videoSize.width) / 2
             val lock = if (lockOverlap > 0) {
@@ -575,13 +576,12 @@ internal fun PlayerScreen(
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize(),
         ) {
-            Box(modifier = Modifier.fillMaxSize().onSizeChanged { overlayHeight = it.height }) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 if (!isLocked) {
                     // Top Bar
                     DisposableEffect(Unit) { onDispose { topBarHeight = 0 } }
                     Row(
                         modifier = Modifier
-                            .onSizeChanged { platformTopHeight = it.height }
                             .fillMaxWidth()
                             .align(Alignment.TopCenter)
                             .onSizeChanged { topBarHeight = it.height }
@@ -620,13 +620,8 @@ internal fun PlayerScreen(
                     }
 
                     // Bottom Control Bar
-                    // Wait for the fade-out to finish before returning captions to the saved position.
-                    DisposableEffect(Unit) {
-                        onDispose {
-                            controlsHeight = 0
-                            platformTopHeight = 0
-                        }
-                    }
+                    // Keep the portrait inset until the controls finish fading out.
+                    DisposableEffect(Unit) { onDispose { controlsHeight = 0 } }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

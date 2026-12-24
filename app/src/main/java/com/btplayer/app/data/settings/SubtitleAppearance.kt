@@ -10,14 +10,23 @@ enum class SubtitlePosition(val label: String, val percent: Int) {
     BOTTOM("默认", 100), RAISED("上移", 85), HIGH("较高", 70),
 }
 
+/** In landscape, controls overlay the picture without moving either caption track. */
+internal data class SubtitleBarInsets(val top: Int, val bottom: Int) {
+    companion object {
+        private val none = SubtitleBarInsets(0, 0)
+
+        fun forPlayer(width: Int, height: Int, title: Int, controls: Int): SubtitleBarInsets =
+            if (width > height) none else SubtitleBarInsets(title, controls)
+    }
+}
+
 /** Shared across videos, independent of the current track, delay and text scale. */
 data class SubtitleAppearance(
     val color: SubtitleColor = SubtitleColor.WHITE,
     val position: SubtitlePosition = SubtitlePosition.BOTTOM,
     val darkBackground: Boolean = false,
 ) {
-    // Use the measured player area (excluding system navigation). A very tall panel can
-    // consume most of the screen in landscape, so keep captions below the top controls.
+    // Limit the lift when a tall control panel occupies most of the player.
     internal fun renderStyle(playerHeight: Int = 0, controlsHeight: Int = 0): SubtitleRenderStyle {
         val limit = if (playerHeight > 0 && controlsHeight > 0) {
             ((playerHeight - controlsHeight) * 100L / playerHeight).toInt().coerceIn(50, 100)
