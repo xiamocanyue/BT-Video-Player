@@ -9,7 +9,7 @@ import org.libtorrent4j.TorrentHandle
 import org.libtorrent4j.swig.peer_info
 import org.libtorrent4j.swig.peer_info_vector
 
-internal const val MAX_RESUME_PEERS = 8
+internal const val MAX_RESUME_PEERS = 32
 internal const val RESUME_PEER_TTL_MS = 30 * 60 * 1000L
 
 internal fun canRestorePeers(isPrivate: Boolean?, intent: UserRunIntent, savedAt: Long, now: Long) =
@@ -73,4 +73,60 @@ internal fun peer_info_vector.preferredEndpoints(): List<TcpEndpoint> {
         .distinctBy { it.toString() }
         .take(MAX_RESUME_PEERS)
         .toList()
+}
+
+// Observe the endpoints actually offered on startup, not a later periodic snapshot.
+// A tracker may rediscover the same peer. These are endpoint matches, not attribution.
+internal class ResumePeerProbe(private val candidates: Set<String>) {
+    private var startMs: Long? = null
+    private var next = 0
+    val finished get() = next == CHECKPOINTS_MS.size
+
+    fun dueAt(nowMs: Long): Long? {
+        val start = startMs ?: nowMs.also { startMs = it }
+        val elapsed = nowMs - start
+        if (finished || elapsed < CHECKPOINTS_MS[next]) return null
+        // Skip missed checkpoints after sleep instead of sampling in a burst.
+        while (!finished && elapsed >= CHECKPOINTS_MS[next]) next++
+        return elapsed
+    }
+
+    fun measure(handle: TorrentHandle): ResumePeerHits {
+        val hits = ResumePeerHits(candidates)
+        val peers = peer_info_vector()
+        try {
+            handle.swig().get_peer_info(peers)
+            val outgoing = peer_info.outgoing_connection.to_int()
+            val pending = peer_info.connecting.to_int() or peer_info.handshake.to_int()
+            for (peer in peers) {
+                val flags = peer.get_flags()
+                if (flags and outgoing == 0 || flags and pending != 0 ||
+                    !peer.connection_type.eq(peer_info.standard_bittorrent)
+                ) continue
+                hits.record(TcpEndpoint(peer.remote_endpoint()).toString(), peer.total_download, peer.payload_down_speed)
+            }
+        } finally {
+            peers.delete()
+        }
+        return hits
+    }
+
+    private companion object {
+        val CHECKPOINTS_MS = longArrayOf(2_000, 10_000, 20_000, 60_000)
+    }
+}
+
+internal class ResumePeerHits(private val candidates: Set<String>) {
+    private val connected = mutableSetOf<String>()
+    private var received = 0
+    private var payloadBps = 0L
+
+    fun record(endpoint: String, bytes: Long, rate: Int) {
+        if (endpoint !in candidates || !connected.add(endpoint)) return
+        if (bytes > 0L) received++
+        payloadBps += rate.coerceAtLeast(0)
+    }
+
+    // Only aggregate counts and rates can leave the sampling path.
+    fun summary() = "offered=${candidates.size} connected=${connected.size} received=$received payloadBps=$payloadBps"
 }

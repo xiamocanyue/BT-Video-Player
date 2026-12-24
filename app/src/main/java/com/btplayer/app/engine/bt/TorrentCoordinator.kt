@@ -1435,6 +1435,13 @@ class TorrentCoordinator internal constructor(
                 try {
                     val task = readyTask(record.torrentId)
                     task.restoreAnnounce.onRestore(record.isPrivate, record.userRunIntent)
+                    if (task.restoreAnnounce.pending && !task.downloadFinished()) {
+                        val sample = task.resumePeers
+                        val candidates = sample?.peers.orEmpty().map { it.toString() }.toSet()
+                        if (candidates.isNotEmpty()) task.restorePeerProbe = ResumePeerProbe(candidates)
+                        DiagnosticLog.i("BtTorrent", "Restore peers handle=${task.nativeId} offered=${candidates.size} " +
+                            "ageMs=${sample?.let { time() - it.sampledAtMs } ?: -1L}")
+                    }
                 } catch (_: CachedMetadataUnavailable) {
                     errors[record.torrentId] = EngineError("BAD_METADATA", "恢复下载时将重新获取种子元数据")
                 } catch (_: IOException) {
@@ -2358,6 +2365,7 @@ class TorrentCoordinator internal constructor(
         }
         if (task.record.userRunIntent != UserRunIntent.RUN || task.selected.isEmpty()) {
             task.restoreAnnounce.cancel()
+            task.restorePeerProbe = null
         }
         val running = allowed && needed
         if (running != task.running) {
@@ -2567,6 +2575,21 @@ class TorrentCoordinator internal constructor(
         task.restoreAnnounce.cancel()
         task.handle.forceReannounce()
         if (task.record.isPrivate != true) task.handle.forceDHTAnnounce()
+    }
+
+    private fun sampleRestoredPeers(task: Task) {
+        val probe = task.restorePeerProbe ?: return
+        val status = task.status ?: return
+        if (task.downloadFinished() || task.record.isPrivate != false) {
+            task.restorePeerProbe = null
+            return
+        }
+        if (!task.running || status.state() != TorrentStatus.State.DOWNLOADING) return
+        val elapsed = probe.dueAt(SystemClock.elapsedRealtime()) ?: return
+        if (probe.finished) task.restorePeerProbe = null
+        val summary = runCatching { probe.measure(task.handle).summary() }.getOrDefault("sample=unavailable")
+        DiagnosticLog.i("BtTorrent", "Restore peers handle=${task.nativeId} elapsedMs=$elapsed " +
+            "pool=${status.listPeers()} totalPeers=${status.numPeers()} $summary")
     }
 
     private fun announceRestoredDownload(task: Task) {
@@ -3103,6 +3126,7 @@ class TorrentCoordinator internal constructor(
             ) requestSnapshot(task)
             applyTask(task)
             announceRestoredDownload(task)
+            sampleRestoredPeers(task)
             sampleTargetDiagnostics(task, nowNs)
         }
         applyBandwidthCoordination()
@@ -3548,6 +3572,7 @@ class TorrentCoordinator internal constructor(
         var lastPieceWait: PieceWaitReport? = null
         var running = false
         val restoreAnnounce = RestoreAnnounce()
+        var restorePeerProbe: ResumePeerProbe? = null
         var parse = ParseWatch()
         val watchers = mutableSetOf<Long>()
         var resumeAfterMetadata = false
