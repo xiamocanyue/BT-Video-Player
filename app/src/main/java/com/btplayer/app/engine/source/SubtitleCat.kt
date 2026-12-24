@@ -65,36 +65,45 @@ private fun files(page: SourceHttpResponse, title: String): List<SubtitleCandida
         SubtitleCandidate(SUBTITLE_CAT, url.toString(), title, tag, "srt")
     }
 
-private suspend fun NetworkStack.subtitleCatPage(url: HttpUrl): SourceResult<SourceHttpResponse> {
-    val response = when (val result = get(SUBTITLE_CAT, url.toString(), subtitleCatPolicy, limitBytes = 1024 * 1024)) {
-        is SourceResult.Success -> result.value
-        is SourceResult.Failure -> return result
-    }
+private suspend fun NetworkStack.subtitleCatPage(url: HttpUrl) =
+    get(SUBTITLE_CAT, url.toString(), subtitleCatPolicy, limitBytes = 1024 * 1024)
+
+private val SourceHttpResponse.isChallenge: Boolean
+    get() = headers["cf-mitigated"].equals("challenge", ignoreCase = true)
+
+private fun SourceHttpResponse.pageFailure(): SourceResult.Failure? {
     val problem = when {
-        response.headers["cf-mitigated"].equals("challenge", ignoreCase = true) ->
-            "网站需要验证，可点「浏览器搜 SubtitleCat」手动查找"
-        response.status !in 200..299 -> "字幕源请求失败（HTTP ${response.status}）"
-        response.truncated -> "字幕源返回的页面过大，搜索未完成"
-        else -> return SourceResult.Success(response)
+        isChallenge -> "网站需要验证，可点「浏览器搜 SubtitleCat」手动查找"
+        status !in 200..299 -> "字幕源请求失败（HTTP $status）"
+        truncated -> "字幕源返回的页面过大，搜索未完成"
+        else -> return null
     }
     return SourceResult.Failure(SourceError.Blocked(problem))
 }
 
 internal suspend fun NetworkStack.searchSubtitleCat(keyword: String): SourceResult<List<SubtitleCandidate>> {
     val hits = mutableListOf<SubtitleCandidate>()
-    // A failed page is not a successful empty search. Keep any matches from earlier pages.
     val outcome = withTimeoutOrNull(6_000L) {
         val page = when (val result = subtitleCatPage(subtitleCatSearchUrl(keyword))) {
             is SourceResult.Success -> result.value
             is SourceResult.Failure -> return@withTimeoutOrNull result
         }
+        page.pageFailure()?.let { return@withTimeoutOrNull it }
+        var missing: SourceResult.Failure? = null
         for ((url, title) in details(page)) {
-            when (val detail = subtitleCatPage(url)) {
-                is SourceResult.Success -> hits.addAll(files(detail.value, title))
-                is SourceResult.Failure -> return@withTimeoutOrNull detail
+            val detail = when (val result = subtitleCatPage(url)) {
+                is SourceResult.Success -> result.value
+                is SourceResult.Failure -> return@withTimeoutOrNull result
+            }
+            val failure = detail.pageFailure()
+            when {
+                failure == null -> hits.addAll(files(detail, title))
+                // A stale link is local to this result. Never continue past a site challenge.
+                !detail.isChallenge && (detail.status == 404 || detail.status == 410) -> missing = failure
+                else -> return@withTimeoutOrNull failure
             }
         }
-        SourceResult.Success(Unit)
+        missing ?: SourceResult.Success(Unit)
     } ?: SourceResult.Failure(SourceError.Network)
     if (hits.isEmpty() && outcome is SourceResult.Failure) return outcome
     return SourceResult.Success(hits.distinctBy { it.candidateId }

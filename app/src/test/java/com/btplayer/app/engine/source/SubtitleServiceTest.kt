@@ -249,6 +249,49 @@ class SubtitleServiceTest {
         check(requests.size == 4)
     }
 
+    fun subtitleCatCanDownloadTheSecondResultAfterAStaleLink() = test { api ->
+        for (status in listOf(404, 410)) {
+            val start = requests.size
+            respond = { request, response ->
+                when (request.url.encodedPath) {
+                    "/index.php" -> response.body(catTable.toResponseBody()).build()
+                    "/subs/1/Big%20Movie.html" -> response.code(status).body(catFiles.toResponseBody()).build()
+                    "/subs/2/Second.html" -> response.body(catFiles.toResponseBody()).build()
+                    "/subs/18/Big%20Movie-zh-CN.srt" -> response.body(cue.toResponseBody()).build()
+                    else -> error("unexpected request")
+                }
+            }
+            val result = api.search(catSearch.copy(languageCodes = setOf("zh-CN"))) as SourceResult.Success
+            val item = result.value.single()
+            check(item.title == "Second" && requests.size == start + 3)
+            check((api.fetch(item, "LOCAL:episode$status") as SourceResult.Success).value.readText() == cue)
+            check(requests.size == start + 4)
+        }
+    }
+
+    fun subtitleCatKeepsTheMissingDetailErrorWhenTheNextPageIsEmpty() = test { api ->
+        respond = { request, response ->
+            when (request.url.encodedPath) {
+                "/index.php" -> response.body(catTable.toResponseBody()).build()
+                "/subs/1/Big%20Movie.html" -> response.code(410).build()
+                else -> response.body("<html></html>".toResponseBody()).build()
+            }
+        }
+        val result = api.search(catSearch)
+        check(result is SourceResult.Failure && result.error == SourceError.Blocked("字幕源请求失败（HTTP 410）"))
+        check(requests.size == 3)
+    }
+
+    fun subtitleCatStopsOnChallengeEvenWhenTheStatusIsNotFound() = test { api ->
+        respond = { request, response ->
+            if (request.url.encodedPath == "/index.php") response.body(catTable.toResponseBody()).build()
+            else response.code(404).header("cf-mitigated", "challenge").body(catFiles.toResponseBody()).build()
+        }
+        val result = api.search(catSearch)
+        check(result is SourceResult.Failure && result.error is SourceError.Blocked)
+        check(requests.size == 2)
+    }
+
     fun subtitleCatStopsAfterDetailChallengeAndKeepsFirstPage() = test { api ->
         respond = { request, response ->
             when (request.url.encodedPath) {
