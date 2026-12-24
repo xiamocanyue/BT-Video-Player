@@ -16,16 +16,30 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import com.btplayer.app.core.model.CoverRef
+import com.btplayer.app.domain.CollectionKind
 import com.btplayer.app.domain.MediaDetail
+import com.btplayer.app.domain.WorkCollection
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun WorkMetadata(detail: MediaDetail, onSearch: (String) -> Unit) {
-    listOf("片商" to detail.studio, "厂牌" to detail.label, "系列" to detail.series).forEach { (name, value) ->
+internal fun WorkMetadata(
+    detail: MediaDetail,
+    onSearch: (String) -> Unit,
+    onOpenCollection: (WorkCollection) -> Unit,
+) {
+    fun open(kind: CollectionKind, name: String) {
+        val link = detail.collections.firstOrNull { it.kind == kind && it.name == name }
+        if (link == null) onSearch(name) else onOpenCollection(link)
+    }
+    listOf(
+        Triple("片商", detail.studio, CollectionKind.STUDIO),
+        Triple("厂牌", detail.label, CollectionKind.LABEL),
+        Triple("系列", detail.series, CollectionKind.SERIES),
+    ).forEach { (name, value, kind) ->
         if (!value.isNullOrBlank()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(name, style = MaterialTheme.typography.titleSmall)
-                TextButton(onClick = { onSearch(value) }) { Text(value) }
+                TextButton(onClick = { open(kind, value) }) { Text(value) }
             }
         }
     }
@@ -41,7 +55,7 @@ internal fun WorkMetadata(detail: MediaDetail, onSearch: (String) -> Unit) {
             }
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), maxLines = if (expanded) Int.MAX_VALUE else 1) {
-            tags.forEach { tag -> AssistChip(onClick = { onSearch(tag) }, label = { Text(tag, maxLines = 1) }) }
+            tags.forEach { tag -> AssistChip(onClick = { open(CollectionKind.GENRE, tag) }, label = { Text(tag, maxLines = 1) }) }
         }
     }
     if (detail.sampleImages.isNotEmpty()) SampleGallery(detail.sampleImages)

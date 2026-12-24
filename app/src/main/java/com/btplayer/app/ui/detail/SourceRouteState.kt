@@ -116,10 +116,19 @@ internal class MediaRouteViewModel(
     }
 }
 
-internal class ActorRouteViewModel(val actor: ActorCandidate?, api: DiscoverApi) : ViewModel() {
-    val pager = actor?.let { selected ->
-        DiscoverPager(viewModelScope) { page -> api.actorWorks(selected.sourceId, selected.actorKey, page) }
-            .also { it.refresh() }
+internal sealed class WorksLookup(val name: String, val sourceId: String, val alternateCount: Int = 0) {
+    class Actor(val actor: ActorCandidate) : WorksLookup(actor.name, actor.sourceId, actor.alternateSources.size)
+    class Collection(val link: WorkCollection) : WorksLookup(link.name, link.sourceId)
+
+    fun page(api: DiscoverApi, page: Int) = when (this) {
+        is Actor -> api.actorWorks(actor.sourceId, actor.actorKey, page)
+        is Collection -> api.collectionWorks(link, page)
+    }
+}
+
+internal class WorksRouteViewModel(val lookup: WorksLookup?, api: DiscoverApi) : ViewModel() {
+    val pager = lookup?.let { selected ->
+        DiscoverPager(viewModelScope) { page -> selected.page(api, page) }.also { it.refresh() }
     }
 }
 

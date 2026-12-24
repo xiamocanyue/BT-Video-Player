@@ -70,7 +70,8 @@ import com.btplayer.app.ui.home.ParseTorrentScreen
 import com.btplayer.app.ui.home.BatchMagnetScreen
 import com.btplayer.app.ui.preview.PreviewFramesScreen
 import com.btplayer.app.ui.search.SearchRankScreen
-import com.btplayer.app.ui.search.ActorWorksScreen
+import com.btplayer.app.ui.search.WorksScreen
+import com.btplayer.app.ui.detail.WorksLookup
 import com.btplayer.app.ui.settings.SettingsScreen
 import com.btplayer.app.ui.settings.StorageCleanupScreen
 import com.btplayer.app.ui.source.SourceLicensesScreen
@@ -117,9 +118,10 @@ fun BtPlayerRoot(
     val openCode: (String, String?) -> Unit = { code, rawQuery ->
         navController.navigate(SecondaryRoutes.sourceMedia(viewModel.codeRouteKey(code, rawQuery))) { launchSingleTop = true }
     }
-    val openActor: (ActorCandidate) -> Unit = { actor ->
-        navController.navigate(SecondaryRoutes.actorWorks(viewModel.actorRouteKey(actor))) { launchSingleTop = true }
+    fun openWorks(lookup: WorksLookup) {
+        navController.navigate(SecondaryRoutes.works(viewModel.worksRouteKey(lookup))) { launchSingleTop = true }
     }
+    val openActor: (ActorCandidate) -> Unit = { actor -> openWorks(WorksLookup.Actor(actor)) }
     val goBack: () -> Unit = { navController.popBackStack() }
     val copyMagnet: (String) -> Unit = copy@{ text ->
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -266,6 +268,9 @@ fun BtPlayerRoot(
                     onBrowse = ::browse,
                     code = state.code,
                     rawQuery = state.rawQuery,
+                    onOpenCollection = { link ->
+                        if (navController.currentBackStackEntry == entry) openWorks(WorksLookup.Collection(link))
+                    },
                     onSearchRelated = { term ->
                         if (navController.currentBackStackEntry == entry && term.isNotBlank() && term.length <= 512) {
                             viewModel.searchRelated(term)
@@ -281,20 +286,20 @@ fun BtPlayerRoot(
                 )
             }
 
-            composable(SecondaryRoutes.ACTOR_WORKS, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
+            composable(SecondaryRoutes.WORKS, arguments = listOf(navArgument("key") { type = NavType.StringType })) { entry ->
                 val model = entryViewModel(viewModelStoreOwner = entry) {
-                    viewModel.actorRoute(entry.arguments?.getString("key"))
+                    viewModel.worksRoute(entry.arguments?.getString("key"))
                 }
-                val actor = model.actor
+                val lookup = model.lookup
                 val pager = model.pager
-                if (actor == null || pager == null) {
+                if (lookup == null || pager == null) {
                     Column(Modifier.fillMaxSize().statusBarsPadding()) {
-                        SourcePageHeader("演员作品", goBack)
-                        Text("演员入口已失效，请返回搜索", Modifier.padding(16.dp))
+                        SourcePageHeader("作品合集", goBack)
+                        Text("作品入口已失效，请返回重试", Modifier.padding(16.dp))
                     }
                 } else {
                     val page by pager.state.collectAsState()
-                    ActorWorksScreen(actor, page, sourceName, goBack, pager::refresh, pager::loadMore, openMedia) {
+                    WorksScreen(lookup, page, sourceName, goBack, pager::refresh, pager::loadMore, openMedia) {
                         handleSourceError(it, pager::refresh)
                     }
                 }

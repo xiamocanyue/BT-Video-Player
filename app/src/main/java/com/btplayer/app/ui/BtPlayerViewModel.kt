@@ -5,7 +5,6 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.btplayer.app.BtPlayerApp
-import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.PlaybackHistoryItem
 import com.btplayer.app.core.model.PlaybackMediaKey
@@ -30,7 +29,8 @@ import com.btplayer.app.engine.source.clearSourceCovers
 import com.btplayer.app.engine.source.SubtitleLibrary
 import com.btplayer.app.ui.detail.MediaLookup
 import com.btplayer.app.ui.detail.MediaRouteViewModel
-import com.btplayer.app.ui.detail.ActorRouteViewModel
+import com.btplayer.app.ui.detail.WorksLookup
+import com.btplayer.app.ui.detail.WorksRouteViewModel
 import com.btplayer.app.ui.detail.RouteHandoffs
 import com.btplayer.app.ui.home.BatchMagnetRow
 import com.btplayer.app.ui.home.MagnetInput
@@ -135,7 +135,7 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     }
     internal val recentSourceSearches = container.settings.recentSourceSearches
     private val mediaRoutes = RouteHandoffs<MediaLookup>()
-    private val actorRoutes = RouteHandoffs<ActorCandidate>()
+    private val worksRoutes = RouteHandoffs<WorksLookup>()
     private var lastSourceVersions: List<Pair<String, String>>? = null
 
     private val _readdingHistoryMediaKey = MutableStateFlow<String?>(null)
@@ -662,11 +662,11 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
     internal fun codeRouteKey(code: String, rawQuery: String? = null): String =
         UUID.randomUUID().toString().also { mediaRoutes.put(it, MediaLookup(null, code, rawQuery)) }
 
-    internal fun actorRouteKey(actor: ActorCandidate): String =
-        UUID.randomUUID().toString().also { actorRoutes.put(it, actor) }
+    internal fun worksRouteKey(lookup: WorksLookup): String =
+        UUID.randomUUID().toString().also { worksRoutes.put(it, lookup) }
 
     internal fun mediaRoute(key: String?) = MediaRouteViewModel(mediaRoutes.take(key), container.discover)
-    internal fun actorRoute(key: String?) = ActorRouteViewModel(actorRoutes.take(key), container.discover)
+    internal fun worksRoute(key: String?) = WorksRouteViewModel(worksRoutes.take(key), container.discover)
     internal suspend fun confirmSourceSubscription(preview: SubscriptionPreview) =
         viewModelScope.async { sourceCatalog.confirmSubscription(preview) }.await()
 

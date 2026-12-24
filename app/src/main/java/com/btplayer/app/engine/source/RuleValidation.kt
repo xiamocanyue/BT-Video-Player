@@ -19,7 +19,7 @@ private val ruleName = Regex("[A-Za-z][A-Za-z0-9_-]{0,63}")
 private val commitId = Regex("[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64}")
 private val variablePattern = Regex("\\{([A-Za-z][A-Za-z0-9_]*)\\}")
 private val baseVariables = setOf("query", "page", "mediaId", "origin", "code", "actorKey")
-private val endpoints = setOf("search", "detail", "actorSearch", "actorWorks")
+private val endpoints = setOf("search", "detail", "actorSearch", "actorWorks", "collectionWorks")
 private val jspRegexSelector = Regex("(?i):matches(?:own|wholetext|wholeowntext)?\\s*\\(")
 private val xpathExtension = Regex("(?<!:)[A-Za-z_][\\w.-]*:[A-Za-z_][\\w.-]*\\s*\\(")
 
@@ -88,7 +88,12 @@ internal fun validateRule(rule: RuleV1) {
     rule.lists.values.forEach { validateList(it, emptySet()) }
     rule.endpoints.forEach { (name, endpoint) ->
         val paging = if (endpoint.pageSize != null) setOf("offset", "limit") else emptySet()
-        validateTemplate(endpoint.path, baseVariables + paging)
+        if (name == "collectionWorks") {
+            checkRule(RuleKind.MEDIA in rule.kinds && rule.detail != null && endpoint.method == RuleMethod.GET &&
+                endpoint.path == "/{collectionKind}/{collectionKey}/{page}", "作品合集需要分类、编号和页码")
+        } else {
+            validateTemplate(endpoint.path, baseVariables + paging)
+        }
         checkRule(endpoint.pageSize == null || (name == "search" && endpoint.pageSize in 1..500 &&
             endpoint.supportsPaging()), "分页大小或模板无效")
         if (endpoint.method == RuleMethod.GET) {

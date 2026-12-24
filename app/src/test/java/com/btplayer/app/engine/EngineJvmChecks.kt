@@ -549,6 +549,8 @@ object EngineJvmChecks {
             JavBusMediaTest()::regeneratingMagnetRulesKeepsMediaAttribution,
             WorkMetadataTest()::tagsAndSamplesAreDistinctBoundedAndSourceBound,
             WorkMetadataTest()::optionalFieldsMergeWithoutMixingImageLists,
+            WorkMetadataTest()::collectionLinksStayWithTheirOwnLabelsAndSource,
+            WorkMetadataTest()::collectionPagesUseOnlyTheChosenSourceAndPath,
             WorkMetadataTest()::relatedNamesBypassCodeRecognition,
             ProfileFallbackTest()::onlyStandaloneCodeFormsCanBeFallbacks,
             ProfileFallbackTest()::fullProfileSkipsFallbackAndPartialProfileOnlyFillsGaps,

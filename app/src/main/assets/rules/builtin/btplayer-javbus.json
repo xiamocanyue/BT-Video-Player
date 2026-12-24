@@ -2,11 +2,11 @@
     "schema": 1,
     "sourceId": "btplayer/javbus",
     "name": "JavBus",
-    "revision": "media-2",
+    "revision": "media-3",
     "kinds": ["media"],
     "origin": {
         "repo": "https://github.com/xiamocanyue/BT-Video-Player",
-        "commit": "00984ece545d21b74852e6bd66c026385730f4873e9297c12cc9396fd396a32f",
+        "commit": "8652e96c2df23b3e286ec957184c45b78ec1ed9a50ad075d6c2eb78f7323e34b",
         "license": "BT Player · 原创资料规则"
     },
     "domains": {
@@ -18,7 +18,8 @@
     "endpoints": {
         "search": {"path": "/search/{query}/{page}", "list": "works"},
         "detail": {"path": "/", "fromMediaLink": true},
-        "actorWorks": {"path": "/star/{actorKey}/{page}", "list": "works"}
+        "actorWorks": {"path": "/star/{actorKey}/{page}", "list": "works"},
+        "collectionWorks": {"path": "/{collectionKind}/{collectionKey}/{page}", "list": "works"}
     },
     "lists": {
         "works": {
