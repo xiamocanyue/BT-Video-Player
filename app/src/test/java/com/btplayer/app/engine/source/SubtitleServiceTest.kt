@@ -846,6 +846,42 @@ class SubtitleServiceTest {
         check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
     }
 
+    fun bracketedEpisodesSurviveAutomaticSearchAndRetry() {
+        for ((title, episode) in listOf(
+            "[Group] Sample Show [02] [1080p]" to "02",
+            "Sample.Show.[S01E02].720p" to "S01E02",
+            "Sample_Show_【EP02】" to "EP02",
+            "Sample Show - [103][HEVC]" to "103",
+        )) {
+            val expected = "Sample Show $episode"
+            check(subtitleKeyword("/private/$title.mkv") == expected)
+            check(torrentSubtitleKeyword("$title.mp4", "Other", "task", null) == expected)
+            check(subtitleRetryKeywords(title).take(2) == listOf(expected, "Sample Show"))
+        }
+        check(subtitleKeyword("剧名【第02集】[1080p].mkv") == "剧名 第02集")
+        check(subtitleKeyword("剧".repeat(180) + "[02].mkv") == "剧".repeat(157) + " 02")
+    }
+
+    fun bracketedTorrentEpisodesUseOnlyTheMatchingShowTitle() {
+        fun query(display: String, card: String?) = torrentSubtitleKeyword("[02].mp4", display, "private-id", card)
+        check(query("[02].mp4", "/private/Sample Show") == "Sample Show 02")
+        check(query("Sample Show [02]", "Other") == "Sample Show 02")
+        check(query("Other Show [01]", "Sample Show") == "Sample Show 02")
+        check(query("BT:private-id:3", "magnet:?xt=example") == "02")
+        check(query("content://private/show", "private-id") == "02")
+    }
+
+    fun releaseTagsAndExplicitCodesAreNotEpisodeNumbers() {
+        check(subtitleKeyword("Sample Show [02] [ABC-123].mp4") == "ABC-123")
+        check(subtitleKeyword("ABC-123 [02].mp4") == "ABC-123")
+        check(subtitleKeyword("1PONDO-123456_001 [02].mp4") == "1PONDO-123456_001")
+        check(subtitleKeyword("Sample Show [2024].mp4") == "Sample Show [2024]")
+        check(subtitleKeyword("Sample Show [720].mp4") == "Sample Show [720]")
+        check(subtitleKeyword("Sample Show [02] Trailer.mp4") == "Sample Show [02] Trailer")
+        check(subtitleKeyword("Sample Show [01][02].mp4") == "Sample Show [01][02]")
+        check(subtitleKeyword("https://example.org/Show[02].mp4").isEmpty())
+    }
+
     fun torrentSearchCombinesBareEpisodesWithTheCollectionTitle() {
         val id = "ad5d3327-2144-480b-8136-b6dddc0fd3bd"
         fun keyword(file: String, title: String, card: String? = null) = torrentSubtitleKeyword(file, title, id, card)

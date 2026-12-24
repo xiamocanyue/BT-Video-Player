@@ -26,11 +26,15 @@ internal fun torrentSubtitleKeyword(
 
     val file = safeTitle(fileName)
     val display = safeTitle(displayTitle)
-    val episode = subtitleBase(file).replace('_', ' ').trim()
+    fun episodeTitle(value: String): String {
+        val base = subtitleBase(value).replace('_', ' ').trim()
+        return bracketedEpisodeKeyword(base) ?: base
+    }
+    val episode = episodeTitle(file)
     if (!episodeSuffix.matches(episode)) return subtitleKeyword(file.ifBlank { display })
 
     for (title in listOf(display, safeTitle(cardTitle))) {
-        val name = subtitleBase(title).replace('_', ' ').trim()
+        val name = episodeTitle(title)
         val suffix = episodeSuffix.find(name)
         if (suffix != null && !suffix.groupValues[1].equals(episode, ignoreCase = true)) continue
         // Compose after cleaning: parsing "Sample Show 02" as a work code would drop "Sample".
@@ -53,6 +57,7 @@ private fun subtitleBase(title: String): String {
 
 internal fun subtitleKeyword(title: String): String {
     val base = subtitleBase(title)
+    bracketedEpisodeKeyword(base.replace('_', ' '))?.let { return it }
     // An underscore can separate a multipart code's date and episode. Parse before cleaning free text.
     val code = searchWorkCode(base)?.takeUnless {
         // "Episode 12" can look like a code. Keep the title when it also names the show.
@@ -66,6 +71,23 @@ private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
 
 private val spaces = Regex("""\s+""")
 private fun withoutReleaseTags(value: String) = releaseTags.replace(value, " ").trim().replace(spaces, " ")
+
+// Extract the episode before stripping release tags. Only accept a single
+// episode at the end of the title, optionally followed by other bracketed tags.
+private fun bracketedEpisodeKeyword(base: String): String? {
+    val match = releaseTags.findAll(base).singleOrNull {
+        episodeSuffix.matches(it.value.drop(1).dropLast(1).trim())
+    } ?: return null
+    val episode = match.value.drop(1).dropLast(1).trim()
+    if (episode == "480" || episode == "720") return null
+    if (withoutReleaseTags(base.substring(match.range.last + 1)).isNotEmpty()) return null
+    if (searchWorkCode(base.removeRange(match.range)) != null) return null
+    val prefix = base.take(match.range.first).trimEnd(' ', '-')
+    if (prefix.isEmpty()) return episode
+    val show = withoutReleaseTags(prefix)
+    if (show.isEmpty() || episodeSuffix.containsMatchIn(show)) return null
+    return episodeKeyword(show, episode)
+}
 
 // "Sample Show 02" contains SHOW-02 only because the last word sits next to the episode.
 // Require a preceding title and a separate number, keeping standalone and explicit codes intact.
@@ -81,8 +103,8 @@ private fun numberedShowKeyword(base: String, code: String): String? {
 }
 
 internal fun subtitleRetryKeywords(keyword: String): List<String> {
-    val clean = withoutReleaseTags(keyword)
-    val base = subtitleBase(clean)
+    val base = bracketedEpisodeKeyword(subtitleBase(keyword).replace('_', ' '))
+        ?: subtitleBase(withoutReleaseTags(keyword))
     val code = normalizeWorkCode(base)
     val show = if (code == null) base.replace(episodeSuffix, "").trim() else ""
     val variants = code?.let(::workCodeQueries).orEmpty()
