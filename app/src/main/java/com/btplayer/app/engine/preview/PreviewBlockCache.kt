@@ -33,8 +33,15 @@ internal class PreviewBlockCache(
         val inBlock = (position - blockStart).toInt()
         val segmentEnd = minOf(blockSize.toLong(), inBlock + (pieceLength - inPiece)).toInt()
         val block = blocks.getOrPut(blockStart) {
-            if (blocks.size == MAX_BLOCKS) blocks.remove(blocks.keys.first())
-            Block(ByteArray(blockSize))
+            val evicted = if (blocks.size == MAX_BLOCKS) blocks.remove(blocks.keys.first()) else null
+            // Reads are serialized. Reuse the storage, but no segment is valid at its new offset yet.
+            // A short file-tail buffer may be too small for the next full block.
+            if (evicted != null && evicted.bytes.size >= blockSize) {
+                evicted.loaded.clear()
+                evicted
+            } else {
+                Block(ByteArray(blockSize))
+            }
         }
         if (startInBlock !in block.loaded) {
             val length = segmentEnd - startInBlock
