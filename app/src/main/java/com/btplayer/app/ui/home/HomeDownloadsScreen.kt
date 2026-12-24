@@ -33,6 +33,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Pause
 import androidx.compose.material.icons.outlined.PlayArrow
@@ -40,6 +41,7 @@ import androidx.compose.material.icons.outlined.SignalWifiOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.btplayer.app.core.model.RetentionIntent
+import com.btplayer.app.core.model.CoverRef
 import com.btplayer.app.core.model.RunBlockReason
 import com.btplayer.app.core.model.TorrentLifecycle
 import com.btplayer.app.core.model.UserRunIntent
@@ -97,10 +101,30 @@ fun HomeDownloadsScreen(
     onStopNetwork: (TorrentCardUiModel) -> Unit,
     onDeleteTask: (TorrentCardUiModel) -> Unit,
     onRedownloadTask: (TorrentCardUiModel) -> Unit,
+    loadCover: (suspend (TorrentCardUiModel) -> CoverRef?)?,
+    onCoverSetting: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalBtPalette.current
     var filter by remember { mutableStateOf(BookshelfFilter.ALL) }
+    var showCoverSetting by remember { mutableStateOf(false) }
+    if (showCoverSetting) {
+        val enabled = loadCover != null
+        AlertDialog(
+            onDismissRequest = { showCoverSetting = false },
+            title = { Text("按番号补封面") },
+            text = {
+                Text("开启后，书架会从任务标题和已选视频文件名识别番号。仅对缺少本地封面的任务向已启用的资料源查询番号，并缓存图片。不会发送完整路径或磁力链接。")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showCoverSetting = false
+                    onCoverSetting(!enabled)
+                }) { Text(if (enabled) "关闭补封面" else "开启补封面") }
+            },
+            dismissButton = { TextButton(onClick = { showCoverSetting = false }) { Text("取消") } },
+        )
+    }
     var isGrid by remember { mutableStateOf(false) } // Default list view makes download progress bars & speeds immediately obvious; user can toggle poster wall anytime
     var activeActionCard by remember { mutableStateOf<TorrentCardUiModel?>(null) }
     var confirmDeleteCard by remember { mutableStateOf<TorrentCardUiModel?>(null) }
@@ -154,6 +178,13 @@ fun HomeDownloadsScreen(
                 if (visibleCards.isNotEmpty()) {
                     Text("长按管理任务", style = MaterialTheme.typography.bodySmall, color = palette.inkMuted)
                 }
+            }
+            IconButton(onClick = { showCoverSetting = true }) {
+                Icon(
+                    Icons.Outlined.Image,
+                    contentDescription = if (loadCover == null) "按番号补封面，已关闭" else "按番号补封面，已开启",
+                    tint = if (loadCover == null) palette.inkMuted else MaterialTheme.colorScheme.primary,
+                )
             }
             CompactPillButton(
                 label = "解析磁力/种子",
@@ -250,6 +281,7 @@ fun HomeDownloadsScreen(
                 items(visibleCards, key = { it.torrentId }) { card ->
                     BookshelfGridItem(
                         card = card,
+                        cover = rememberBookshelfCover(card, loadCover),
                         onClick = {
                             if (card.lifecycle == TorrentLifecycle.DELETED) activeActionCard = card
                             else onTorrentCardClick(card)
@@ -269,6 +301,7 @@ fun HomeDownloadsScreen(
                 items(visibleCards, key = { it.torrentId }) { card ->
                     BookshelfListItem(
                         card = card,
+                        cover = rememberBookshelfCover(card, loadCover),
                         onClick = {
                             if (card.lifecycle == TorrentLifecycle.DELETED) activeActionCard = card
                             else onTorrentCardClick(card)
@@ -385,10 +418,28 @@ fun HomeDownloadsScreen(
     }
 }
 
+@Composable
+private fun rememberBookshelfCover(
+    card: TorrentCardUiModel,
+    loadCover: (suspend (TorrentCardUiModel) -> CoverRef?)?,
+): CoverRef? {
+    if (loadCover == null || !card.needsOnlineCover()) return null
+    // Progress updates are frequent. Only restart when the lookup inputs change.
+    var cover by remember(loadCover, card.torrentId, card.title, card.code, card.selectedBytes) {
+        mutableStateOf<CoverRef?>(null)
+    }
+    LaunchedEffect(loadCover, card.torrentId, card.title, card.code, card.selectedBytes) {
+        kotlinx.coroutines.delay(300) // Skip items that scroll past quickly.
+        cover = loadCover(card)
+    }
+    return cover
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun BookshelfGridItem(
     card: TorrentCardUiModel,
+    cover: CoverRef?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onMore: () -> Unit,
@@ -414,6 +465,7 @@ private fun BookshelfGridItem(
             PosterCoverBox(
                 coverPathOrUrl = card.coverPath,
                 codeBadge = card.code ?: card.torrentId.take(8).uppercase(),
+                sourceCover = cover,
                 topLeftBadge = badge,
                 topLeftBadgeColor = badgeBg,
                 // Always display progress bar on pinned tasks (even at 0% while connecting)
@@ -464,6 +516,7 @@ private fun BookshelfGridItem(
 @Composable
 private fun BookshelfListItem(
     card: TorrentCardUiModel,
+    cover: CoverRef?,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onToggleRun: () -> Unit,
@@ -489,6 +542,7 @@ private fun BookshelfListItem(
                 PosterCoverBox(
                     coverPathOrUrl = card.coverPath,
                     codeBadge = null,
+                    sourceCover = cover,
                     aspectRatio = 3f / 4f,
                     placeholderTitle = card.code?.takeIf { it.isNotBlank() } ?: card.title.ifBlank { card.torrentId },
                     colorSeed = card.torrentId,

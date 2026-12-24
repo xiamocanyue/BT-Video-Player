@@ -197,6 +197,10 @@ fun BtPlayerRoot(
                     onStopNetwork = viewModel::stopNetwork,
                     onDeleteTask = viewModel::forgetTorrent,
                     onRedownloadTask = viewModel::redownloadTask,
+                    loadCover = remember(settings.onlineBookshelfCovers, sources.map { it.rule to it.currentMirror }) {
+                        if (settings.onlineBookshelfCovers) viewModel.bookshelfCovers()::lookup else null
+                    },
+                    onCoverSetting = { enabled -> viewModel.updateSettings { it.copy(onlineBookshelfCovers = enabled) } },
                 )
             }
 

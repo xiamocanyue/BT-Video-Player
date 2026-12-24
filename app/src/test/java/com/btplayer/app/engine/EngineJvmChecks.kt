@@ -83,6 +83,7 @@ import com.btplayer.app.engine.player.thinsDenseKeyframeIndexEvenly
 import com.btplayer.app.engine.stream.completedReadsAreNotCutDuringASeekRecheck
 import com.btplayer.app.engine.stream.verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
+import com.btplayer.app.ui.BookshelfCoversTest
 import com.btplayer.app.ui.player.compactTrackLabelsKeepSuffixAndDistinguishCollisions
 import com.btplayer.app.ui.player.playerControlsWrapBeforeClippingSpeed
 import com.btplayer.app.engine.player.quickSubtitleToggleRestoresThePrimaryOrOpensThePicker
@@ -442,6 +443,10 @@ object EngineJvmChecks {
             PreviewFrameCacheTest()::deletesOnlyFrameImagesMissingFromTheManifest,
             PreviewFrameCacheTest()::keepsListedFramesAndToleratesAnUnreadableDirectory,
             ::coverRejectsDarkAndSolidFrames,
+            BookshelfCoversTest()::acceptsOnlyOneCodeFromSelectedVideosAndTitle,
+            BookshelfCoversTest()::localAndUnavailableTasksDoNotStartLookups,
+            BookshelfCoversTest()::lookupChecksProfileAndCoalescesRepeatedCards,
+            BookshelfCoversTest()::failureKeepsPlaceholderAndCancellationPropagates,
             ::playbackInterpolationIsMonotonic,
             ::readsContainerKeyframePositions,
             ::seekBoundarySkipsFinishedSegmentsButKeepsTheRequiredKeyframe,
