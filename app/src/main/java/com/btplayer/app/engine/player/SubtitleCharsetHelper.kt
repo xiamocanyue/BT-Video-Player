@@ -51,13 +51,22 @@ private const val SRT_INDEX = """$SRT_SPACE*([0-9]+)\.?$SRT_SPACE*($SRT_EOL)"""
 private const val SRT_TIMING = """$SRT_SPACE*$SRT_TIME($SRT_SPACE*-->$SRT_SPACE*)$SRT_TIME($SRT_SPACE+.*)?"""
 internal val srtTimingLine = Regex("""(?m)^$SRT_TIMING$""")
 
-// Only treat a number as an index at a block boundary. A numeric line of dialogue
-// immediately before an unnumbered timestamp must keep its original spacing.
+// Capture an optional index-shaped line. Group 1 is present only at a real
+// block boundary, and group 4 preserves any extra line breaks before the clock.
 private val srtHeader = Regex(
-    """(?m)(?:(\A|^$SRT_SPACE*$SRT_EOL)$SRT_INDEX)?^$SRT_TIMING$""",
+    """(?m)^(?:(\A|$SRT_SPACE*$SRT_EOL)?$SRT_INDEX([\r\n]*))?$SRT_TIMING$""",
 )
 
 private val firstSrtIndex = Regex("""(?m)^$SRT_INDEX$SRT_SPACE*\z""")
+
+private fun srtIndexDigits(line: String): String? =
+    line.trim { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }.removeSuffix(".")
+        .takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
+
+// Without a separator, a standalone number can be the entire dialogue. Only a
+// consecutive number preceded by other text can start the next numbered cue.
+internal fun srtSequenceNumber(line: String?, inCue: Boolean, hasText: Boolean, previous: Int?): Int? =
+    line?.let(::srtIndexDigits)?.toIntOrNull()?.takeIf { !inCue || (hasText && previous == it - 1) }
 
 // libmpv reads the digits as milliseconds. Normalize decimal fractions to the
 // same millisecond boundary for detection, both players and adjacent cues.
@@ -77,10 +86,28 @@ internal fun increasingSrt(line: String): Boolean {
 private fun normalizeSrtTimes(text: String): String {
     var copied = 0
     var output: StringBuilder? = null
+    var previous: Int? = null
+    var bodyStart = 0
+    var ordinal = 0
     for (cue in srtHeader.findAll(text)) {
-        val (blank, index, newline, start, from, arrow, end, to, settings) = cue.destructured
+        val (blank, index, newline, gap, start, from, arrow, end, to, settings) = cue.destructured
+        val packed = index.isNotEmpty() && cue.groups[1] == null
+        val hasText = packed && text.substring(bodyStart, cue.range.first).isNotBlank()
+        val number = if (gap.isEmpty()) srtSequenceNumber(index, packed, hasText, previous) else null
+        ordinal++
+        val prefix = when {
+            !packed -> blank + index + newline + gap
+            number != null -> newline + index + newline
+            else -> {
+                // libmpv consumes numeric dialogue as a cue index even across a blank
+                // line. Preserve the original line and number the following cue instead.
+                val dialogue = text.substring(cue.range.first, requireNotNull(cue.groups[3]).range.first)
+                dialogue + newline + gap.ifEmpty { newline } + ordinal + newline
+            }
+        }
+        previous = number
+        bodyStart = cue.range.last + 1
         // libmpv's SRT probe requires an unindented timestamp and spaces around the arrow.
-        val prefix = blank + index + newline
         val suffix = if (settings.isEmpty() || settings.startsWith(' ')) settings else " " + settings.drop(1)
         if (cue.value.startsWith(prefix + start) && arrow == " --> " && suffix == settings &&
             from.length == 3 && to.length == 3 && paddedSrtClock.matches(start) && paddedSrtClock.matches(end)

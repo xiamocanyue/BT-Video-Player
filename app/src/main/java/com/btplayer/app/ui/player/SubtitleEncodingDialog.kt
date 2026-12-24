@@ -31,6 +31,7 @@ import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
 import com.btplayer.app.engine.player.plainSubtitleText
+import com.btplayer.app.engine.player.srtSequenceNumber
 import com.btplayer.app.engine.player.srtTimingLine
 import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.theme.LocalBtPalette
@@ -257,11 +258,7 @@ private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
     // blank separators, only a consecutive number after dialogue starts a new cue.
     for (line in lines + "") {
         val timing = isPreviewTiming(line)
-        val number = if (timing) {
-            pending?.trim { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
-                ?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
-                ?.takeIf { !inCue || (hasText && index == it - 1) }
-        } else null
+        val number = if (timing) srtSequenceNumber(pending, inCue, hasText, index) else null
         if (pending != null && number == null && (inCue || !timed)) {
             yield(pending)
             hasText = true
