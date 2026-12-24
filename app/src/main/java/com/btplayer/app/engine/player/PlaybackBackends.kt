@@ -360,19 +360,14 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun subtitle(file: File, replaceId: Long?, select: Boolean) = withContext(Dispatchers.IO) {
-        // The replaced track may be secondary or unselected. Roll back to the actual
-        // primary (including "no"), never infer it from the replacement target.
-        if (select) clearHiddenSelection()
-        val previousSid = if (replaceId != null) bridge.get(handle, "sid") ?: "no" else null
-        command("sub-add", file.absolutePath, if (select) "select" else "auto")
-        if (replaceId != null && previousSid != null) {
-            secondary = finishSubtitleReplacement(
-                replaceId, secondary, previousSid,
-                remove = { command("sub-remove", it.toString()) },
-                addedId = { externalSubtitles().entries.firstOrNull { it.value == file }?.key },
-                selectPrimary = { setting("sid", it) },
-            )
-        }
+        secondary = visibility.installSubtitleTrack(
+            replaceId, secondary, select,
+            currentSid = { bridge.get(handle, "sid") ?: "no" },
+            add = { command("sub-add", file.absolutePath, if (select) "select" else "auto") },
+            remove = { command("sub-remove", it.toString()) },
+            addedId = { externalSubtitles().entries.firstOrNull { it.value == file }?.key },
+            set = ::setting,
+        )
     }
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(Dispatchers.IO) {
@@ -407,7 +402,7 @@ internal class MpvBackend private constructor(
         true
     }
 
-    // A manual selection, import or stream replacement supersedes a quick hide.
+    // Explicit selection and stream replacement discard hidden tracks. Imports commit separately.
     private fun clearHiddenSelection() {
         if (!visibility.hidden) return
         if (secondary != null) setting("secondary-sid", "no")
