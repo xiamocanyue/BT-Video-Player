@@ -50,7 +50,7 @@ internal class SubtitleService(
         val startedMs = System.nanoTime() / 1_000_000L
         val results = when (query.sourceId) {
             XUNLEI -> searchXunlei(keyword, query.durationMs)
-            SUBTITLE_CAT -> network.searchSubtitleCat(keyword)
+            SUBTITLE_CAT -> network.searchSubtitleCat(keyword).valueOrThrow()
             else -> searchRule(query.sourceId, keyword)
         }
         val filtered = results.distinctBy { it.candidateId }.filter {

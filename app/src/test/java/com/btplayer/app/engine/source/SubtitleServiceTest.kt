@@ -199,6 +199,40 @@ class SubtitleServiceTest {
         check(requests.size == 4 && requests.all { it.url.host == "www.subtitlecat.com" && it.url.isHttps })
     }
 
+    fun unavailableSubtitleSourcesAreNotAnEmptySearch() = test { api ->
+        val providers = api.providers.first()
+        respond = { request, response ->
+            if (request.url.host == "www.subtitlecat.com") {
+                response.header("cf-mitigated", "challenge").body(catTable.toResponseBody()).build()
+            } else response.code(503).build()
+        }
+        val report = api.searchAllSubtitles("  Sample Show S01E02  ", providers)
+        check(report.keyword == "Sample Show S01E02" && report.candidates.isEmpty())
+        check(report.failures.keys == providers.keys) { "Failed sources: ${report.failures.keys}, expected: ${providers.keys}" }
+        check(report.failures[SUBTITLE_CAT] is SourceError.Blocked && requests.size == 2)
+
+        respond = { _, response -> response.body("<html></html>".toResponseBody()).build() }
+        val empty = api.search(catSearch)
+        check(empty is SourceResult.Success && empty.value.isEmpty())
+    }
+
+    fun subtitleCatKeepsNetworkAndDetailErrorsWhenNothingWasFound() = test { api ->
+        respond = { _, _ -> throw IOException("offline") }
+        val offline = api.search(catSearch)
+        check(offline is SourceResult.Failure && offline.error == SourceError.Network)
+
+        respond = { request, response ->
+            if (request.url.encodedPath == "/index.php") response.body(catTable.toResponseBody()).build()
+            else response.code(403).build()
+        }
+        check(api.search(catSearch) is SourceResult.Failure)
+        check(requests.count { it.url.encodedPath.startsWith("/subs/") } == 1)
+
+        respond = { _, response -> response.code(429).build() }
+        val limited = api.search(catSearch)
+        check(limited is SourceResult.Failure && limited.error is SourceError.RateLimited)
+    }
+
     fun subtitleCatChallengesLeaveOtherResultsUsable() = test { api ->
         val sources = api.providers.first()
         check(SUBTITLE_CAT in sources)
