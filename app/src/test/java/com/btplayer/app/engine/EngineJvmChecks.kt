@@ -242,6 +242,7 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::webVttNotesAndStyleBlocksCannotSupplyCues,
             SubtitleCharsetTest()::webVttRepairsHeaderAndTimestampsOnlyInPlaybackCopy,
             SubtitleCharsetTest()::webVttSeparatesPaddedBlocksAndKeepsCueIds,
+            SubtitleCharsetTest()::webVttRepairsIdeographicSpacingOnlyAtCueBoundaries,
             SubtitleCharsetTest()::webVttKeepsDialogueAfterVisualSpacing,
             SubtitleCharsetTest()::webVttPlaybackPreservesMetadataAndCueText,
             SubtitleCharsetTest()::assNeedsTimedDialogueInTheEventsSection,

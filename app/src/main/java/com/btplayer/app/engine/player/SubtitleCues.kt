@@ -1,7 +1,9 @@
 package com.btplayer.app.engine.player
 
 private val cueTime = Regex("""(?:([0-9]{1,3}):)?([0-5][0-9]):([0-5][0-9])(?:[.,]([0-9]{1,3}))?""")
-private val cueRange = Regex("""([0-9:.,]+)[ \t]*-->[ \t]*([0-9:.,]+)([ \t]+.*)?""")
+// Include ideographic spaces from CJK editors, but keep non-breaking spaces inside cues.
+private const val VTT_SPACING = " \t\u3000"
+private val cueRange = Regex("""([0-9:.,]+)[$VTT_SPACING]*-->[$VTT_SPACING]*([0-9:.,]+)([$VTT_SPACING]+.*)?""")
 private val vttMetadata = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 
 private val srtRange = Regex("""$SRT_SPACE*([0-9:.,]+)$SRT_SPACE*-->$SRT_SPACE*([0-9:.,]+)(?:$SRT_SPACE+.*)?""")
@@ -27,7 +29,7 @@ internal fun webVttLines(text: String): Sequence<String> = sequence {
     var raw = lines.next()
     while (true) {
         val next = if (lines.hasNext()) lines.next() else null
-        if (raw.isNotEmpty() && raw.all { it == ' ' || it == '\t' }) {
+        if (raw.isNotEmpty() && raw.all { it in VTT_SPACING }) {
             if (padding.isNotEmpty()) padding.append('\n')
             padding.append(raw)
         } else {
@@ -117,7 +119,10 @@ internal fun playbackWebVtt(text: String): String {
             }
             if (inHeader) append('\n')
             val (start, end, settings) = range.destructured
-            append(webVttTime(start)).append(" --> ").append(webVttTime(end)).append(settings)
+            append(webVttTime(start)).append(" --> ").append(webVttTime(end))
+            val spacing = settings.takeWhile { it in VTT_SPACING }
+            if ('\u3000' in spacing) append(' ').append(settings, spacing.length, settings.length)
+            else append(settings)
             skipBlock = true
         }
     }

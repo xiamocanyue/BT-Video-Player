@@ -388,7 +388,7 @@ class SubtitleCharsetTest {
     fun webVttSeparatesPaddedBlocksAndKeepsCueIds() {
         val start = "WEBVTT\n\nNOTE editor\ncredit\n \t\n00:00.000 --> 00:01.000\n甲\n"
         val next = "00:01,5-->00:03,0 line:80%\n乙"
-        for (gap in listOf(" ", "\t", " \t \n  ", "  \n \t\n\t \n   ", " \t\n")) {
+        for (gap in listOf(" ", "\t", "\u3000", " \t\u3000\n\u3000", " \t \n  ", "  \n \t\n\t \n   ", " \t\n")) {
             for (id in listOf("", "part two\n")) {
                 val text = "$start$gap\n$id$next".replace("\n", "\r\n")
                 assertEquals("vtt", helper.detectFormat(text))
@@ -399,6 +399,18 @@ class SubtitleCharsetTest {
                 assertEquals(output, playbackWebVtt(output))
             }
         }
+    }
+
+    fun webVttRepairsIdeographicSpacingOnlyAtCueBoundaries() {
+        val header = "WEBVTT\n\nNOTE editor\n示例\n"
+        val body = "00:00.000\u3000-->\u300000:01.000\u3000line:80% align:start\n中\u3000文\n\u3000\n第二行"
+        val source = "$header\u3000\n$body\n \t\u3000\npart\u30002\n00:01.000 --> 00:02.000\n乙"
+        val expected = "$header\n00:00.000 --> 00:01.000 line:80% align:start\n中\u3000文\n\u3000\n第二行\n\n" +
+            "part\u30002\n00:01.000 --> 00:02.000\n乙"
+        assertEquals("vtt", helper.detectFormat("$header\u3000\n$body"))
+        assertEquals("中\u3000文\n第二行\n乙", subtitlePreview(source))
+        assertEquals(expected, playbackWebVtt(source))
+        assertEquals(expected, playbackWebVtt(expected))
     }
 
     fun webVttKeepsDialogueAfterVisualSpacing() {
