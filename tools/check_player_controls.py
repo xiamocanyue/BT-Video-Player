@@ -15,21 +15,27 @@ ROW = ("快进 10 秒", "CC", "字幕", "倍速")
 CC_STATE = {"开启字幕": "off", "关闭字幕": "on"}
 
 
-def button_bounds(node, parents, label):
+def clickable_button(node, parents):
     # Compose often puts the label on a small icon inside a larger clickable button.
     while node is not None and node.get("package") == PACKAGE:
         if node.get("clickable") == "true":
-            if node.get("enabled") == "false":
-                raise AssertionError(f"Disabled player control: {label}")
-            rect = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
-            if not rect:
-                raise AssertionError(f"Invalid bounds: {label}")
-            left, top, right, bottom = map(int, rect.groups())
-            if right <= left or bottom <= top:
-                raise AssertionError(f"Empty player control: {label}")
-            return left, top, right, bottom
+            return node
         node = parents.get(node)
-    raise AssertionError(f"No clickable button: {label}")
+    return None
+
+
+def button_bounds(node, label):
+    if node is None:
+        raise AssertionError(f"No clickable button: {label}")
+    if node.get("enabled") == "false":
+        raise AssertionError(f"Disabled player control: {label}")
+    rect = re.fullmatch(r"\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", node.get("bounds", ""))
+    if not rect:
+        raise AssertionError(f"Invalid bounds: {label}")
+    left, top, right, bottom = map(int, rect.groups())
+    if right <= left or bottom <= top:
+        raise AssertionError(f"Empty player control: {label}")
+    return left, top, right, bottom
 
 
 def check_controls(root, expected_cc=None):
@@ -38,7 +44,14 @@ def check_controls(root, expected_cc=None):
     for node in root.iter("node"):
         if node.get("package") != PACKAGE:
             continue
-        label = node.get("content-desc") or node.get("text", "")
+        description = node.get("content-desc")
+        label = description or node.get("text", "")
+        if not label:
+            continue
+        button = clickable_button(node, parents)
+        # Captions and video titles can contain the exact text of a control.
+        if button is None and not description:
+            continue
         if label in {"适应", "裁剪铺满", "拉伸铺满"}:
             raise AssertionError(f"Unexpected aspect control: {label}")
         if re.fullmatch(r"\d+(?:\.\d+)?x", label):
@@ -52,7 +65,7 @@ def check_controls(root, expected_cc=None):
         if label in ROW or label == "横竖屏切换":
             if label in controls:
                 raise AssertionError(f"Duplicate player control: {label}")
-            controls[label] = button_bounds(node, parents, label)
+            controls[label] = button_bounds(button, label)
 
     missing = {*ROW, "横竖屏切换"} - controls.keys()
     if missing:

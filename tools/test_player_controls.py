@@ -47,6 +47,30 @@ class PlayerControlsTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Duplicate.*CC"):
             check_controls(self.root)
 
+    def test_caption_or_title_can_match_a_control(self):
+        text = ET.SubElement(self.root, "node", {
+            "package": "com.btplayer.app", "class": "android.widget.TextView", "clickable": "false",
+        })
+        for label in ("字幕", "开启字幕", "关闭字幕", "快进 10 秒", "横竖屏切换", "适应", "裁剪铺满", "拉伸铺满", "1.0x", "倍速"):
+            with self.subTest(label=label):
+                text.set("text", label)
+                check_controls(self.root, "off")
+        self.root.remove(self.cc)
+        text.set("text", "开启字幕")
+        with self.assertRaisesRegex(AssertionError, "Missing.*CC"):
+            check_controls(self.root, "off")
+
+    def test_text_inside_a_clickable_button_is_still_checked(self):
+        button_node = button(self.root, "", "[400,100][496,196]")
+        label = ET.SubElement(button_node, "node", {
+            "package": "com.btplayer.app", "text": "字幕", "clickable": "false",
+        })
+        with self.assertRaisesRegex(AssertionError, "Duplicate.*字幕"):
+            check_controls(self.root)
+        label.set("text", "适应")
+        with self.assertRaisesRegex(AssertionError, "aspect"):
+            check_controls(self.root)
+
     def test_button_bounds_override_the_smaller_icon(self):
         for bounds, error in [
             ("[95,100][196,196]", "overlapping"),
