@@ -427,6 +427,7 @@ object EngineJvmChecks {
             PlaybackBlockRetryTest()::tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities,
             PlaybackBlockRetryTest()::seedRetentionKeepsOverlappingWindowsAndRetriesIndependent,
             PlaybackBlockRetryTest()::seedRetentionRestoresTheSessionAfterTheLastRecovery,
+            PlaybackBlockRetryTest()::samePieceSeeksKeepTailRecoveryWithoutExtendingIt,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeTailNeedsRecentProgressAndAnotherSource,
