@@ -6,6 +6,7 @@ import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWind
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlatformSrtTest
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
+import com.btplayer.app.engine.player.VideoOutputTraceTest
 import com.btplayer.app.engine.player.MpvOptionsTest
 import com.btplayer.app.engine.player.SecondarySubtitleTest
 import com.btplayer.app.engine.player.AssSubtitleFontsTest
@@ -289,6 +290,9 @@ object EngineJvmChecks {
             SecondarySubtitleTest()::disablingSubtitlesCancelsPendingSecondaryRestore,
             SecondarySubtitleTest()::indexedCueRecoveryBoundsLocalReadsAndSkipsStreams,
             SecondarySubtitleTest()::sharedDelayFollowsBothTracksAndResetsToZero,
+            VideoOutputTraceTest()::mpvWaitsForFrameMetadataAndStopsPollingAfterTheFirstFrame,
+            VideoOutputTraceTest()::lateVideoCanStillReportAfterBufferingWithoutRepeatedRapidProbes,
+            VideoOutputTraceTest()::platformCallbacksAreScopedToEachBackendAndSurface,
             PlaybackRecoveryTest()::terminalEventsDoNotBecomeStartupTimeouts,
             PlaybackRecoveryTest()::losingPlatformSurfaceReleasesBeforeSavingTheFinalPosition,
             PlaybackRecoveryTest()::losingPlatformSurfaceKeepsLastProgressIfTheClockIsUnavailable,
