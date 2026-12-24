@@ -1566,7 +1566,12 @@ class TorrentCoordinator internal constructor(
             throw PieceUnavailable("Torrent is closing")
         }
         // An existing task can outlive its last preview/parse reference.
-        var task = tasks[record.torrentId] ?: tasks.values.firstOrNull { it.aliases.any { alias -> alias in aliases } }
+        val existing = tasks[record.torrentId] ?: tasks.values.firstOrNull { it.aliases.any { alias -> alias in aliases } }
+        // Both Room aliases still point to their original tasks until the replacement commits.
+        // A repeat request for the retiring peer must wait on the same parse as the survivor.
+        var task = if (existing?.removalPosted == true && !existing.deleteRequested) {
+            tasks.values.firstOrNull { it.conflictPeer === existing && it.replacement != null } ?: existing
+        } else existing
         if (task != null) {
             record = task.record
             if (task.deleteRequested || record.torrentId in cleanup) throw PieceUnavailable("Torrent is closing")
@@ -1784,15 +1789,39 @@ class TorrentCoordinator internal constructor(
         }
     }
 
-    private fun replacePendingMetadata(task: Task, bytes: ByteArray, fromCache: Boolean) {
-        check(task.files.isEmpty() && !task.deleteRequested)
+    private suspend fun replacePendingMetadata(
+        task: Task, bytes: ByteArray, fromCache: Boolean, expectedPeer: Task? = null,
+    ) {
+        check(task.files.isEmpty() && !task.deleteRequested && !task.removalPosted)
         val info = requireNotNull(loadTorrent(bytes).torrentInfo)
-        require(info.infoHashes().aliases().containsAll(task.aliases))
-        task.replacement = MetadataReplacement(bytes, fromCache)
-        if (!task.removalPosted) {
-            native.remove(task.handle)
-            task.removalPosted = true
+        val verified = info.infoHashes().aliases()
+        val other = hybridReplacementPeer(verified, task, tasks.values, Task::aliases)
+        check(expectedPeer == null || other === expectedPeer)
+        if (other != null) {
+            // A document or cache hit can arrive before libtorrent reports a conflict. The new
+            // handle needs both hashes free, so waiting until commitMetadata is too late.
+            layout(info)
+            check(!other.deleteRequested && !other.removalPosted)
+            for (candidate in listOf(task, other)) {
+                val record = requireNotNull(repo.find(candidate.record.torrentId))
+                check(record.storageIdentity() == candidate.identity && canRetirePending(record))
+            }
+            if (info.isPrivate) restrictPrivate(other)
+            task.conflictPeer = other
+            native.remove(other.handle)
+            other.removalPosted = true
         }
+        task.replacement = MetadataReplacement(bytes, fromCache)
+        native.remove(task.handle)
+        task.removalPosted = true
+    }
+
+    private suspend fun canRetirePending(record: TorrentEntity): Boolean {
+        val id = record.torrentId
+        return record.lifecycle in setOf(TorrentLifecycle.ADDING, TorrentLifecycle.METADATA_PENDING) &&
+            record.metadataRef == null && tasks[id]?.files.isNullOrEmpty() &&
+            refs.values.none { it.ref.file.torrentId == id } &&
+            repo.files(id).isEmpty() && repo.historyForTorrent(id).isEmpty()
     }
 
     private suspend fun finishReplacement(old: Task) {
@@ -1820,6 +1849,10 @@ class TorrentCoordinator internal constructor(
             val current = tasks[old.record.torrentId] ?: old
             failParse(current, "INVALID_METADATA", "无法接入已验证元数据")
             if (current === old) tasks.remove(old.record.torrentId)
+            old.conflictPeer?.let { peer ->
+                failParse(peer, "HYBRID_CONFLICT", "无法安全归并种子身份")
+                if (!peer.deleteRequested && peer.nativeClosed()) tasks.remove(peer.record.torrentId, peer)
+            }
         } finally {
             old.replacement = null
         }
@@ -1838,13 +1871,9 @@ class TorrentCoordinator internal constructor(
             repo.findByHash(it.hashKind, it.hashBytes)
         }.distinctBy { it.torrentId }
         val other = matching.singleOrNull { it.torrentId != task.record.torrentId }
-        if (other != null && (other.lifecycle !in setOf(TorrentLifecycle.ADDING, TorrentLifecycle.METADATA_PENDING) ||
-                other.metadataRef != null || repo.files(other.torrentId).isNotEmpty() ||
-                repo.historyForTorrent(other.torrentId).isNotEmpty() ||
-                tasks[other.torrentId]?.let { it.files.isNotEmpty() || refs.values.any { ref ->
-                    ref.ref.file.torrentId == other.torrentId
-                } } == true)
-        ) throw PieceUnavailable("Hybrid matches another task with active data")
+        if (other != null && !canRetirePending(other)) {
+            throw PieceUnavailable("Hybrid matches another task with active data")
+        }
         val retiring = other?.let { tasks[it.torrentId] }
         if (retiring != null) {
             // Post removal before binding both aliases. The tick retries once native teardown is complete.
@@ -2817,8 +2846,10 @@ class TorrentCoordinator internal constructor(
         return true
     }
 
-    private fun resolveNativeConflict(task: Task, event: NativeEvent.Conflict) {
+    private suspend fun resolveNativeConflict(task: Task, event: NativeEvent.Conflict) {
+        if (task.removalPosted) return
         val other = tasks.values.firstOrNull { it.nativeId == event.otherId }
+        if (other?.removalPosted == true) return
         try {
             check(other != null && !task.deleteRequested && !other.deleteRequested)
             check(task.files.isEmpty() && other.files.isEmpty())
@@ -2830,17 +2861,11 @@ class TorrentCoordinator internal constructor(
             layout(info)
             if (info.isPrivate) {
                 restrictPrivate(task)
-                restrictPrivate(other)
                 params.trackers = (task.privateMagnetTrackers.orEmpty() + other.privateMagnetTrackers.orEmpty()).distinct()
                 params.trackerTiers = params.trackers.indices.toList()
                 bytes = Vectors.byte_vector2bytes(libtorrent.write_torrent_file_buf_ex(params.swig()))
             }
-            task.conflictPeer = other
-            if (!other.removalPosted) {
-                native.remove(other.handle)
-                other.removalPosted = true
-            }
-            replacePendingMetadata(task, bytes, fromCache = false)
+            replacePendingMetadata(task, bytes, fromCache = false, expectedPeer = other)
         } catch (_: Exception) {
             failParse(task, "HYBRID_CONFLICT", "发现混合种子身份冲突，已保留任务供核对")
             other?.let { failParse(it, "HYBRID_CONFLICT", "发现混合种子身份冲突，已保留任务供核对") }
