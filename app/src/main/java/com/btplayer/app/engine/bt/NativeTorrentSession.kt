@@ -57,6 +57,7 @@ internal sealed interface NativeEvent {
         val type: AlertType,
         val detail: String? = null,
         val errorValue: Int? = null,
+        val filename: String? = null,
     ) : NativeEvent
 }
 
@@ -239,8 +240,10 @@ internal class NativeTorrentSession(
                         if (!pendingPieceFinished.add(id)) return
                         NativeEvent.Signal(id, AlertType.PIECE_FINISHED)
                     }
-                    AlertType.FILE_ERROR -> (alert as FileErrorAlert).error().let {
-                        NativeEvent.Signal(id, AlertType.FILE_ERROR, "${it.value}: ${it.message}", it.value)
+                    AlertType.FILE_ERROR -> (alert as FileErrorAlert).let { file ->
+                        val error = file.error()
+                        NativeEvent.Signal(id, AlertType.FILE_ERROR,
+                            "${error.value}: ${error.message} operation=${file.operation()}", error.value, file.filename())
                     }
                     AlertType.TORRENT_ERROR -> (alert as TorrentErrorAlert).error().let {
                         NativeEvent.Signal(id, AlertType.TORRENT_ERROR, "${it.value}: ${it.message}", it.value)
@@ -514,4 +517,19 @@ internal object NativePieceCopy {
     }
 
     private external fun copy(address: Long, destination: ByteArray, length: Int): Boolean
+}
+
+/** One entry per native error type, so interleaved FILE_ERROR / TORRENT_ERROR pairs stay quiet. */
+internal class NativeErrorLog {
+    private data class Entry(val detail: String?, val filename: String?, val timeMs: Long)
+    private val recent = mutableMapOf<String, Entry>()
+
+    fun allow(type: String, detail: String?, filename: String?, nowMs: Long): Boolean {
+        val last = recent[type]
+        if (last != null && last.detail == detail && last.filename == filename &&
+            nowMs - last.timeMs in 0L until 5_000L
+        ) return false
+        recent[type] = Entry(detail, filename, nowMs)
+        return true
+    }
 }

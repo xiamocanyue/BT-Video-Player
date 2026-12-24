@@ -1209,10 +1209,13 @@ class TorrentCoordinator internal constructor(
         val scheduler = requireNotNull(task.scheduler)
         val location = PieceLocation.map(file.offset, waiter.localOffset, task.pieceLength)
         waiter.location = location
-        waiter.key = PieceKey(task.record.torrentId, task.generation, location.index)
-        if (pending.size >= 48) throw PieceUnavailable("Too many Piece requests")
-        NativePieceCopy.requireAvailable()
         val alreadyVerified = task.handle.havePiece(location.index)
+        val boundaryFile = file.layout.fileIndex.takeIf {
+            alreadyVerified && it in task.selected && task.restoredBoundaries[location.index]?.contains(it) == true
+        }
+        waiter.key = PieceKey(task.record.torrentId, task.generation, location.index, boundaryFile)
+        if (pending.size >= 48) throw PieceUnavailable("Too many Piece requests")
+        if (boundaryFile == null) NativePieceCopy.requireAvailable()
         if (waiter.use == PieceUse.VERIFIED_ONLY && !alreadyVerified) {
             throw PieceUnavailable("Cover read requires a verified piece")
         }
@@ -1710,7 +1713,16 @@ class TorrentCoordinator internal constructor(
         val peers = if (resume != null && selected.isNotEmpty() &&
             canRestorePeers(info.isPrivate, record.userRunIntent, snapshot?.peerSampleMs ?: 0L, time())
         ) runCatching { resume.recentPeers() }.getOrDefault(emptyList()) else emptyList()
+        // addTask installs the current selection. Capture the previous storage layout first.
+        val boundaries = resume?.let { saved ->
+            val priorities = saved.filePriorities()
+            val have = saved.swig().get_have_pieces()
+            restoredFileBoundaries(layout, info.pieceLength(), selected,
+                backed = { it < priorities.size && priorities[it] != Priority.IGNORE },
+                verified = { it < have.size() && have.get_bit(it) })
+        }.orEmpty()
         val task = addTask(record, restored, aliases, info.isPrivate, dirs, selected, peers)
+        task.restoredBoundaries = boundaries
         if (peers.isNotEmpty()) task.resumePeers = ResumePeerSample(peers, requireNotNull(snapshot).peerSampleMs)
         installLayout(task, info, layout, selected)
         refreshFileProgress(task, trackCompletions = false)
@@ -2634,11 +2646,42 @@ class TorrentCoordinator internal constructor(
                 continue
             } ?: continue
             slot.consumers.add(waiter)
+            val fileIndex = waiter.key.boundaryFile
+            if (fileIndex != null) {
+                readRestoredBoundary(task, waiter.key, slot, task.files[fileIndex])
+                continue
+            }
             try {
                 task.handle.readPiece(waiter.key.index)
             } catch (failure: Exception) {
                 pool.release(waiter.key, slot)
                 waiter.result.completeExceptionally(PieceUnavailable("Native Piece request failed"))
+            }
+        }
+    }
+
+    private fun readRestoredBoundary(task: Task, key: PieceKey, slot: PiecePool.Slot, file: NativeFile) {
+        val start = key.index.toLong() * task.pieceLength
+        scope.launch(Dispatchers.IO) {
+            val success = try {
+                readFileBoundary(task.dirs.payload, file, start, slot.bytes)
+                true
+            } catch (failure: IOException) {
+                false
+            } catch (failure: SecurityException) {
+                false
+            }
+            post {
+                if (pool.slots[key] !== slot) return@post
+                val valid = success && tasks[key.torrentId] === task && !task.removalPosted && !task.deleteRequested &&
+                    task.handle.isValid && task.handle.havePiece(key.index)
+                slot.actualSize = if (valid) slot.bytes.size else 0
+                for (reader in slot.consumers) {
+                    if (valid && reader.ref.lifetime.isActive) deliver(reader, slot, slot.bytes.size)
+                    else abortWaiter(reader, "Verified file boundary read failed")
+                }
+                pool.retainIdle(key, slot)
+                pumpReads()
             }
         }
     }
@@ -2756,7 +2799,16 @@ class TorrentCoordinator internal constructor(
                 AlertType.FILE_PRIO -> if (!task.removalPosted && !task.deleteRequested) applyWindow(task, true)
                 AlertType.METADATA_RECEIVED -> obtainMetadata(task)
                 AlertType.TORRENT_ERROR, AlertType.FILE_ERROR -> {
-                    DiagnosticLog.w("BtTorrent", "Engine signalled ${event.type}: ${event.detail ?: "no native detail"}")
+                    // One failed read may signal both errors once per block. Throttle logging only.
+                    if (task.errorLog.allow(event.type.name, event.detail, event.filename, SystemClock.elapsedRealtime())) {
+                        val file = event.filename?.let { name ->
+                            val index = task.files.indexOfFirst {
+                                name == it.layout.relativePath || name.endsWith("/${it.layout.relativePath}")
+                            }
+                            " fileIndex=$index"
+                        }.orEmpty()
+                        DiagnosticLog.w("BtTorrent", "Engine signalled ${event.type}: ${event.detail ?: "no native detail"}$file")
+                    }
                     val id = task.record.torrentId
                     val fileError = event.type == AlertType.FILE_ERROR
                     task.fileRecovery.signal(fileError, event.errorValue, SystemClock.elapsedRealtime())
@@ -2894,7 +2946,8 @@ class TorrentCoordinator internal constructor(
             task.resumePeers = nextPeerSample(task.resumePeers, observed, time())
             val peers = task.resumePeers?.peers.orEmpty()
             task.peerSampleMs = task.resumePeers?.sampledAtMs ?: 0L
-            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush, peers)
+            val flushParts = needsPartFileFlush(task.files, task.fileSelection?.storage.orEmpty())
+            native.saveResumeData(task.handle, resumeStore.maxPayloadBytes(task.identity), flush || flushParts, peers)
             task.resumePending = true
             task.snapshotPendingBytes = task.fileProgress.sum()
             task.lastSnapshotRequestMs = SystemClock.elapsedRealtime()
@@ -3470,7 +3523,6 @@ class TorrentCoordinator internal constructor(
         )
         @Volatile var verified = emptyList<TorrentHashAlias>()
     }
-    private data class NativeFile(val layout: TorrentFileLayout, val offset: Long)
     private data class NetworkBinding(
         val allowed: Boolean, val upload: Int, val download: Int, val activeNetwork: Network?,
     )
@@ -3520,6 +3572,7 @@ class TorrentCoordinator internal constructor(
         val identity get() = record.storageIdentity()
         val nativeId = handle.swig().id()
         var files = emptyList<NativeFile>()
+        var restoredBoundaries = emptyMap<Int, Set<Int>>()
         var images = emptyList<TorrentFileLayout>()
         var coverJob: Job? = null
         var coverCacheChecked = false
@@ -3542,6 +3595,7 @@ class TorrentCoordinator internal constructor(
         var scheduler: PieceScheduler? = null
         var status: TorrentStatus? = null
         val fileRecovery = PlaybackFileRecovery()
+        val errorLog = NativeErrorLog()
         var zeroSpeedSinceNs: Long? = null
         val pieceWaits = linkedMapOf<PieceWaiter, TimedPieceWait>()
         val playbackBlockRetry = PlaybackBlockRetry()

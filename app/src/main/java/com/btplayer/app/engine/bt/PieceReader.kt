@@ -123,7 +123,9 @@ class TorrentReadRef internal constructor(
     }
 }
 
-internal data class PieceKey(val torrentId: String, val generation: Long, val index: Int)
+internal data class PieceKey(
+    val torrentId: String, val generation: Long, val index: Int, val boundaryFile: Int? = null,
+)
 internal data class NativeReadKey(val handleId: Long, val index: Int)
 
 /** A slice is borrowed only for the duration of PieceReader.withPiece. */
@@ -285,7 +287,8 @@ internal class PiecePool {
         }
         return Slot(native, bytes, use).also {
             retained[key] = it
-            alertTargets[native] = it.bytes
+            // A partial file read must never receive (or replace) an in-flight native buffer.
+            if (key.boundaryFile == null) alertTargets[native] = it.bytes
         }
     }
 
