@@ -21,6 +21,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -94,7 +95,6 @@ fun BtPlayerRoot(
     val history by viewModel.history.collectAsState()
     val sources by viewModel.sourceCatalog.sources.collectAsState()
     val storageSummary by viewModel.storageSummary.collectAsState()
-    val parseState by viewModel.parseState.collectAsState()
     val pendingParse by viewModel.pendingParse.collectAsState()
     val initialMagnetText by viewModel.initialMagnetText.collectAsState()
     val previewState by viewModel.previewState.collectAsState()
@@ -184,8 +184,15 @@ fun BtPlayerRoot(
             modifier = Modifier.fillMaxSize(),
         ) {
             composable(MainTab.HOME.route) {
+                val groups by viewModel.parseQueue.groups.collectAsState()
                 HomeDownloadsScreen(
                     cards = cards,
+                    parseGroups = groups,
+                    onOpenGroup = { id ->
+                        viewModel.reopenParse(id)
+                        openParse()
+                    },
+                    onDismissGroup = viewModel.parseQueue::dismiss,
                     onOpenParseScreen = openParse,
                     onOpenTorrentDetail = { navController.navigate(SecondaryRoutes.detail(it.torrentId)) },
                     onTorrentCardClick = {
@@ -402,43 +409,49 @@ fun BtPlayerRoot(
                         viewModel.startParseTorrentDocument(uri)
                     }
                 }
-                val batch by viewModel.batchMagnets.collectAsState()
-                val temporaryTitle by viewModel.parseTemporaryTitle.collectAsState()
-                if (batch.isNotEmpty()) {
-                    BatchMagnetScreen(
-                        rows = batch,
-                        onBack = { navController.popBackStack() },
-                        onChangeLink = viewModel::resetParse,
-                        onRetryItem = viewModel::retryBatchItem,
-                        onStopItem = viewModel::stopBatchItem,
-                    ) { selections ->
-                        val allAdded = viewModel.pinBatch(selections)
-                        if (allAdded && viewModel.batchMagnets.value.isEmpty() && navController.currentBackStackEntry == entry) {
-                            navController.popBackStack(MainTab.HOME.route, inclusive = false)
+                val queue = viewModel.parseQueue
+                val groups by queue.groups.collectAsState()
+                val id by viewModel.parseId.collectAsState()
+                val group = groups.firstOrNull { it.id == id }
+                key(id) {
+                    if (group != null && group.batch) {
+                        BatchMagnetScreen(
+                            rows = group.rows,
+                            choices = group.choices,
+                            onBack = { navController.popBackStack() },
+                            onChangeLink = viewModel::resetParse,
+                            onRetryItem = { source -> queue.retry(group.id, source) },
+                            onStopItem = { source -> queue.stop(group.id, source) },
+                        ) { selections ->
+                            if (viewModel.pinBatch(selections) && queue.groups.value.none { it.id == group.id } &&
+                                viewModel.parseId.value == group.id && navController.currentBackStackEntry == entry
+                            ) navController.popBackStack(MainTab.HOME.route, inclusive = false)
                         }
+                    } else {
+                        val row = group?.rows?.singleOrNull()
+                        ParseTorrentScreen(
+                            initialMagnetText = initialMagnetText,
+                            temporaryTitle = row?.source?.magnet?.temporaryTitle,
+                            parseState = row?.screenState,
+                            choices = group?.choices,
+                            onBack = { navController.popBackStack() },
+                            onChangeLink = viewModel::resetParse,
+                            onRetryParse = { if (group != null && row != null) queue.retry(group.id, row.source) },
+                            onStopParse = { if (group != null && row != null) queue.stop(group.id, row.source) },
+                            onStartParseMagnet = viewModel::startParseMagnet,
+                            onPickTorrentFile = {
+                                picker.launch(arrayOf("application/x-bittorrent", "application/x-torrent", "application/octet-stream", "*/*"))
+                            },
+                            onPinDownload = { torrentId, selected ->
+                                parseScope.launch {
+                                    if (viewModel.pinSelectedFiles(torrentId, selected) &&
+                                        viewModel.parseId.value == id && navController.currentBackStackEntry == entry
+                                    ) navController.popBackStack(MainTab.HOME.route, inclusive = false)
+                                }
+                            },
+                        )
                     }
-                    return@composable
                 }
-                ParseTorrentScreen(
-                    initialMagnetText = initialMagnetText,
-                    temporaryTitle = temporaryTitle,
-                    parseState = parseState,
-                    onBack = { navController.popBackStack() },
-                    onChangeLink = viewModel::resetParse,
-                    onRetryParse = viewModel::retryLastParse,
-                    onStopParse = viewModel::stopCurrentParse,
-                    onStartParseMagnet = viewModel::startParseMagnet,
-                    onPickTorrentFile = {
-                        picker.launch(arrayOf("application/x-bittorrent", "application/x-torrent", "application/octet-stream", "*/*"))
-                    },
-                    onPinDownload = { torrentId, selected ->
-                        parseScope.launch {
-                            if (viewModel.pinSelectedFiles(torrentId, selected) && navController.currentBackStackEntry == entry) {
-                                navController.popBackStack(MainTab.HOME.route, inclusive = false)
-                            }
-                        }
-                    },
-                )
             }
 
             composable(
