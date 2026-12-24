@@ -12,6 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 
 internal const val SUBTITLE_CAT = "subtitlecat"
 private val origin = "https://www.subtitlecat.com/".toHttpUrl()
@@ -48,22 +49,46 @@ internal fun subtitleCatSelection(raw: String): SubtitleCandidate? {
     return SubtitleCandidate(SUBTITLE_CAT, url.toString(), title.take(200), format = file.substringAfterLast('.').lowercase())
 }
 
-private fun details(page: SourceHttpResponse): List<Pair<HttpUrl, String>> =
-    Jsoup.parse(page.decodeText()).select("table.sub-table td a[href]").asSequence()
+// A page may advertise results even if no link survives validation. Use the raw href
+// only for diagnostics. Never promote rejected links to requests or expose them in errors.
+private fun Element.linkPath() = attr("href").substringBefore('?').substringBefore('#').trim()
+
+private fun rejectedLinks(kind: String) =
+    SourceResult.Failure(SourceError.RuleBroken("未返回可用的字幕${kind}链接"))
+
+private fun details(page: SourceHttpResponse): SourceResult<List<Pair<HttpUrl, String>>> {
+    val links = Jsoup.parse(page.decodeText()).select("table.sub-table td a[href]")
+    val results = links.asSequence()
         .mapNotNull { link ->
             val title = link.text().trim().take(200).ifEmpty { return@mapNotNull null }
             val url = page.url.resolve(link.attr("href")) ?: return@mapNotNull null
             if (url.subtitlePath(".html")) url to title else null
         }.distinctBy { it.first }.take(2).toList()
+    if (results.isEmpty()) {
+        val advertised = links.any {
+            val path = it.linkPath()
+            (path.startsWith("subs/") || "/subs/" in path) && path.endsWith(".html", ignoreCase = true)
+        }
+        if (advertised) return rejectedLinks("详情")
+    }
+    return SourceResult.Success(results)
+}
 
-private fun files(page: SourceHttpResponse, title: String): List<SubtitleCandidate> =
-    Jsoup.parse(page.decodeText()).select("a[id^=download_][href]").mapNotNull { link ->
+private fun files(page: SourceHttpResponse, title: String): SourceResult<List<SubtitleCandidate>> {
+    val links = Jsoup.parse(page.decodeText()).select("a[id^=download_][href]")
+    val results = links.mapNotNull { link ->
         val tag = link.id().removePrefix("download_").replace('_', '-')
         if (!languageTag.matches(tag)) return@mapNotNull null
         val url = page.url.resolve(link.attr("href")) ?: return@mapNotNull null
         if (!url.subtitlePath(".srt")) return@mapNotNull null
         SubtitleCandidate(SUBTITLE_CAT, url.toString(), title, tag, "srt")
     }
+    // Translation buttons and placeholder links do not advertise an existing SRT.
+    if (results.isEmpty() && links.any { it.linkPath().endsWith(".srt", ignoreCase = true) }) {
+        return rejectedLinks("下载")
+    }
+    return SourceResult.Success(results)
+}
 
 private suspend fun NetworkStack.subtitleCatPage(url: HttpUrl) =
     get(SUBTITLE_CAT, url.toString(), subtitleCatPolicy, limitBytes = 1024 * 1024)
@@ -89,15 +114,22 @@ internal suspend fun NetworkStack.searchSubtitleCat(keyword: String): SourceResu
             is SourceResult.Failure -> return@withTimeoutOrNull result
         }
         page.pageFailure()?.let { return@withTimeoutOrNull it }
+        val pages = when (val result = details(page)) {
+            is SourceResult.Success -> result.value
+            is SourceResult.Failure -> return@withTimeoutOrNull result
+        }
         var missing: SourceResult.Failure? = null
-        for ((url, title) in details(page)) {
+        for ((url, title) in pages) {
             val detail = when (val result = subtitleCatPage(url)) {
                 is SourceResult.Success -> result.value
                 is SourceResult.Failure -> return@withTimeoutOrNull result
             }
             val failure = detail.pageFailure()
             when {
-                failure == null -> hits.addAll(files(detail, title))
+                failure == null -> when (val result = files(detail, title)) {
+                    is SourceResult.Success -> hits.addAll(result.value)
+                    is SourceResult.Failure -> missing = result
+                }
                 // A stale link is local to this result. Never continue past a site challenge.
                 !detail.isChallenge && (detail.status == 404 || detail.status == 410) -> missing = failure
                 else -> return@withTimeoutOrNull failure

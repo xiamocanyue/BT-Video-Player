@@ -249,6 +249,58 @@ class SubtitleServiceTest {
         check(requests.size == 4)
     }
 
+    fun subtitleCatDistinguishesRejectedLinksFromEmptyPages() = test { api ->
+        val sources = api.providers.first().filterKeys { it == SUBTITLE_CAT }
+        val listing = "<table class='sub-table'><tr><td><a href='/subs/1/Old.html'>Old</a></td></tr></table>"
+        var index = listing.replace("/subs/", "https://other.example/subs/")
+        var detail = ""
+        respond = { request, response ->
+            val body = when (request.url.encodedPath) {
+                "/index.php" -> index
+                "/subs/1/Old.html" -> detail
+                else -> error("Should not request a rejected link")
+            }
+            response.body(body.toResponseBody()).build()
+        }
+        val rejected = api.searchAllSubtitles("Episode", sources)
+        check(rejected.failures[SUBTITLE_CAT] is SourceError.RuleBroken && requests.size == 1)
+
+        index = listing
+        detail = "<a id='download_en' href='/subs/1/Old.srt?invalid=1'>English</a>"
+        val invalid = api.searchAllSubtitles("Episode", sources)
+        check(invalid.failures[SUBTITLE_CAT] is SourceError.RuleBroken && requests.size == 3)
+        check(invalid.candidates.isEmpty())
+
+        detail = "<a id='download_en' href='#'>Translate</a><a href='/subs/1/Ad.srt'>Ad</a>"
+        val empty = api.searchAllSubtitles("Episode", sources)
+        check(empty.failures.isEmpty() && empty.candidates.isEmpty())
+        index = "<table class='sub-table'><tr><td><a href='/help.html'>Help</a></td></tr></table>"
+        val help = api.searchAllSubtitles("Episode", sources)
+        check(help.failures.isEmpty() && help.candidates.isEmpty() && requests.size == 6)
+    }
+
+    fun subtitleCatKeepsValidResultsAlongsideRejectedDownloadLinks() = test { api ->
+        val broken = "<a id='download_en' href='https://other.example/subs/1/Bad.srt'>English</a>"
+        var second = catFiles
+        respond = { request, response ->
+            val body = when (request.url.encodedPath) {
+                "/index.php" -> catTable
+                "/subs/1/Big%20Movie.html" -> broken
+                "/subs/2/Second.html" -> second
+                else -> error("Unexpected request")
+            }
+            response.body(body.toResponseBody()).build()
+        }
+        val sources = api.providers.first().filterKeys { it == SUBTITLE_CAT }
+        val usable = api.searchAllSubtitles("Episode", sources)
+        check(usable.failures.isEmpty() && usable.candidates.map { it.languageCode } == listOf("zh-CN", "en"))
+        check(usable.candidates.all { it.title == "Second" } && requests.size == 3)
+        second = "<button>Translate</button>"
+        val failed = api.searchAllSubtitles("Episode", sources)
+        check(failed.failures[SUBTITLE_CAT] is SourceError.RuleBroken && requests.size == 6)
+        check(requests.all { it.url.host == "www.subtitlecat.com" })
+    }
+
     fun subtitleCatCanDownloadTheSecondResultAfterAStaleLink() = test { api ->
         for (status in listOf(404, 410)) {
             val start = requests.size

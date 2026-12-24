@@ -129,6 +129,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::unavailableSubtitleSourcesAreNotAnEmptySearch,
             SubtitleServiceTest()::subtitleCatKeepsNetworkAndDetailErrorsWhenNothingWasFound,
             SubtitleServiceTest()::subtitleCatChallengesLeaveOtherResultsUsable,
+            SubtitleServiceTest()::subtitleCatDistinguishesRejectedLinksFromEmptyPages,
+            SubtitleServiceTest()::subtitleCatKeepsValidResultsAlongsideRejectedDownloadLinks,
             SubtitleServiceTest()::subtitleCatCanDownloadTheSecondResultAfterAStaleLink,
             SubtitleServiceTest()::subtitleCatKeepsTheMissingDetailErrorWhenTheNextPageIsEmpty,
             SubtitleServiceTest()::subtitleCatStopsOnChallengeEvenWhenTheStatusIsNotFound,
