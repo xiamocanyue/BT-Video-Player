@@ -862,6 +862,50 @@ class SubtitleServiceTest {
         check(subtitleKeyword("剧".repeat(180) + "[02].mkv") == "剧".repeat(157) + " 02")
     }
 
+    fun retryOffersOneWordTitlesAfterEpisodeBracketsAreRemoved() {
+        for (title in listOf("Orbit", "ABC")) {
+            val raw = "[Group] $title [02] [1080p]"
+            val query = subtitleKeyword("$raw.mkv")
+            check(query == "$title 02")
+            check(torrentSubtitleKeyword("【02】.mp4", "task", "task", title) == query)
+            check(subtitleRetryKeywords(raw).take(2) == listOf(query, title))
+            val retry = subtitleRetryKeywords(query)
+            check(retry == listOf(title, "${title.uppercase()}-02", "${title.uppercase()}02"))
+        }
+    }
+
+    fun retryNeverShortensExplicitCodesOrDiscLabelsToTheirPrefix() {
+        for (key in listOf("ABC-123", "ABC123", "ABC_123", "ABC 720", "CD 02", "DISC 02", "PART 02",
+            "FC2 PPV 123", "1PONDO 123456 001")) {
+            val code = requireNotNull(normalizeWorkCode(key))
+            check(subtitleRetryKeywords(key) == workCodeQueries(code).filter { it != key }.take(3))
+        }
+    }
+
+    fun xunleiTriesTheOriginalEpisodeBeforeCodeVariants() = test { api ->
+        respond = { _, response -> response.body(listing.toResponseBody()).build() }
+        val result = api.search(SubtitleQuery("Orbit 02"))
+        check(result is SourceResult.Success && result.value.single() == sample)
+        check(requests.single().url.queryParameter("name") == "Orbit 02")
+    }
+
+    fun xunleiFallsBackToBothCodeFormsAfterAnEmptyEpisodeSearch() = test { api ->
+        respond = { request, response ->
+            val body = if (request.url.queryParameter("name") == "ABC123") listing else """{"code":0,"data":[]}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val result = api.search(SubtitleQuery("ABC 123"))
+        check(result is SourceResult.Success && result.value.single() == sample)
+        check(requests.map { it.url.queryParameter("name") } == listOf("ABC 123", "ABC-123", "ABC123"))
+    }
+
+    fun xunleiStopsAfterRateLimitingTheOriginalEpisode() = test { api ->
+        respond = { _, response -> response.code(429).build() }
+        val result = api.search(SubtitleQuery("Orbit 02"))
+        check(result is SourceResult.Failure && result.error is SourceError.RateLimited)
+        check(requests.single().url.queryParameter("name") == "Orbit 02")
+    }
+
     fun bracketedTorrentEpisodesUseOnlyTheMatchingShowTitle() {
         fun query(display: String, card: String?) = torrentSubtitleKeyword("[02].mp4", display, "private-id", card)
         check(query("[02].mp4", "/private/Sample Show") == "Sample Show 02")

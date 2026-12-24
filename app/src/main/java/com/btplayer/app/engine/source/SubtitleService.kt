@@ -97,13 +97,17 @@ internal class SubtitleService(
     private suspend fun searchXunlei(keyword: String, durationMs: Long?): List<SubtitleCandidate> {
         val matches = mutableListOf<XunleiMatch>()
         var failure: SourceResult.Failure? = null
-        for (url in xunleiQueries(keyword)) {
+        val original = ambiguousSubtitleTitle(keyword)?.let { xunleiQuery(keyword) }
+        for (url in listOfNotNull(original) + xunleiQueries(keyword)) {
             val result = attempt {
                 val response = network.get(XUNLEI, url.toString(), SourceNetworkPolicy(exactOrigin = url)).checked()
                 xunleiMatches(Json.parseToJsonElement(response.decodeText()).jsonObject)
             }
             when (result) {
-                is SourceResult.Success -> matches.addAll(result.value)
+                is SourceResult.Success -> {
+                    matches.addAll(result.value)
+                    if (url == original && matches.isNotEmpty()) break
+                }
                 is SourceResult.Failure -> {
                     failure = result
                     if (result.error is SourceError.RateLimited) break

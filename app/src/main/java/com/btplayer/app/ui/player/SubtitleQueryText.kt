@@ -1,7 +1,9 @@
 package com.btplayer.app.ui.player
 
+import com.btplayer.app.engine.source.ambiguousSubtitleTitle
 import com.btplayer.app.engine.source.normalizeWorkCode
 import com.btplayer.app.engine.source.searchWorkCode
+import com.btplayer.app.engine.source.subtitleInstallmentLabels
 import com.btplayer.app.engine.source.workCodeQueries
 import java.util.Locale
 
@@ -9,7 +11,6 @@ private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rm
 private val technicalSuffix = Regex("""(?i)(?:^|[\s_])(?:480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45])(?=\b|_).*""")
 private val hdrSuffix = Regex("""(?i)[\s_]+(?:\[HDR10\+?]|HDR10\+?)$""")
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
-private val installmentLabels = setOf("SEASON", "EPISODE", "EP", "PART", "DISC", "DISK", "CD", "VOL", "VOLUME")
 
 private const val MAX_KEYWORD_LENGTH = 160
 private val episodeSuffix = Regex(
@@ -61,7 +62,7 @@ internal fun subtitleKeyword(title: String): String {
     // An underscore can separate a multipart code's date and episode. Parse before cleaning free text.
     val code = searchWorkCode(base)?.takeUnless {
         // "Episode 12" can look like a code. Keep the title when it also names the show.
-        it.matches(yearOrResolution) || (it.substringBefore('-') in installmentLabels && normalizeWorkCode(base) == null)
+        it.matches(yearOrResolution) || (it.substringBefore('-') in subtitleInstallmentLabels && normalizeWorkCode(base) == null)
     }
     if (code != null) return numberedShowKeyword(base, code) ?: code
     return base.replace('_', ' ').trim().take(MAX_KEYWORD_LENGTH)
@@ -106,7 +107,7 @@ internal fun subtitleRetryKeywords(keyword: String): List<String> {
     val base = bracketedEpisodeKeyword(subtitleBase(keyword).replace('_', ' '))
         ?: subtitleBase(withoutReleaseTags(keyword))
     val code = normalizeWorkCode(base)
-    val show = if (code == null) base.replace(episodeSuffix, "").trim() else ""
+    val show = if (code == null) base.replace(episodeSuffix, "").trim() else ambiguousSubtitleTitle(base).orEmpty()
     val variants = code?.let(::workCodeQueries).orEmpty()
     return (listOf(base, show) + variants)
         .filter { it.isNotBlank() && it != keyword && it.length <= MAX_KEYWORD_LENGTH }
