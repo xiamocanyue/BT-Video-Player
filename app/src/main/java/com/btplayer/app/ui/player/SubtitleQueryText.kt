@@ -8,7 +8,12 @@ import com.btplayer.app.engine.source.workCodeQueries
 import java.util.Locale
 
 private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rmvb|ts|m2ts|mpg|mpeg)$""")
-private val technicalSuffix = Regex("""(?i)(?:^|[\s_])(?:480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45])(?=\b|_).*""")
+private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
+// Consume complete tags before looking for an unbracketed suffix. Splitting
+// "[WEB-DL 1080p]" at the space would hide an earlier [02] from the episode parser.
+private val tagOrTechnicalSuffix = Regex(
+    """(?i)(${releaseTags.pattern})|(?:^|[\s_])(?:480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45])(?=\b|_).*""",
+)
 private val hdrSuffix = Regex("""(?i)[\s_]+(?:\[HDR10\+?]|HDR10\+?)$""")
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
 
@@ -52,7 +57,7 @@ private fun subtitleBase(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
     return title.substringAfterLast('/').substringAfterLast('\\').take(512)
         .replace(mediaExtension, "").replace('.', ' ')
-        .replace(technicalSuffix, "").trim()
+        .replace(tagOrTechnicalSuffix, "$1").trim()
         .replace(hdrSuffix, "")
 }
 
@@ -67,8 +72,6 @@ internal fun subtitleKeyword(title: String): String {
     if (code != null) return numberedShowKeyword(base, code) ?: code
     return base.replace('_', ' ').trim().take(MAX_KEYWORD_LENGTH)
 }
-
-private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
 
 private val spaces = Regex("""\s+""")
 private fun withoutReleaseTags(value: String) = releaseTags.replace(value, " ").trim().replace(spaces, " ")

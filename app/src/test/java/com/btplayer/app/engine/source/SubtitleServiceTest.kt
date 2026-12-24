@@ -846,6 +846,22 @@ class SubtitleServiceTest {
         check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
     }
 
+    fun compoundReleaseTagsKeepTheEpisodeForSearchAndRetry() {
+        for (tag in listOf("[WEB-DL 1080p]", "【蓝光 720p】", "[1080p x265]", "[HEVC_WEB-DL_2160p]")) {
+            val title = "[Group] Sample Show [02] $tag"
+            check(subtitleKeyword("/private/$title.mkv") == "Sample Show 02")
+            check(torrentSubtitleKeyword("[02] $tag.mp4", "task", "task", "Sample Show") == "Sample Show 02")
+            check(subtitleRetryKeywords(title).take(2) == listOf("Sample Show 02", "Sample Show"))
+        }
+    }
+
+    fun technicalSuffixOnlyCutsOutsideCompleteTags() {
+        check(subtitleKeyword("[Group WEB-DL] Orbit [02] 1080p x265.mkv") == "Orbit 02")
+        check(subtitleKeyword("Sample Show [02] [WEB-DL 1080p ABC-123].mp4") == "ABC-123")
+        check(subtitleKeyword("Show [01][02] [BD 1080p].mkv") == "Show [01][02] [BD 1080p]")
+        check(subtitleKeyword("Sample Show [02] 1080p [ABC-123].mp4") == "Sample Show 02")
+    }
+
     fun bracketedEpisodesSurviveAutomaticSearchAndRetry() {
         for ((title, episode) in listOf(
             "[Group] Sample Show [02] [1080p]" to "02",
