@@ -42,7 +42,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-import com.btplayer.app.core.model.PlaybackMediaKey
 import com.btplayer.app.core.model.ActorCandidate
 import com.btplayer.app.core.model.DiscoverFeedItem
 import com.btplayer.app.core.model.PlaybackTarget
@@ -77,6 +76,7 @@ import com.btplayer.app.ui.source.SourceLicensesScreen
 import com.btplayer.app.ui.source.SourceManagementScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 @Composable
@@ -170,11 +170,11 @@ fun BtPlayerRoot(
         viewModel.startPendingParse(input)
     }
 
-    suspend fun playTorrentVideo(entry: NavBackStackEntry, torrentId: String, fileIndex: Int, title: String) {
-        val file = TorrentFileRef(torrentId, fileIndex)
-        val position = viewModel.resolveResumePositionMs(PlaybackMediaKey.Bt(torrentId, fileIndex))
-        if (navController.currentBackStackEntry != entry) return
-        onOpenPlayer(PlaybackTarget.Torrent(file), title, position)
+    suspend fun playTorrentVideo(entry: NavBackStackEntry, file: TorrentFileRef, title: String) {
+        val target = PlaybackTarget.Torrent(file)
+        val position = viewModel.resolveResumePositionMs(target.mediaKey)
+        if (navController.currentBackStackEntry != entry || entry.lifecycle.currentState != Lifecycle.State.RESUMED) return
+        onOpenPlayer(target, title, position)
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -462,7 +462,9 @@ fun BtPlayerRoot(
                             if (text != null && navController.currentBackStackEntry == entry) sharePlainText(context, text)
                         }
                     },
-                    onPlayVideo = { index, title -> detailScope.launch { playTorrentVideo(entry, torrentId, index, title) } },
+                    onPlayVideo = { index, title ->
+                        detailScope.launch { playTorrentVideo(entry, TorrentFileRef(torrentId, index), title) }
+                    },
                     onPreviewVideo = { index -> navController.navigate(SecondaryRoutes.preview(torrentId, index)) },
                     onOpenImage = { index -> navController.navigate(SecondaryRoutes.imageViewer(torrentId, index)) },
                     onExportAll = {
@@ -516,8 +518,10 @@ fun BtPlayerRoot(
                     navArgument("fileIndex") { type = NavType.IntType },
                 ),
             ) { entry ->
-                val torrentId = entry.arguments?.getString("torrentId").orEmpty()
-                val fileIndex = entry.arguments?.getInt("fileIndex") ?: 0
+                val torrentId = requireNotNull(entry.arguments?.getString("torrentId"))
+                val fileIndex = requireNotNull(entry.arguments).getInt("fileIndex", -1)
+                val previewScope = rememberCoroutineScope()
+                var openingPlayer by remember(entry) { mutableStateOf(false) }
                 val card = cards.firstOrNull { it.torrentId == torrentId }
                 val diagnostics by viewModel.engineDiagnostics.collectAsState()
 
@@ -541,7 +545,29 @@ fun BtPlayerRoot(
                     onCancelPreview = viewModel::cancelPreview,
                     onRetryPreview = { viewModel.startPreview(torrentId, fileIndex, relaxBudget = false) },
                     onRelaxBudgetPreview = { viewModel.startPreview(torrentId, fileIndex, relaxBudget = true) },
-                    onPinDownload = { viewModel.pinSingleFileDownload(torrentId, fileIndex) },
+                    onPlay = {
+                        previewScope.launch {
+                            if (openingPlayer) return@launch
+                            openingPlayer = true
+                            try {
+                                val file = TorrentFileRef(torrentId, fileIndex)
+                                val title = viewModel.previewVideoTitle(file)
+                                if (title == null) {
+                                    viewModel.emitMessage("视频已不可用，请返回任务详情刷新")
+                                    return@launch
+                                }
+                                // Playback registers demand before the engine releases preview reads.
+                                playTorrentVideo(entry, file, title)
+                                entry.lifecycle.currentStateFlow.first { it != Lifecycle.State.RESUMED }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                viewModel.emitMessage("无法打开视频，请返回任务详情重试")
+                            } finally {
+                                openingPlayer = false
+                            }
+                        }
+                    },
                     onShare = {
                         scope.launch {
                             val shareText = viewModel.buildSafeShareText(torrentId)

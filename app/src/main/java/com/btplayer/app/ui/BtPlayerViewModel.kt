@@ -19,6 +19,7 @@ import com.btplayer.app.core.model.TorrentLifecycle
 import com.btplayer.app.core.model.UserRunIntent
 import com.btplayer.app.core.storage.HashNormalizer
 import com.btplayer.app.data.db.PlaybackHistoryEntity
+import com.btplayer.app.data.db.TorrentFileEntity
 import com.btplayer.app.data.settings.AppSettings
 import com.btplayer.app.data.settings.SubtitleAppearance
 import com.btplayer.app.domain.FeedPage
@@ -29,6 +30,7 @@ import com.btplayer.app.engine.source.searchWorkCode
 import com.btplayer.app.engine.source.clearSourceCovers
 import com.btplayer.app.engine.source.SubtitleLibrary
 import com.btplayer.app.ui.detail.MediaLookup
+import com.btplayer.app.ui.detail.isDetailVideo
 import com.btplayer.app.ui.detail.MediaRouteViewModel
 import com.btplayer.app.ui.detail.ActorRouteViewModel
 import com.btplayer.app.ui.detail.RouteHandoffs
@@ -66,6 +68,12 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
+
+// Torrent file indices include padding and non-video entries. Never use the visible row number.
+internal fun TorrentFileRef.previewVideoTitle(files: List<TorrentFileEntity>): String? =
+    files.firstOrNull { it.torrentId == torrentId && it.fileIndex == fileIndex }
+        ?.takeIf { !it.isPadding && it.sizeBytes > 0 && isDetailVideo(it.relativePath) }
+        ?.relativePath?.substringAfterLast('/')
 
 internal sealed interface PendingParse {
     class Torrent(val input: TorrentInput) : PendingParse
@@ -444,14 +452,8 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
-    fun pinSingleFileDownload(torrentId: String, fileIndex: Int) {
-        viewModelScope.launch {
-            runAction("已加入首页下载书架") {
-                container.torrentEngine.pinSingleFileDownload(TorrentFileRef(torrentId, fileIndex))
-                refreshStorageSummary()
-            }
-        }
-    }
+    internal suspend fun previewVideoTitle(file: TorrentFileRef): String? =
+        file.previewVideoTitle(container.torrents.files(file.torrentId))
 
     fun setFileSelected(
         torrentId: String,
