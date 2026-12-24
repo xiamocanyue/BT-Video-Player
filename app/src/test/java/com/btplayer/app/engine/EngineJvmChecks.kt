@@ -390,6 +390,8 @@ object EngineJvmChecks {
             PlaybackPieceWindowTest()::lowBufferKeepsBothTracksAndReleasesWithoutTimedWork,
             PlaybackPieceWindowTest()::realRangeClearsTheSeekHintAndIgnoresOlderGenerations,
             PlaybackPieceWindowTest()::blockedPlaybackReadsRetainImmediateDeadlinesAcrossFallbackWindows,
+            PlaybackPieceWindowTest()::blockedPreviewDropsDeadlinesAndResumesOnlyMissingPiecesWithinBudget,
+            PlaybackPieceWindowTest()::previewClosedOfflineCannotRestartFromALateResponse,
             PlaybackPieceWindowTest()::playbackTakesOverBeforePreviewRevocationRechecksDemand,
             PlaybackPieceWindowTest()::playbackIgnoresPreviewReadsAndRollingPlansUntilTheLastSessionCloses,
             PlaybackPieceWindowTest()::cachedRunStillPrefetchesPastTheBoundaryAndLimitsTimedPieces,
