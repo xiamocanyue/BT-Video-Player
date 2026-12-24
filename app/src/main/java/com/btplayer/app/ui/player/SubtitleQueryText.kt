@@ -1,6 +1,7 @@
 package com.btplayer.app.ui.player
 
 import com.btplayer.app.engine.source.ambiguousSubtitleTitle
+import com.btplayer.app.engine.source.extractWorkCodes
 import com.btplayer.app.engine.source.normalizeWorkCode
 import com.btplayer.app.engine.source.searchWorkCode
 import com.btplayer.app.engine.source.subtitleInstallmentLabels
@@ -9,10 +10,12 @@ import java.util.Locale
 
 private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rmvb|ts|m2ts|mpg|mpeg)$""")
 private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
+private const val technicalMarker = """480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45]"""
+private val technicalTag = Regex("""(?i)(?<![a-z0-9])(?:$technicalMarker|hevc|avc|av1|10bit|hdr10)(?![a-z0-9])""")
 // Consume complete tags before looking for an unbracketed suffix. Splitting
 // "[WEB-DL 1080p]" at the space would hide an earlier [02] from the episode parser.
 private val tagOrTechnicalSuffix = Regex(
-    """(?i)(${releaseTags.pattern})|(?:^|[\s_])(?:480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45])(?=\b|_).*""",
+    """(?i)(${releaseTags.pattern})|(?:^|[\s_])(?:$technicalMarker)(?=\b|_).*""",
 )
 private val hdrSuffix = Regex("""(?i)[\s_]+(?:\[HDR10\+?]|HDR10\+?)$""")
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
@@ -34,7 +37,18 @@ internal fun torrentSubtitleKeyword(
     val display = safeTitle(displayTitle)
     fun episodeTitle(value: String): String {
         val base = subtitleBase(value).replace('_', ' ').trim()
-        return bracketedEpisodeKeyword(base) ?: base
+        bracketedEpisodeKeyword(base)?.let { return it }
+        // A tag can hide a bare file number or the episode suffix of a different
+        // display title. Never discard an ambiguous episode or an explicit code.
+        // Without evidence of a release tag, "[Orbit] 02" may contain the only show title.
+        val tags = releaseTags.findAll(base).toList()
+        if (tags.none { technicalTag.containsMatchIn(it.value) }) return base
+        val keepTags = tags.any { tag ->
+            isEpisodeTag(tag) || extractWorkCodes(tag.value).isNotEmpty()
+        }
+        if (keepTags) return base
+        val clean = withoutReleaseTags(base)
+        return if (clean.isBlank() || clean == "480" || clean == "720") base else clean
     }
     val episode = episodeTitle(file)
     if (!episodeSuffix.matches(episode)) return subtitleKeyword(file.ifBlank { display })
@@ -76,12 +90,12 @@ internal fun subtitleKeyword(title: String): String {
 private val spaces = Regex("""\s+""")
 private fun withoutReleaseTags(value: String) = releaseTags.replace(value, " ").trim().replace(spaces, " ")
 
+private fun isEpisodeTag(tag: MatchResult) = episodeSuffix.matches(tag.value.drop(1).dropLast(1).trim())
+
 // Extract the episode before stripping release tags. Only accept a single
 // episode at the end of the title, optionally followed by other bracketed tags.
 private fun bracketedEpisodeKeyword(base: String): String? {
-    val match = releaseTags.findAll(base).singleOrNull {
-        episodeSuffix.matches(it.value.drop(1).dropLast(1).trim())
-    } ?: return null
+    val match = releaseTags.findAll(base).singleOrNull(::isEpisodeTag) ?: return null
     val episode = match.value.drop(1).dropLast(1).trim()
     if (episode == "480" || episode == "720") return null
     if (withoutReleaseTags(base.substring(match.range.last + 1)).isNotEmpty()) return null

@@ -170,6 +170,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::numberedShowDetectionKeepsExplicitAndStandaloneWorkCodes,
             SubtitleServiceTest()::torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId,
             SubtitleServiceTest()::compoundReleaseTagsKeepTheEpisodeForSearchAndRetry,
+            SubtitleServiceTest()::bareTorrentEpisodesIgnoreReleaseTagsInFilesAndTitles,
+            SubtitleServiceTest()::taggedTorrentEpisodesKeepAmbiguityAndPrivateTitlesOutOfSearch,
             SubtitleServiceTest()::technicalSuffixOnlyCutsOutsideCompleteTags,
             SubtitleServiceTest()::bracketedEpisodesSurviveAutomaticSearchAndRetry,
             SubtitleServiceTest()::retryOffersOneWordTitlesAfterEpisodeBracketsAreRemoved,

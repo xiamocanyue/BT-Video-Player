@@ -855,6 +855,34 @@ class SubtitleServiceTest {
         }
     }
 
+    fun bareTorrentEpisodesIgnoreReleaseTagsInFilesAndTitles() {
+        val card = "[Group] Sample Show [WEB-DL 1080p]"
+        for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
+            for (file in listOf("$episode [WEB-DL 1080p].mp4", "【发布组】${episode}【蓝光 720p】.mkv")) {
+                for (display in listOf(file, "task-id", "Other Show 01 [1080p]", "[Group] Sample Show $episode [HEVC]")) {
+                    val keyword = torrentSubtitleKeyword(file, display, "task-id", card)
+                    check(keyword == "Sample Show $episode")
+                    check(subtitleRetryKeywords(keyword) == listOf("Sample Show"))
+                }
+            }
+        }
+    }
+
+    fun taggedTorrentEpisodesKeepAmbiguityAndPrivateTitlesOutOfSearch() {
+        fun query(file: String) = torrentSubtitleKeyword(file, "task-id", "task-id", "Sample Show")
+        for (file in listOf(
+            "02 [03] [1080p].mkv", "02 [ABC-123] [1080p].mkv", "02 [ABC-123 DEF-456] [HEVC].mkv",
+            "02 [01][03] [720p].mkv", "720 [HEVC].mp4", "02 Trailer [1080p].mkv",
+            "【剧名】02.mkv", "[Orbit] 02.mp4", "02 [Director's Cut].mkv", "02 [2024].mp4",
+        )) {
+            check(query(file) == subtitleKeyword(file))
+        }
+        val file = "02 [1080p].mkv"
+        for (card in listOf("task-id", "BT:TASK-ID:1", "content://private/secret", "magnet:?xt=example")) {
+            check(torrentSubtitleKeyword(file, file, "task-id", card) == subtitleKeyword(file))
+        }
+    }
+
     fun technicalSuffixOnlyCutsOutsideCompleteTags() {
         check(subtitleKeyword("[Group WEB-DL] Orbit [02] 1080p x265.mkv") == "Orbit 02")
         check(subtitleKeyword("Sample Show [02] [WEB-DL 1080p ABC-123].mp4") == "ABC-123")
