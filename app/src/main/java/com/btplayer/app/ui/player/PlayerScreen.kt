@@ -892,7 +892,7 @@ internal fun PlayerScreen(
                         CompactPillButton("重置本片字幕", onClick = onResetSubtitleSettings)
                     }
                     SubtitleSyncControls(subtitleDelayMs, supportsSubtitleSync, onSubtitleDelayChange)
-                    SubtitleScaleControls(subtitleScale, onSubtitleScaleChange)
+                    SubtitleScaleControls(subtitleScale, subtitleAppearance, onSubtitleScaleChange)
                     if (external != null) {
                         TextButton(onClick = {
                             showSubtitleSheet = false

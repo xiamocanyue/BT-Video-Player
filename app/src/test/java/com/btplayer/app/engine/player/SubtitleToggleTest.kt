@@ -2,7 +2,64 @@ package com.btplayer.app.engine.player
 
 import com.btplayer.app.core.model.SubtitleTrackInfo
 import com.btplayer.app.engine.assertEquals
+import com.btplayer.app.ui.player.subtitleTextSizeSp
 import java.io.File
+import java.io.IOException
+
+internal fun quickVisibilityOnlyChangesTheAttachedSubtitleLayers() {
+    val visibility = MpvSubtitleVisibility()
+    val writes = mutableListOf<String>()
+    fun write(name: String, value: String) { writes += "$name=$value" }
+    visibility.change(true, true, ::write)
+    visibility.change(true, true, ::write)
+    check(visibility.hidden)
+    // A reset may remove the secondary track before re-enabling its layer.
+    visibility.change(false, false, ::write)
+    check(!visibility.hidden)
+    visibility.change(true, false, ::write)
+    visibility.change(false, false, ::write)
+    assertEquals(listOf(
+        "sub-visibility=no", "secondary-sub-visibility=no",
+        "sub-visibility=yes", "secondary-sub-visibility=yes",
+        "sub-visibility=no", "sub-visibility=yes",
+    ), writes)
+}
+
+internal fun quickVisibilityRollsBackIfTheSecondLayerFails() {
+    val visibility = MpvSubtitleVisibility()
+    for (hide in listOf(true, false)) {
+        val writes = mutableListOf<String>()
+        try {
+            visibility.change(hide, true) { name, value ->
+                if (name == "secondary-sub-visibility") throw IOException("unavailable")
+                writes.add(value)
+            }
+            error("Expected a failed visibility update")
+        } catch (_: IOException) {
+            assertEquals(!hide, visibility.hidden)
+            assertEquals(if (hide) listOf("no", "yes") else listOf("yes", "no"), writes)
+        }
+        visibility.change(hide, true) { _, _ -> }
+    }
+}
+
+internal fun hiddenTrackPollDoesNotReenableThePair() {
+    val main = SubtitleTrackInfo(1L, "中文", isSelected = true, isExternal = true, isBtCompanion = true)
+    val second = SubtitleTrackInfo(2L, "English", isSecondary = true)
+    val tracks = listOf(main, second)
+    val hidden = tracks.showSelection(null)
+    check(hidden.none { it.isSelected || it.isSecondary })
+    check(hidden.secondaryChoices().isEmpty())
+    assertEquals(tracks, hidden.showSelection(SubtitleSelection(1L, 2L)))
+    assertEquals(main, hidden.first().copy(isSelected = true))
+}
+
+internal fun previewUsesThePlatformSubtitleSizeAcrossSliderSteps() {
+    assertEquals(18f, subtitleTextSizeSp(1f))
+    assertEquals(subtitleTextSizeSp(0.6f), subtitleTextSizeSp(0f))
+    assertEquals(subtitleTextSizeSp(1.8f), subtitleTextSizeSp(2f))
+    for (step in 61..180) check(subtitleTextSizeSp(step / 100f) > subtitleTextSizeSp((step - 1) / 100f))
+}
 
 internal fun quickSubtitleToggleRestoresThePrimaryOrOpensThePicker() {
     val first = SubtitleTrackInfo(1L, "英文")
