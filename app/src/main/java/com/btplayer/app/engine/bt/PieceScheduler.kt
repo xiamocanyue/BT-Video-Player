@@ -508,7 +508,12 @@ internal class PieceScheduler(private val pieceLength: Int) {
         // Quantize / diff deadlines so minor polling drift does not reset libtorrent piece deadlines every tick.
         val committed = mutableMapOf<Int, Int>()
         for ((piece, rawDelay) in next) {
-            val prev = active[piece]
+            // On the first deadline libtorrent cancels non-critical block requests.
+            // After dropping competing prefetch deadlines, re-arm the sole reader once
+            // so its tail need not queue behind those requests at the peer.
+            val rearm = active.size > 1 && piece == tailPiece
+            if (rearm) update(piece, null)
+            val prev = if (rearm) null else active[piece]
             val shouldUpdate = force || prev == null || rawDelay == 0 && prev != 0 ||
                 (rawDelay > 0 && abs(rawDelay - prev) >= DEADLINE_DIFF_THRESHOLD_MS)
             val chosen = if (shouldUpdate) rawDelay else prev!!

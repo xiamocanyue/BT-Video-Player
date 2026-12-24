@@ -424,6 +424,7 @@ object EngineJvmChecks {
             PlaybackBlockRetryTest()::smallReservedTailDoesNotWaitForAProductiveRetry,
             PlaybackBlockRetryTest()::releasedReservationDoesNotHideAnUnchangedTail,
             PlaybackBlockRetryTest()::tailObservationResetsOnGapsAndHealthyTransfers,
+            PlaybackBlockRetryTest()::tailRecoveryRearmsTheReaderOnlyWhenDroppingOtherDeadlines,
             PlaybackBlockRetryTest()::zeroDeadlinePrefetchYieldsToTheReaderButCompetingReadsDoNot,
             PlaybackBlockRetryTest()::largerTailsRequireASecondStallAfterRealProgress,
             PlaybackBlockRetryTest()::tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities,

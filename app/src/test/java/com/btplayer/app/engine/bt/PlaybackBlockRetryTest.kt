@@ -255,6 +255,41 @@ class PlaybackBlockRetryTest {
         }
     }
 
+    fun tailRecoveryRearmsTheReaderOnlyWhenDroppingOtherDeadlines() {
+        val size = 8 * 1024 * 1024
+        for (audio in listOf(2, 3)) {
+            val scheduler = PieceScheduler(size)
+            TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+                scheduler.openPlayback(ref.id, 0, 9, emptyList())
+                scheduler.updatePlaybackPlan(ref.id, DualTrackPlan(
+                    0, 1, 0, listOf(TrackPieceNeed(2, PieceTrackRole.VIDEO, 0, true)),
+                    listOf(TrackPieceNeed(audio, PieceTrackRole.AUDIO, 0, true)),
+                ))
+                val read = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, 2L * size, 1).also {
+                    it.key = PieceKey("fixture", 1, 2)
+                    scheduler.demand(it, size, false)
+                }
+                // The final map alone cannot distinguish retained from reinstalled deadlines.
+                val events = mutableListOf<Pair<Int, Int?>>()
+                fun apply(second: Long) {
+                    events.clear()
+                    scheduler.apply(true, false, { false }, { _, _, _ -> },
+                        { piece, delay -> events.add(piece to delay) }, nowNs = second * SECOND_NS)
+                }
+                apply(0)
+                check(scheduler.beginTailRecovery(read, SECOND_NS, stalledTail = true))
+                apply(1)
+                if (audio == 2) check(events.isEmpty())
+                else assertEquals(listOf(3 to null, 2 to null, 2 to 0), events)
+                apply(2)
+                check(events.isEmpty())
+                apply(8)
+                if (audio == 2) check(events.isEmpty())
+                else assertEquals(listOf(3 to 0), events)
+            }
+        }
+    }
+
     fun zeroDeadlinePrefetchYieldsToTheReaderButCompetingReadsDoNot() {
         val size = 8 * 1024 * 1024
         val scheduler = PieceScheduler(size)
