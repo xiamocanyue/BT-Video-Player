@@ -4,6 +4,7 @@ import android.net.Network
 import com.btplayer.app.core.model.HashKind
 import com.btplayer.app.core.model.TorrentHashAlias
 import com.btplayer.app.core.network.TorrentPrivacy
+import com.btplayer.app.core.network.publicRoute
 import java.io.ByteArrayOutputStream
 import java.net.Proxy
 import java.util.concurrent.TimeUnit
@@ -14,7 +15,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import okhttp3.Call
 import okhttp3.Callback
-import okhttp3.Dns
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -29,16 +29,18 @@ internal class PublicMetadataCacheClient(client: OkHttpClient) {
         .callTimeout(8, TimeUnit.SECONDS)
         .build()
 
-    suspend fun fetch(privacy: TorrentPrivacy, aliases: List<TorrentHashAlias>, activeNetwork: Network? = null): ByteArray? {
+    suspend fun fetch(
+        privacy: TorrentPrivacy,
+        aliases: List<TorrentHashAlias>,
+        activeNetwork: Network? = null,
+        activeVpn: Network? = null,
+    ): ByteArray? {
         if (privacy != TorrentPrivacy.PUBLIC) return null
         val v1 = aliases.firstOrNull { it.hashKind == HashKind.V1 } ?: return null
         val hash = v1.hashBytes.joinToString("") { "%02X".format(it.toInt() and 255) }
-        val transport = if (activeNetwork == null) client else client.newBuilder()
-            .socketFactory(activeNetwork.socketFactory)
-            .dns(object : Dns {
-                override fun lookup(hostname: String) = activeNetwork.getAllByName(hostname).toList()
-            })
-            .proxy(Proxy.NO_PROXY)
+        // Fixed HTTPS endpoints only. Never follow a redirect with this network's DNS exception.
+        val transport = client.newBuilder().proxy(Proxy.NO_PROXY)
+            .publicRoute(activeNetwork, activeVpn, client.dns)
             .build()
         val urls = listOf(
             "https://itorrents.org/torrent/$hash.torrent",

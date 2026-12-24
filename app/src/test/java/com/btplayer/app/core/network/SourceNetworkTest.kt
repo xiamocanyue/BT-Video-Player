@@ -1,9 +1,17 @@
 package com.btplayer.app.core.network
 
+import com.btplayer.app.core.model.HashKind
+import com.btplayer.app.core.model.TorrentHashAlias
 import com.btplayer.app.domain.SourceError
 import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.assertEquals
 import com.btplayer.app.engine.assertThrows
+import com.btplayer.app.engine.bt.PublicMetadataCacheClient
+import com.btplayer.app.engine.source.RuleCodec
+import com.btplayer.app.engine.source.subtitleCatPolicy
+import com.btplayer.app.engine.source.xunleiFiles
+import com.btplayer.app.engine.source.xunleiQueries
+import java.io.File
 import java.net.Inet6Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -20,6 +28,7 @@ import kotlinx.coroutines.runBlocking
 import okhttp3.Cookie
 import okhttp3.Headers
 import okhttp3.Dns
+import okhttp3.OkHttpClient
 import okhttp3.Request
 
 class SourceNetworkTest {
@@ -108,6 +117,77 @@ class SourceNetworkTest {
         for (proxy in listOf(SourceProxy.HTTP_CONNECT, SourceProxy.SOCKS5)) {
             check(!config.copy(proxy = proxy).canUseSourceVpn(request.url, source))
         }
+    }
+
+    fun imageVpnScopeIncludesRuleHostsButDoesNotTrustExternalRedirects() {
+        val dir = listOf(File("app/src/main/assets/rules/builtin"), File("src/main/assets/rules/builtin"))
+            .first(File::isDirectory)
+        val config = SourceNetworkSettings()
+        for (source in listOf("btplayer-javbus.json", "btplayer-jav321.json")) {
+            val rule = RuleCodec.decode(dir.resolve(source).readBytes())
+            val policy = rule.imagePolicy()
+            val image = policy.url(rule.domains.candidates.first() + "pics/example.jpg")
+            check(config.canUseSourceVpn(image, policy))
+            val first = Request.Builder().url(image).build()
+            val same = redirectedSourceRequest(first, "/pics/next.jpg", 0, policy)
+            check(config.canUseSourceVpn(same.url, policy))
+            // An ordinary public CDN still works but does not inherit the VPN exception.
+            val other = redirectedSourceRequest(first, "https://cdn.example.org/picture.jpg", 0, policy)
+            check(!config.canUseSourceVpn(other.url, policy))
+            check(!config.canUseSourceVpn(image, rule.policy()))
+            check(!config.copy(dohEnabled = true).canUseSourceVpn(image, policy))
+            check(!config.copy(proxy = SourceProxy.HTTP_CONNECT).canUseSourceVpn(image, policy))
+            assertThrows<UnsafeSourceAddress> { redirectedSourceRequest(first, "https://198.18.0.2/", 0, policy) }
+        }
+    }
+
+    fun exactSubtitleOriginsRequireMatchingHttpsHostAndPort() {
+        val config = SourceNetworkSettings()
+        val query = xunleiQueries("example").first()
+        for (fixed in listOf(subtitleCatPolicy, xunleiFiles, SourceNetworkPolicy(exactOrigin = query))) {
+            val url = checkNotNull(fixed.exactOrigin)
+            check(config.canUseSourceVpn(url, fixed))
+            check(!config.canUseSourceVpn(url.newBuilder().host("other.example.com").build(), fixed))
+            check(!config.canUseSourceVpn(url.newBuilder().port(8443).build(), fixed))
+            check(!config.canUseSourceVpn(url, fixed.copy(allowedHosts = setOf("other.example.com"))))
+            check(!config.copy(dohEnabled = true).canUseSourceVpn(url, fixed))
+            check(!config.copy(proxy = SourceProxy.SOCKS5).canUseSourceVpn(url, fixed))
+        }
+    }
+
+    fun publicCacheOnlyResolvesFixedEndpointsForPublicV1() = runBlocking {
+        val hosts = CopyOnWriteArrayList<String>()
+        val resolver = object : Dns {
+            override fun lookup(hostname: String): List<InetAddress> {
+                hosts.add(hostname)
+                return emptyList() // stop before any socket is opened
+            }
+        }
+        val client = OkHttpClient.Builder().dns(resolver).build()
+        try {
+            val cache = PublicMetadataCacheClient(client)
+            val aliases = listOf(TorrentHashAlias(HashKind.V1, ByteArray(20)))
+            check(cache.fetch(TorrentPrivacy.PRIVATE, aliases) == null)
+            check(cache.fetch(TorrentPrivacy.UNKNOWN, aliases) == null)
+            check(cache.fetch(TorrentPrivacy.PUBLIC, listOf(TorrentHashAlias(HashKind.V2, ByteArray(32)))) == null)
+            check(hosts.isEmpty())
+            check(cache.fetch(TorrentPrivacy.PUBLIC, aliases) == null)
+            assertEquals(setOf("itorrents.org", "btcache.me", "torrage.info"), hosts.toSet())
+        } finally {
+            client.dispatcher.executorService.shutdown()
+        }
+    }
+
+    fun unboundClientRejectsSyntheticDnsEvenWithCustomResolver() {
+        val fake = InetAddress.getByName("198.18.0.9")
+        val synthetic = object : Dns {
+            override fun lookup(hostname: String) = listOf(fake)
+        }
+        val base = OkHttpClient()
+        val direct = base.newBuilder().publicRoute(null, null, synthetic).build()
+        check(base.connectionPool !== direct.connectionPool)
+        assertThrows<UnknownHostException> { direct.dns.lookup("media.example.org") }
+        assertThrows<UnknownHostException> { direct.dns.lookup("198.18.0.9") }
     }
 
     fun sourceUrlRequiresHttpsUnlessExplicitlyAllowed() {

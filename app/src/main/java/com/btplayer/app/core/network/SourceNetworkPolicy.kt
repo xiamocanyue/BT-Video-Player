@@ -16,6 +16,8 @@ internal data class SourceNetworkPolicy(
     val allowHttp: Boolean = false,
     val allowedHosts: Set<String>? = null,
     val exactOrigin: HttpUrl? = null,
+    // A cover may use a public CDN outside the rule. Only declared hosts get the VPN exception.
+    val vpnImageHosts: Set<String> = emptySet(),
 ) {
     fun url(raw: String): HttpUrl {
         if ((!raw.startsWith("https://", true) && !raw.startsWith("http://", true)) ||

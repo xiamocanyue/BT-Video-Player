@@ -39,7 +39,7 @@ internal fun sourceCoverLoader(
                     if (!options.networkCachePolicy.readEnabled) throw IOException("Cover network access is disabled")
                     val url = rule.policy().url(ref.url)
                     val downloaded = mirrors.use(rule) { effective, origin ->
-                        when (val result = client.get(rule.sourceId, url.toString(), effective.policy(), engine.headers(effective, origin))) {
+                        when (val result = client.get(rule.sourceId, url.toString(), effective.imagePolicy(), engine.headers(effective, origin))) {
                             is SourceResult.Success -> if (result.value.status in 200..299) result
                                 else SourceResult.Failure(SourceError.Network)
                             is SourceResult.Failure -> result

@@ -3352,7 +3352,8 @@ class TorrentCoordinator internal constructor(
             val activeNetwork = binding?.activeNetwork
             val aliases = task.aliases
             task.cacheJob = scope.launch {
-                val bytes = cache.fetch(TorrentPrivacy.PUBLIC, aliases, activeNetwork) ?: return@launch
+                val bytes = cache.fetch(TorrentPrivacy.PUBLIC, aliases, activeNetwork, network.activeSourceVpn())
+                    ?: return@launch
                 post {
                     if (tasks[task.record.torrentId] !== task || task.deleteRequested || task.removalPosted ||
                         task.files.isNotEmpty() || task.parse.state.value !is TorrentParseState.Resolving ||

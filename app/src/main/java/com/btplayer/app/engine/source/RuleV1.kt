@@ -28,6 +28,8 @@ internal class RuleV1(
             else null,
     )
 
+    fun imagePolicy() = policy().copy(vpnImageHosts = policy(sameSource = true).allowedHosts.orEmpty())
+
     // A form on the detail endpoint accepts an exact code, never a free-text search.
     val isProfileFallback: Boolean get() = endpoints["detail"]?.method == RuleMethod.POST_FORM
 
