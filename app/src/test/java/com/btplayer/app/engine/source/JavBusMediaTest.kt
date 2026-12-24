@@ -1,8 +1,10 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.core.model.SourceOriginKind
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.data.db.SourceRuleRepository
+import com.btplayer.app.domain.MediaDetail
 import com.btplayer.app.domain.ProfileResult
 import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.engine.assertEquals
@@ -46,6 +48,90 @@ class JavBusMediaTest {
         <div class="star-name"><a href="/star/def">Bob</a></div>
         <div class="star-name">Guest</div>
     """.trimIndent()
+
+    fun javBusMagnetsUseExactCodesAndRespectTheBuiltinSwitch() = runBlocking {
+        val id = "btplayer/javbus"
+        val calls = CopyOnWriteArrayList<String>()
+        val hash = "1234567890abcdef".repeat(2) + "12345678"
+        val script = "<script>var gid = 12345678901; var uc = 0; var img = '/pics/cover/demo_b.jpg';</script>"
+        fun row(code: String, key: String) = """
+            <tr><td><a href="magnet:?xt=urn:btih:$key&amp;dn=demo">$code demo</a></td>
+            <td><a>1.5 GB</a></td><td><a>2026-03-04</a></td></tr>
+        """.trimIndent()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val url = request.url
+            check(url.isHttps && url.host == "www.javbus.com")
+            calls += url.encodedPath
+            val data = when (url.encodedPath) {
+                "/ABC-123" -> detail + script
+                "/ajax/uncledatoolsbyajax.php" -> {
+                    assertEquals(origin + "ABC-123", request.header("Referer"))
+                    assertEquals("12345678901", url.queryParameter("gid"))
+                    assertEquals("/pics/cover/demo_b.jpg", url.queryParameter("img"))
+                    assertEquals("0", url.queryParameter("uc"))
+                    row("ABC-1234", "2".repeat(40)) + row("ABC-123", "0".repeat(40)) +
+                        row("abc123", hash) + row("ABC-123", hash.uppercase())
+                }
+                else -> error("Unexpected lookup")
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(data.toResponseBody()).build()
+        }.build()
+        withMediaCatalog(client, listOf(file)) { api, catalog ->
+            check(api.searchMagnets("plain text").last().totalSources == 0)
+            check(api.searchMagnets("ABC-123", literal = true).last().totalSources == 0)
+            check(api.searchMagnets("ABC-123 demo").last().totalSources == 0)
+            check(calls.isEmpty())
+            val found = api.magnetsForCode("abc123").last()
+            check(found.complete && found.totalSources == 1 && found.completedSources == 1)
+            val magnet = found.magnets.single()
+            assertEquals(hash.uppercase(), magnet.infoHash)
+            assertEquals(1_500_000_000L, magnet.sizeBytes)
+            assertEquals("2026-03-04", magnet.date)
+            assertEquals(setOf(id), magnet.sourceIds)
+            check(api.magnetsForCode("ABC-123").last() == found && calls.size == 2)
+            val media = MediaDetail(id, "/ABC-123", "Demo", "ABC-123")
+            val direct = api.magnetsFor(media).last()
+            check(direct.totalSources == 1 && direct.magnets == found.magnets)
+            check(catalog.setEnabled(id, false) is SourceResult.Success)
+            check(api.magnetsForCode("ABC-123").last().magnets.isEmpty())
+            check(api.retryMagnets(media, id) is SourceResult.Failure)
+            check(calls.size == 4)
+        }
+        check(!usesJavBusMagnets(id, SourceOriginKind.SUBSCRIPTION))
+    }
+
+    fun javBusRejectsUnrelatedDetailsAndRetriesOnlyFailedRows() = runBlocking {
+        val id = "btplayer/javbus"
+        var html = detail.replace("ABC-123", "ABC-1234")
+        var ajax = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val listing = request.url.encodedPath == "/ajax/uncledatoolsbyajax.php"
+            if (listing) ajax++ else check(request.url.encodedPath == "/ABC-123")
+            val data = if (listing) """
+                <tr><td><a href="magnet:?xt=urn:btih:${"9".repeat(40)}">ABC-123</a></td>
+                <td>1 GB</td><td>0000-00-00</td></tr>
+            """.trimIndent() else html
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (listing && ajax == 1) 503 else 200)
+                .message("fixture").body(data.toResponseBody()).build()
+        }.build()
+        withMediaCatalog(client, listOf(file)) { api, _ ->
+            check(api.magnetsForCode("ABC-123").last().magnets.isEmpty())
+            html = detail + "<script>var gid=123;var uc=1;var img='https://invalid.example/';</script>"
+            check(id in api.magnetsForCode("ABC-123").last().errors)
+            check(ajax == 0)
+            html = detail + "<script>var gid=123;var uc=1;var img='/pics/cover/sample.jpg';</script>"
+            val failed = api.magnetsForCode("ABC-123").last()
+            check(failed.failed.keys == setOf(id) && ajax == 1)
+            val retry = api.searchMagnets("ABC-123", failed.failed).last()
+            val item = retry.magnets.single()
+            check(item.code == "ABC-123" && ajax == 2)
+            check(item.date == null && item.epochDay == null)
+        }
+    }
 
     fun keywordPagesUseSameSiteDetailsAndClickableActors() {
         val rule = RuleCodec.decode(file.readBytes())

@@ -476,6 +476,9 @@ internal fun sourceCategoryLabels(
     rule: SourceRuleSummary? = null,
 ): List<String> = buildList {
     if (capabilities.search || capabilities.detail || capabilities.actorSearch || capabilities.actorWorks) add("资料站")
+    if (capabilities.magnets && rule?.originKind == SourceOriginKind.BUILTIN && rule.sourceId == "btplayer/javbus") {
+        add("番号磁力")
+    }
     if (capabilities.magnetSearch) {
         // A subscription can replace a builtin with the same ID and different content.
         val builtin = rule?.takeIf { it.originKind == SourceOriginKind.BUILTIN }?.sourceId

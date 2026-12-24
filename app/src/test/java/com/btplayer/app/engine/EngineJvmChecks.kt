@@ -544,6 +544,8 @@ object EngineJvmChecks {
             WorkCodeTest()::extractsEveryCompleteNumberWithoutMatchingPrefixes,
             RuleImportTest()::builtinRulesValidateAndMatchLicenseIndex,
             RuleImportTest()::torrentKittyExtractsExactWorkFromCapturedSearch,
+            JavBusMediaTest()::javBusMagnetsUseExactCodesAndRespectTheBuiltinSwitch,
+            JavBusMediaTest()::javBusRejectsUnrelatedDetailsAndRetriesOnlyFailedRows,
             JavBusMediaTest()::keywordPagesUseSameSiteDetailsAndClickableActors,
             JavBusMediaTest()::exactProfileRejectsWrongOrMissingCodesAndHonorsDisabledSources,
             JavBusMediaTest()::regeneratingMagnetRulesKeepsMediaAttribution,
