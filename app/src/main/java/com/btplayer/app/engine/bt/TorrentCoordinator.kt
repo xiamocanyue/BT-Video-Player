@@ -3230,7 +3230,8 @@ class TorrentCoordinator internal constructor(
         ) {
             applyWindow(task, false)
             DiagnosticLog.i("BtTorrent", "Prioritized playback tail piece=$blocked received=$received/$total " +
-                "requested=$requestedBlocks available=$sources waitedMs=${waitByPiece[blocked]}")
+                "requested=$requestedBlocks available=$sources waitedMs=${waitByPiece[blocked]} " +
+                "timedBefore=${targets.count { it.third != null }}")
             return
         }
         val retried = scheduler.retryPlaybackBlocks(
