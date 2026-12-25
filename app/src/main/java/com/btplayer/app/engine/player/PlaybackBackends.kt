@@ -128,6 +128,7 @@ internal class MpvBackend private constructor(
     private var ended = false
     private var seekInProgress = false
     private var replacement: Replacement? = null
+    private val seekSubtitle = SeekSubtitlePath()
     private val optionState = MpvOptionState()
     private var requestedOptions = MpvOptions()
     private var subtitleAppearance = SubtitleAppearance().renderStyle()
@@ -254,14 +255,12 @@ internal class MpvBackend private constructor(
             throw IOException("libmpv stream cannot be reopened")
         }
         val subtitle = trackChoice("sid")
-        val selectedExternal = subtitle?.toLongOrNull()?.let { id ->
-            subtitleTrackPrefix { bridge.get(handle, it + "id")?.toLongOrNull() == id }
-                ?.let { bridge.get(handle, it + "external-filename") }
-        }
+        val selectedExternal = seekSubtitle.forReopen(subtitle, ::externalSubtitlePath)
         val options = "start=${positionMs / 1000.0}"
         val tracks = Replacement(replacement?.audio ?: trackChoice("aid"), replacement?.subtitle ?: subtitle,
             replacement?.external ?: selectedExternal, externalSubtitles)
         command("loadfile", url, "replace", "-1", options)
+        seekSubtitle.clear()
         replacement = tracks
         position = positionMs
         seekingBeforeLoad = 0L
@@ -274,6 +273,10 @@ internal class MpvBackend private constructor(
 
     private fun trackChoice(property: String): String? = bridge.get(handle, property)
         ?.takeIf { it == "no" || it.toLongOrNull()?.let { id -> id >= 0 } == true }
+
+    private fun externalSubtitlePath(id: Long): String? =
+        subtitleTrackPrefix { bridge.get(handle, it + "id")?.toLongOrNull() == id }
+            ?.let { bridge.get(handle, it + "external-filename") }
 
     private fun subtitleTrackPrefix(matches: (String) -> Boolean): String? {
         val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
@@ -333,6 +336,7 @@ internal class MpvBackend private constructor(
     }
 
     private fun seekLoaded(positionMs: Long) {
+        if (isHttp) seekSubtitle.capture(trackChoice("sid"), ::externalSubtitlePath)
         // V7-36: keyframe seeks over HTTP land 0.2-3.3 s before the target. EXACT_HTTP_SEEK=false restores them.
         val flags = if (isHttp && !EXACT_HTTP_SEEK) "absolute+keyframes" else "absolute+exact"
         command("seek", (positionMs / 1000.0).toString(), flags)
@@ -508,6 +512,30 @@ internal class MpvBackend private constructor(
                 throw failure
             }
         }
+    }
+}
+
+// After a failed seek mpv may retain sid but discard the track list before we reopen.
+// A numeric ID is only meaningful inside the current loadfile, especially after sub-remove.
+internal class SeekSubtitlePath {
+    private var track: Long? = null
+    private var path: String? = null
+
+    fun capture(sid: String?, lookup: (Long) -> String?) {
+        val id = sid?.toLongOrNull()
+        if (id == track && path != null) return
+        track = id
+        path = id?.let(lookup)
+    }
+
+    fun forReopen(sid: String?, lookup: (Long) -> String?): String? {
+        val id = sid?.toLongOrNull() ?: return null
+        return lookup(id) ?: path.takeIf { id == track }
+    }
+
+    fun clear() {
+        track = null
+        path = null
     }
 }
 

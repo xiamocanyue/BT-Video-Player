@@ -300,6 +300,8 @@ object EngineJvmChecks {
             PlaybackRecoveryTest()::losingPlatformSurfaceKeepsLastProgressIfTheClockIsUnavailable,
             PlaybackRecoveryTest()::seekBufferingKeepsPauseActionUntilActuallyPaused,
             PlaybackRecoveryTest()::streamReopenSkipsMissingSubtitlesAndFindsTheNewTrackId,
+            PlaybackRecoveryTest()::seekRestoresReencodedSubtitleAfterMpvDropsTheTrackList,
+            PlaybackRecoveryTest()::seekSubtitleFallbackRespectsOffAndTrackChanges,
             PlaybackRecoveryTest()::streamReopenNeverReusesAMissingExternalSubtitleId,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
             PlaybackRecoveryTest()::missingDataDoesNotChoosePlatform,

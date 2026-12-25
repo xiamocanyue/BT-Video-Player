@@ -82,6 +82,36 @@ class PlaybackRecoveryTest {
         check(id == "2")
     }
 
+    fun seekRestoresReencodedSubtitleAfterMpvDropsTheTrackList() {
+        val english = File("new-en.srt")
+        val chinese = File("zh-CN.srt")
+        val selected = SeekSubtitlePath()
+        // Replacing track 1 for an encoding change left 2 and 3. A new load assigns 1 and 2.
+        selected.capture("3") { if (it == 3L) english.absolutePath else null }
+        selected.capture("3") { error("repeated seek should keep the known path") }
+        val path = selected.forReopen("3") { null }
+        selected.clear()
+        val tracks = mutableListOf<File>()
+        val restored = restoreStreamSubtitles(
+            listOf(english, chinese), "3", path, add = { tracks.add(it) },
+            findId = { name -> (tracks.indexOfFirst { it.absolutePath == name } + 1).toString() },
+        )
+        check(restored == "1")
+        check(selected.forReopen("3") { null } == null)
+    }
+
+    fun seekSubtitleFallbackRespectsOffAndTrackChanges() {
+        val selected = SeekSubtitlePath()
+        selected.capture("3") { "old.srt" }
+        check(selected.forReopen("no") { error("off") } == null)
+        check(selected.forReopen(null) { error("unavailable") } == null)
+        check(selected.forReopen("2") { null } == null)
+        check(selected.forReopen("3") { "live.srt" } == "live.srt")
+        selected.capture("2") { null }
+        check(selected.forReopen("3") { null } == null)
+        check(selected.forReopen("2") { null } == null)
+    }
+
     fun streamReopenNeverReusesAMissingExternalSubtitleId() {
         val missing = File("missing.srt")
         val other = File("other.srt")
