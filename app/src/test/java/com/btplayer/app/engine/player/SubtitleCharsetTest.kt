@@ -413,6 +413,43 @@ class SubtitleCharsetTest {
         assertEquals(expected, playbackWebVtt(expected))
     }
 
+    fun webVttRepairsMissingSeparatorsAndKeepsNumericCueIds() {
+        val header = "WEBVTT\n\n"
+        val start = "00:00.000 --> 00:02.000\n第一行\n第二行\n"
+        val next = "00:02.000 --> 00:03.500 line:80%\n第三行"
+        for ((id, following) in listOf("" to "", "1\n" to "2\n", "041\n" to "042\n")) {
+            val packed = header + id + start + following + "00:02,0-->00:03,5 line:80%\n第三行"
+            val expected = header + id + start + "\n" + following + next
+            assertEquals("vtt", helper.detectFormat(packed))
+            assertEquals("第一行\n第二行\n第三行", subtitlePreview(packed))
+            assertEquals(expected, playbackWebVtt(packed.replace("\n", "\r\n")))
+            assertEquals(expected, playbackWebVtt(expected))
+        }
+        val third = "\n00:04.000 --> 00:06.000\n尾句"
+        assertEquals(header + start + "\n" + next + "\n" + third, playbackWebVtt(header + start + next + third))
+    }
+
+    fun webVttKeepsNumericDialogueAndIgnoresRangesInsideMetadata() {
+        val start = "00:00.000 --> 00:02.000\n"
+        val second = "00:02.000 --> 00:04.000"
+        for (kind in listOf("NOTE editor", "STYLE", "REGION")) {
+            val metadata = "WEBVTT\n\n$kind\n" + start + "注释\n$second\n示例\n"
+            assertEquals(metadata, playbackWebVtt(metadata))
+            assertEquals(null, helper.detectFormat(metadata))
+            assertEquals("", subtitlePreview(metadata))
+        }
+        val prefix = "WEBVTT\n\n1\n$start"
+        for (body in listOf("2", "价格\n99", "向左 --> 向右", "甲\n2\n乙")) {
+            val first = prefix + body + "\n"
+            assertEquals(first + "\n$second\n末句", playbackWebVtt(first + "$second\n末句"))
+            assertEquals("$body\n末句".lines().take(3).joinToString("\n"), subtitlePreview(first + "$second\n末句"))
+        }
+        val first = prefix + "台词\n"
+        for (rest in listOf("$second\n", "00:02.000 --> 00:01.000\n倒序", "00:01.000 --> 00:03.000\n重叠")) {
+            assertEquals(first + rest, playbackWebVtt(first + rest))
+        }
+    }
+
     fun webVttKeepsDialogueAfterVisualSpacing() {
         val timing = "00:01.000 --> 00:02.000"
         for (spacing in listOf("\u00a0", "\u202f", " \t ", "\t \n   ")) {

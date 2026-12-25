@@ -23,7 +23,7 @@ internal fun increasing(start: String, end: String): Boolean {
 
 // Spaces and tabs can be layout inside a cue. Buffer only those lines until
 // the next block is identifiable, including a possible ID before its timestamp.
-internal fun webVttLines(text: String): Sequence<String> = sequence {
+private fun paddedWebVttLines(text: String): Sequence<String> = sequence {
     val padding = StringBuilder()
     val lines = text.lineSequence().iterator()
     var raw = lines.next()
@@ -50,10 +50,59 @@ internal fun webVttLines(text: String): Sequence<String> = sequence {
     if (padding.isNotEmpty()) yieldAll(padding.lineSequence())
 }
 
-private fun isWebVttTiming(raw: String): Boolean {
-    if ("-->" !in raw) return false
-    val range = cueRange.matchEntire(raw.trim()) ?: return false
-    return increasing(range.groupValues[1], range.groupValues[2])
+// A missing blank line otherwise makes libmpv display the next clock as dialogue.
+// Only split at a forward, non-overlapping range followed by another caption.
+internal fun webVttLines(text: String): Sequence<String> = sequence {
+    val lines = paddedWebVttLines(text).iterator()
+    var raw = lines.next()
+    var metadata = false
+    var previousEnd: Long? = null
+    var number: Int? = null
+    var hasText = false
+    var pendingId: String? = null
+    while (true) {
+        val next = if (lines.hasNext()) lines.next() else null
+        val end = previousEnd
+        val line = raw.trim()
+        if (end == null && vttMetadata.matches(line)) metadata = true
+        val range = if (metadata) null else webVttRange(raw)
+        val split = end != null && range != null && range.first >= end &&
+            !next.isNullOrBlank() && !isWebVttTiming(next)
+
+        if (split) yield("")
+        pendingId?.let { yield(it) }
+        val id = line.toIntOrNull()?.takeIf { it >= 0 && line.all { ch -> ch in '0'..'9' } }
+        // A standalone number may be dialogue. Only move consecutive IDs after text.
+        val hold = hasText && id != null && number == id - 1 && next != null && isWebVttTiming(next)
+        when {
+            raw.isEmpty() -> {
+                metadata = false
+                previousEnd = null
+                number = null
+                hasText = false
+            }
+            range != null && (end == null || split) -> {
+                if (split) number = pendingId?.trim()?.toIntOrNull()
+                previousEnd = range.last
+                hasText = false
+            }
+            end == null -> number = id
+            line.isNotEmpty() -> hasText = true
+        }
+        pendingId = if (hold) raw else null
+        if (!hold) yield(raw)
+        raw = next ?: break
+    }
+}
+
+private fun isWebVttTiming(raw: String) = webVttRange(raw) != null
+
+private fun webVttRange(raw: String): LongRange? {
+    if ("-->" !in raw) return null
+    val range = cueRange.matchEntire(raw.trim()) ?: return null
+    val start = timestampMs(range.groupValues[1]) ?: return null
+    val end = timestampMs(range.groupValues[2]) ?: return null
+    return (start..end).takeIf { start < end }
 }
 
 /** A time range alone may be an empty lead-in. Keep looking until a cue has a body. */
