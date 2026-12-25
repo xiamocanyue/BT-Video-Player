@@ -914,6 +914,30 @@ class SubtitleServiceTest {
         check(torrentSubtitleKeyword("02.HEVC.mp4", "Other Show 01.AVC", "task", "Sample Show") == "Sample Show 02")
     }
 
+    fun separatedSeasonAndEpisodeKeepTheShowForSearchAndRetry() {
+        val expected = "Sample Show S01E02"
+        for (label in listOf("S01.E02", "[S01_E02]", "【s01 e02】", "S01-E02")) {
+            val file = "$label.HEVC.[1080p].3gp"
+            val title = "Sample.Show.$file"
+            check(subtitleKeyword(title) == expected)
+            check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == expected)
+            check(subtitleRetryKeywords(title) == listOf(expected, "Sample Show"))
+        }
+        check(subtitleRetryKeywords(expected) == listOf("Sample Show"))
+        check(subtitleKeyword("剧名.S1.E103.mp4") == "剧名 S1E103")
+        check(torrentSubtitleKeyword("S01.E02.mp4", "Other S01 E01", "id", "Sample Show") == expected)
+        check(torrentSubtitleKeyword("S01_E02.mp4", "Sample Show S01E02", "id", null) == expected)
+    }
+
+    fun separatedSeasonAndEpisodeRequireCompleteTokens() {
+        check(subtitleKeyword("News1.E02.mkv") == "News1 E02")
+        check(subtitleKeyword("S01.E02test.mp4") == "S01 E02test")
+        check(subtitleKeyword("S01.E0201.mp4") == "S01 E0201")
+        check(subtitleKeyword("S01.E02-E03.mp4") == "S01 E02-E03")
+        check(subtitleKeyword("ABC-123.[S01.E02].mp4") == "ABC-123")
+        check(subtitleKeyword("content://private/S01.E02.mp4").isEmpty())
+    }
+
     fun mixedReleaseTagsKeepTheEpisodeForSearchAndRetry() {
         for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
             val expected = "Sample Show $episode"

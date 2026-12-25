@@ -22,6 +22,9 @@ private val episodeCodecSuffix = Regex("""(?i)(?:[\s_]+(?:hevc|avc|av1|10bit|hdr
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
 
 private const val MAX_KEYWORD_LENGTH = 160
+// Treat S01.E02 as a single installment before matching a bare BT episode,
+// removing bracketed tags or offering a show-only retry.
+private val splitSeasonEpisode = Regex("""(?i)(^|[\s_\[【])S(\d{1,2})(?:[\s_]+|-)E(\d{1,3})(?=$|[\s_\]】])""")
 private val episodeSuffix = Regex(
     """(?i)(?:^|\s|(?=第))(S\d{1,2}E\d{1,3}|(?:EP?|Episode)[ -]?\d{1,3}|第\d{1,3}[集话話]|\d{1,3})$""",
 )
@@ -77,6 +80,7 @@ private fun subtitleBase(title: String): String {
     val base = stem.replace('.', ' ')
         .replace(tagOrTechnicalSuffix, "$1").trim()
         .replace(hdrSuffix, "")
+        .replace(splitSeasonEpisode, "$1S$2E$3")
     // A bracketed release tag may hide another codec, as in "[02].HEVC.[1080p]".
     // Walk backwards without removing episode tags or work codes from the middle.
     var removedTag = false
