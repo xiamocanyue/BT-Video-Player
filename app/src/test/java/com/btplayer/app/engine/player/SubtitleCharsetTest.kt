@@ -927,6 +927,61 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun mislabeledSubtitlesUseTheDetectedPlaybackFormat() {
+        val dir = Files.createTempDirectory("bt-subtitle-format").toFile()
+        try {
+            val srt = "[offset:0]\n\n17.\n  00:00:01,5-->00:00:03,5\n第一句"
+            val vtt = "  webvtt\n00:00:01 --> 00:00:03,5\n第二句"
+            val ass = "[Events]\nDialogue: 0,0:00:01.00,0:00:03.00,Default,,0,0,0,,第三句"
+            for (suffix in listOf("SRT", "ass", "ssa", "VTT")) {
+                val file = helper.writeConverted("test.$suffix", dir, srt)
+                assertEquals("srt", file.extension)
+                assertEquals("17\n00:00:01,500 --> 00:00:03,500\n第一句", file.readText())
+                val web = helper.writeConverted("test.$suffix", dir, vtt)
+                assertEquals("vtt", web.extension)
+                assertEquals("WEBVTT\n\n00:00:01.000 --> 00:00:03.500\n第二句", web.readText())
+                val styled = helper.writeConverted("test.$suffix", dir, ass)
+                assertEquals(if (suffix == "ssa") "ssa" else "ass", styled.extension)
+                assertEquals(ass, styled.readText())
+            }
+            // Content probing must neither admit new file types nor block manual correction.
+            assertThrows<IllegalArgumentException> { helper.writeConverted("test.txt", dir, srt) }
+            val unknown = helper.writeConverted("test.ssa", dir, "未识别")
+            assertEquals("ssa", unknown.extension)
+            assertEquals("未识别", unknown.readText())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun mislabeledZipEntryKeepsItsOriginalBytesNameAndEncoding() = runBlocking<Unit> {
+        val dir = Files.createTempDirectory("bt-subtitle-zip-format").toFile()
+        try {
+            val path = "字幕/第一集.ass"
+            val bytes = "WEBVTT\n00:00:01 --> 00:00:03,5\n你好".toByteArray(charset("GBK"))
+            val zip = archive(path to bytes, "字幕/第二集.srt" to cue("再见").encodeToByteArray())
+            val session = SubtitleSession()
+            val uri = Uri.parse("content://docs/season.zip")
+            fun pick() = SubtitleDraft(session, uri,
+                helper.readSource(zip.inputStream(), "season.zip", false, path), null, helper)
+            val draft = pick()
+            val decoded = draft.decode(SubtitleEncoding.GBK)
+            val file = session.install(draft, SubtitleEncoding.GBK, decoded, dir, helper) {}
+            assertEquals("vtt", file.extension)
+            assertEquals("WEBVTT\n\n00:00:01.000 --> 00:00:03.500\n你好", file.readText())
+            val again = pick()
+            check(again.replacing === session.tracks.single())
+            assertEquals(path, session.tracks.single().entryName)
+            assertEquals(SubtitleEncoding.GBK, again.initialEncoding)
+            check(draft.source.bytes.contentEquals(bytes) && again.source.bytes.contentEquals(bytes))
+            assertThrows<MissingSrtInZip> {
+                helper.readSource(archive(path to bytes).inputStream(), "season.zip", true)
+            }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun archiveEntriesReuseOnlyTheirOwnTrackAndEncoding() = runBlocking {
         val dir = Files.createTempDirectory("bt-zip-tracks").toFile()
         val session = SubtitleSession()
