@@ -14,6 +14,17 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
+internal val subtitleInstallmentLabels = setOf("SEASON", "EPISODE", "EP", "PART", "DISC", "DISK", "CD", "VOL", "VOLUME")
+private val possibleEpisode = Regex("""([A-Za-z]{2,12}) +([0-9]{2,3})""")
+
+// "Orbit [02]" becomes "Orbit 02", which is also a valid code. Keep the
+// original title available to both the provider and the retry suggestions.
+internal fun ambiguousSubtitleTitle(keyword: String): String? {
+    val (title, number) = possibleEpisode.matchEntire(keyword)?.destructured ?: return null
+    if (number == "480" || number == "720" || title.uppercase() in subtitleInstallmentLabels) return null
+    return title
+}
+
 internal class SubtitleSearchReport(
     val keyword: String,
     val sources: Map<String, String>,

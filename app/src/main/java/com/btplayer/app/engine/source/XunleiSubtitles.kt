@@ -13,10 +13,12 @@ private val endpoint = "https://api-shoulei-ssl.xunlei.com/oracle/subtitle".toHt
 internal val xunleiFiles = SourceNetworkPolicy(exactOrigin = "https://subtitle.v.geilijiasu.com/".toHttpUrl())
 private val filePath = Regex("/[0-9a-f]{2}/[0-9a-f]{2}/[0-9a-f]{40}\\.(srt|ass|ssa|vtt|zip)", RegexOption.IGNORE_CASE)
 
+internal fun xunleiQuery(name: String): HttpUrl = endpoint.newBuilder().addQueryParameter("name", name).build()
+
 internal fun xunleiQueries(keyword: String): List<HttpUrl> {
     val code = normalizeWorkCode(keyword)
     val names = if (code == null) listOf(keyword) else listOf(code, code.replace("-", "")).distinct()
-    return names.map { endpoint.newBuilder().addQueryParameter("name", it).build() }
+    return names.map(::xunleiQuery)
 }
 
 internal fun xunleiFile(raw: String): HttpUrl {

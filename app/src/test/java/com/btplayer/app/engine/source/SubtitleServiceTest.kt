@@ -6,6 +6,7 @@ import com.btplayer.app.data.settings.RemoveLegacySubtitleKey
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
+import com.btplayer.app.engine.bt.videoExtensions
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
 import com.btplayer.app.ui.player.subtitleRetryKeywords
@@ -973,6 +974,231 @@ class SubtitleServiceTest {
         check(keyword(id.uppercase() + ".mp4", "剧集合集") == "剧集合集")
         check(keyword(null, "magnet:?xt=example").isEmpty())
         check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
+    }
+
+    fun videoExtensionsDoNotLeakIntoEpisodeSearchOrRetry() {
+        for (extension in videoExtensions) {
+            val file = "02." + extension.uppercase()
+            val local = "Sample.Show.[02].$extension"
+            check(torrentSubtitleKeyword(file, file, "private-task", "Sample Show") == "Sample Show 02")
+            check(subtitleKeyword(local) == "Sample Show 02")
+            check(subtitleRetryKeywords(local) == listOf("Sample Show 02", "Sample Show"))
+        }
+        check(subtitleKeyword("Orbit.3gp.notes") == "Orbit 3gp notes")
+        check(subtitleKeyword("Orbit.ogv.mkv") == "Orbit ogv")
+        check(subtitleKeyword("content://private/02.3gp").isEmpty())
+    }
+
+    fun compoundReleaseTagsKeepTheEpisodeForSearchAndRetry() {
+        for (tag in listOf("[WEB-DL 1080p]", "【蓝光 720p】", "[1080p x265]", "[HEVC_WEB-DL_2160p]")) {
+            val title = "[Group] Sample Show [02] $tag"
+            check(subtitleKeyword("/private/$title.mkv") == "Sample Show 02")
+            check(torrentSubtitleKeyword("[02] $tag.mp4", "task", "task", "Sample Show") == "Sample Show 02")
+            check(subtitleRetryKeywords(title).take(2) == listOf("Sample Show 02", "Sample Show"))
+        }
+    }
+
+    fun bareTorrentEpisodesIgnoreReleaseTagsInFilesAndTitles() {
+        val card = "[Group] Sample Show [WEB-DL 1080p]"
+        for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
+            for (file in listOf("$episode [WEB-DL 1080p].mp4", "【发布组】${episode}【蓝光 720p】.mkv")) {
+                for (display in listOf(file, "task-id", "Other Show 01 [1080p]", "[Group] Sample Show $episode [HEVC]")) {
+                    val keyword = torrentSubtitleKeyword(file, display, "task-id", card)
+                    check(keyword == "Sample Show $episode")
+                    check(subtitleRetryKeywords(keyword) == listOf("Sample Show"))
+                }
+            }
+        }
+    }
+
+    fun taggedTorrentEpisodesKeepAmbiguityAndPrivateTitlesOutOfSearch() {
+        fun query(file: String) = torrentSubtitleKeyword(file, "task-id", "task-id", "Sample Show")
+        for (file in listOf(
+            "02 [03] [1080p].mkv", "02 [ABC-123] [1080p].mkv", "02 [ABC-123 DEF-456] [HEVC].mkv",
+            "02 [01][03] [720p].mkv", "720 [HEVC].mp4", "02 Trailer [1080p].mkv",
+            "【剧名】02.mkv", "[Orbit] 02.mp4", "02 [Director's Cut].mkv", "02 [2024].mp4",
+        )) {
+            check(query(file) == subtitleKeyword(file))
+        }
+        val file = "02 [1080p].mkv"
+        for (card in listOf("task-id", "BT:TASK-ID:1", "content://private/secret", "magnet:?xt=example")) {
+            check(torrentSubtitleKeyword(file, file, "task-id", card) == subtitleKeyword(file))
+        }
+    }
+
+    fun codecSuffixesKeepEpisodeSearchAndRetryConsistent() {
+        for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
+            val expected = "Sample Show $episode"
+            for (label in listOf(episode, "[$episode]", "【$episode】")) {
+                for (suffix in listOf(".HEVC", "_avC", ".AV1_10bit", " HEVC 10bit", ".HEVC.1080p", ".HDR10+.hevc")) {
+                    val file = "$label$suffix.3gp"
+                    val title = "Sample Show_$file"
+                    check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == expected) { file }
+                    check(subtitleKeyword(title) == expected) { title }
+                    check(subtitleRetryKeywords(title) == listOf(expected, "Sample Show")) { title }
+                }
+            }
+        }
+        check(subtitleRetryKeywords("Sample_Show_02_1080p.mkv") == listOf("Sample Show 02", "Sample Show"))
+        check(torrentSubtitleKeyword("02.HEVC.mp4", "Other Show 01.AVC", "task", "Sample Show") == "Sample Show 02")
+    }
+
+    fun separatedSeasonAndEpisodeKeepTheShowForSearchAndRetry() {
+        val expected = "Sample Show S01E02"
+        for (label in listOf("S01.E02", "[S01_E02]", "【s01 e02】", "S01-E02")) {
+            val file = "$label.HEVC.[1080p].3gp"
+            val title = "Sample.Show.$file"
+            check(subtitleKeyword(title) == expected)
+            check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == expected)
+            check(subtitleRetryKeywords(title) == listOf(expected, "Sample Show"))
+        }
+        check(subtitleRetryKeywords(expected) == listOf("Sample Show"))
+        check(subtitleKeyword("剧名.S1.E103.mp4") == "剧名 S1E103")
+        check(torrentSubtitleKeyword("S01.E02.mp4", "Other S01 E01", "id", "Sample Show") == expected)
+        check(torrentSubtitleKeyword("S01_E02.mp4", "Sample Show S01E02", "id", null) == expected)
+    }
+
+    fun separatedSeasonAndEpisodeRequireCompleteTokens() {
+        check(subtitleKeyword("News1.E02.mkv") == "News1 E02")
+        check(subtitleKeyword("S01.E02test.mp4") == "S01 E02test")
+        check(subtitleKeyword("S01.E0201.mp4") == "S01 E0201")
+        check(subtitleKeyword("S01.E02-E03.mp4") == "S01 E02-E03")
+        check(subtitleKeyword("ABC-123.[S01.E02].mp4") == "ABC-123")
+        check(subtitleKeyword("content://private/S01.E02.mp4").isEmpty())
+    }
+
+    fun mixedReleaseTagsKeepTheEpisodeForSearchAndRetry() {
+        for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
+            val expected = "Sample Show $episode"
+            for (label in listOf(episode, "[$episode]", "【$episode】")) {
+                for (suffix in listOf(".HEVC.[1080p]", "_AV1_【蓝光 720p】_10bit", "_avC_【蓝光 720p】", " AVC [WEB-DL 1080p][HEVC]")) {
+                    val file = "$label$suffix.mkv"
+                    val title = "Sample Show $file"
+                    check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == expected) { file }
+                    check(subtitleKeyword(title) == expected) { title }
+                    check(subtitleRetryKeywords(title) == listOf(expected, "Sample Show")) { title }
+                }
+            }
+        }
+    }
+
+    fun mixedReleaseTagsPreserveTitlesCodesAndAmbiguousEpisodes() {
+        for (file in listOf("[Group] 02.HEVC.[1080p].mkv", "【发布组】02.AV1.【蓝光 720p】.mkv")) {
+            check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == "Sample Show 02")
+        }
+        check(subtitleKeyword("Studio HEVC [1080p].mkv") == "Studio HEVC [1080p]")
+        check(subtitleKeyword("Show [02] HEVC Trailer [1080p].mkv") == "Show [02] HEVC Trailer [1080p]")
+        check(subtitleKeyword("Show [02] HEVC [1080p ABC-123].mkv") == "ABC-123")
+        check(subtitleKeyword("Show [02] [ABC-123] HEVC [1080p].mkv") == "ABC-123")
+        for (label in listOf("480", "720", "02 [03]", "[02][03]", "02 [ABC-123]")) {
+            val file = "$label.HEVC.[1080p].mkv"
+            check(torrentSubtitleKeyword(file, file, "private-id", "Other Show") == subtitleKeyword(file)) { file }
+        }
+    }
+
+    fun codecCleaningLeavesTitlesAndExplicitWorkCodesAlone() {
+        check(subtitleRetryKeywords("Studio_AV1").isEmpty())
+        for (value in listOf("480", "720")) {
+            for (codec in listOf(".HEVC", "_avc", " AV1 10bit", ".hdr10+.HEVC")) {
+                val file = "$value$codec.mkv"
+                check(torrentSubtitleKeyword(file, file, "private-id", "Other Show") == subtitleKeyword(file))
+            }
+        }
+        check(subtitleKeyword("HEVC [02].mkv") == "HEVC 02")
+        check(subtitleKeyword("剧名 HEVC.mkv") == "剧名 HEVC")
+        check(subtitleKeyword("剧名 [02] HEVC花絮.mkv") == "剧名 [02] HEVC花絮")
+        check(subtitleKeyword("剧名 [02] 10bit Trailer.mkv") == "剧名 [02] 10bit Trailer")
+        check(subtitleKeyword("剧名 [02] HEVC [ABC-123].mkv") == "ABC-123")
+        check(subtitleKeyword("ABC_123.HEVC.mp4") == "ABC-123")
+        check(subtitleKeyword("1pondo-123456_001.HEVC.mkv") == "1PONDO-123456_001")
+        check(subtitleRetryKeywords("ABC_123") == workCodeQueries("ABC-123").take(3))
+    }
+
+    fun technicalSuffixOnlyCutsOutsideCompleteTags() {
+        check(subtitleKeyword("[Group WEB-DL] Orbit [02] 1080p x265.mkv") == "Orbit 02")
+        check(subtitleKeyword("Sample Show [02] [WEB-DL 1080p ABC-123].mp4") == "ABC-123")
+        check(subtitleKeyword("Show [01][02] [BD 1080p].mkv") == "Show [01][02] [BD 1080p]")
+        check(subtitleKeyword("Sample Show [02] 1080p [ABC-123].mp4") == "Sample Show 02")
+    }
+
+    fun bracketedEpisodesSurviveAutomaticSearchAndRetry() {
+        for ((title, episode) in listOf(
+            "[Group] Sample Show [02] [1080p]" to "02",
+            "Sample.Show.[S01E02].720p" to "S01E02",
+            "Sample_Show_【EP02】" to "EP02",
+            "Sample Show - [103][HEVC]" to "103",
+        )) {
+            val expected = "Sample Show $episode"
+            check(subtitleKeyword("/private/$title.mkv") == expected)
+            check(torrentSubtitleKeyword("$title.mp4", "Other", "task", null) == expected)
+            check(subtitleRetryKeywords(title).take(2) == listOf(expected, "Sample Show"))
+        }
+        check(subtitleKeyword("剧名【第02集】[1080p].mkv") == "剧名 第02集")
+        check(subtitleKeyword("剧".repeat(180) + "[02].mkv") == "剧".repeat(157) + " 02")
+    }
+
+    fun retryOffersOneWordTitlesAfterEpisodeBracketsAreRemoved() {
+        for (title in listOf("Orbit", "ABC")) {
+            val raw = "[Group] $title [02] [1080p]"
+            val query = subtitleKeyword("$raw.mkv")
+            check(query == "$title 02")
+            check(torrentSubtitleKeyword("【02】.mp4", "task", "task", title) == query)
+            check(subtitleRetryKeywords(raw).take(2) == listOf(query, title))
+            val retry = subtitleRetryKeywords(query)
+            check(retry == listOf(title, "${title.uppercase()}-02", "${title.uppercase()}02"))
+        }
+    }
+
+    fun retryNeverShortensExplicitCodesOrDiscLabelsToTheirPrefix() {
+        for (key in listOf("ABC-123", "ABC123", "ABC_123", "ABC 720", "CD 02", "DISC 02", "PART 02",
+            "FC2 PPV 123", "1PONDO 123456 001")) {
+            val code = requireNotNull(normalizeWorkCode(key))
+            check(subtitleRetryKeywords(key) == workCodeQueries(code).filter { it != key }.take(3))
+        }
+    }
+
+    fun xunleiTriesTheOriginalEpisodeBeforeCodeVariants() = test { api ->
+        respond = { _, response -> response.body(listing.toResponseBody()).build() }
+        val result = api.search(SubtitleQuery("Orbit 02"))
+        check(result is SourceResult.Success && result.value.single() == sample)
+        check(requests.single().url.queryParameter("name") == "Orbit 02")
+    }
+
+    fun xunleiFallsBackToBothCodeFormsAfterAnEmptyEpisodeSearch() = test { api ->
+        respond = { request, response ->
+            val body = if (request.url.queryParameter("name") == "ABC123") listing else """{"code":0,"data":[]}"""
+            response.body(body.toResponseBody()).build()
+        }
+        val result = api.search(SubtitleQuery("ABC 123"))
+        check(result is SourceResult.Success && result.value.single() == sample)
+        check(requests.map { it.url.queryParameter("name") } == listOf("ABC 123", "ABC-123", "ABC123"))
+    }
+
+    fun xunleiStopsAfterRateLimitingTheOriginalEpisode() = test { api ->
+        respond = { _, response -> response.code(429).build() }
+        val result = api.search(SubtitleQuery("Orbit 02"))
+        check(result is SourceResult.Failure && result.error is SourceError.RateLimited)
+        check(requests.single().url.queryParameter("name") == "Orbit 02")
+    }
+
+    fun bracketedTorrentEpisodesUseOnlyTheMatchingShowTitle() {
+        fun query(display: String, card: String?) = torrentSubtitleKeyword("[02].mp4", display, "private-id", card)
+        check(query("[02].mp4", "/private/Sample Show") == "Sample Show 02")
+        check(query("Sample Show [02]", "Other") == "Sample Show 02")
+        check(query("Other Show [01]", "Sample Show") == "Sample Show 02")
+        check(query("BT:private-id:3", "magnet:?xt=example") == "02")
+        check(query("content://private/show", "private-id") == "02")
+    }
+
+    fun releaseTagsAndExplicitCodesAreNotEpisodeNumbers() {
+        check(subtitleKeyword("Sample Show [02] [ABC-123].mp4") == "ABC-123")
+        check(subtitleKeyword("ABC-123 [02].mp4") == "ABC-123")
+        check(subtitleKeyword("1PONDO-123456_001 [02].mp4") == "1PONDO-123456_001")
+        check(subtitleKeyword("Sample Show [2024].mp4") == "Sample Show [2024]")
+        check(subtitleKeyword("Sample Show [720].mp4") == "Sample Show [720]")
+        check(subtitleKeyword("Sample Show [02] Trailer.mp4") == "Sample Show [02] Trailer")
+        check(subtitleKeyword("Sample Show [01][02].mp4") == "Sample Show [01][02]")
+        check(subtitleKeyword("https://example.org/Show[02].mp4").isEmpty())
     }
 
     fun torrentSearchCombinesBareEpisodesWithTheCollectionTitle() {
