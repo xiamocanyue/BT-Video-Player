@@ -599,6 +599,67 @@ class PlaybackPieceWindowTest {
         assertEquals(setOf(80), deadlines.keys)
     }
 
+    fun blockedPreviewDropsDeadlinesAndResumesOnlyMissingPiecesWithinBudget() {
+        val scheduler = PieceScheduler(MIB)
+        val deadlines = mutableSetOf<Int>()
+        val verified = mutableSetOf<Int>()
+        fun apply(allowed: Boolean, expected: Set<Int>) {
+            scheduler.apply(allowed, false, verified::contains, { focused, pieces, _ ->
+                assertEquals(expected, pieces)
+                assertEquals(expected.isNotEmpty(), focused)
+            }, { piece, delay ->
+                if (delay == null) deadlines.remove(piece) else deadlines.add(piece)
+            })
+            assertEquals(expected, deadlines)
+            assertEquals(expected.isNotEmpty(), scheduler.hasMissingDemand)
+            assertEquals(expected.isNotEmpty(), scheduler.previewWaitingForPlan(1L))
+        }
+
+        scheduler.registerPreview(1L, 2L * MIB, Long.MAX_VALUE)
+        scheduler.planPreviewSlots(1L, listOf(PreviewSlotPlan(0, 0, 0, listOf(3, 4)))) { MIB }
+        apply(false, emptySet())
+        assertEquals(0L, scheduler.previewChargedBytes(1L))
+        apply(true, setOf(3, 4))
+        apply(false, emptySet())
+        assertEquals(2L * MIB, scheduler.previewChargedBytes(1L))
+
+        // A piece already in flight may finish verification while the network is blocked.
+        verified.add(3)
+        apply(true, setOf(4))
+        check(!scheduler.previewBudgetExhausted(1L))
+        assertEquals(2L * MIB, scheduler.previewChargedBytes(1L))
+    }
+
+    fun previewClosedOfflineCannotRestartFromALateResponse() {
+        val scheduler = PieceScheduler(MIB)
+        val deadlines = mutableSetOf<Int>()
+        fun apply(allowed: Boolean) {
+            scheduler.apply(allowed, false, { false }, { _, _, _ -> }, { piece, delay ->
+                if (delay == null) deadlines.remove(piece) else deadlines.add(piece)
+            })
+        }
+
+        scheduler.registerPreview(1L, null, Long.MAX_VALUE)
+        scheduler.planPreview(1L, mapOf(5 to MIB))
+        apply(true)
+        assertEquals(setOf(5), deadlines)
+        apply(false)
+        scheduler.closeRef(1L)
+        // An HTTP response owns a separate reference but shares the preview's budget ID.
+        TorrentReadRef(TorrentFileRef("demo", 0), 10L * MIB, 2, 1, Job(), probeBudgetId = 1, release = {}).use { ref ->
+            val late = PieceWaiter(ref, PieceUse.PREVIEW, 0, null, 6L * MIB, 1)
+            late.key = PieceKey("demo", 1, 6)
+            apply(true)
+            check(deadlines.isEmpty() && !scheduler.hasMissingDemand)
+            scheduler.registerPreview(3L, null, Long.MAX_VALUE)
+            scheduler.planPreview(3L, mapOf(8 to MIB))
+            val failure = runCatching { scheduler.demand(late, MIB, false) }.exceptionOrNull()
+            check(failure is PieceUnavailable)
+            apply(true)
+            assertEquals(setOf(8), deadlines)
+        }
+    }
+
     fun rollingPreviewCapsActiveMissingTargetsInsteadOfFloodingAll() {
         val scheduler = PieceScheduler(MIB)
         scheduler.registerPreview(1L, null, Long.MAX_VALUE)
