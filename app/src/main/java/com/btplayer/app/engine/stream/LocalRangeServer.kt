@@ -2,6 +2,7 @@ package com.btplayer.app.engine.stream
 
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.core.model.TorrentFileRef
+import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.engine.bt.PieceUnavailable
 import com.btplayer.app.engine.bt.isReadCancellation
 import com.btplayer.app.engine.bt.PieceFailure
@@ -96,6 +97,21 @@ class LocalRangeServer internal constructor(
     private val ticketsLock = Any()
     private val tickets = mutableMapOf<String, Session>()
     private var server: ServerSocket? = null
+    private val online = ConcurrentHashMap<String, OnlineHls>()
+    private val onlineSlots = Semaphore(2)
+
+    @OptIn(ExperimentalStdlibApi::class)
+    internal suspend fun issueOnlineTicket(
+        network: NetworkStack, sourceId: String, url: String, allowedHosts: Set<String>,
+    ): OnlineHlsTicket {
+        val port = start()
+        val session = OnlineHls.open(network, sourceId, url, allowedHosts)
+        val token = ByteArray(32).also(random::nextBytes).toHexString()
+        online[token] = session
+        return OnlineHlsTicket("http://127.0.0.1:$port/hls/$token/index.m3u8") {
+            online.remove(token)?.close()
+        }
+    }
 
     @OptIn(ExperimentalStdlibApi::class)
     suspend fun issueSessionTicket(torrentId: String, fileIndex: Int, playbackSessionId: String): PlaybackTicket {
@@ -395,6 +411,10 @@ class LocalRangeServer internal constructor(
             reply(output, 405, "Method Not Allowed", extras = "Allow: GET, HEAD\r\n")
             return@coroutineScope false
         }
+        if (parsed.target.startsWith("/hls/")) {
+            serveOnline(parsed, output)
+            return@coroutineScope false
+        }
         val job = currentCoroutineContext().job
         val path = parsed.target.takeIf { it.startsWith("/bt/") }?.removePrefix("/bt/")
         val ticket = path?.substringBefore('/')
@@ -631,15 +651,47 @@ class LocalRangeServer internal constructor(
         else DiagnosticLog.w("BtRange", "Serve failed - " + DiagnosticLog.errorSummary(error))
     }
 
+    private suspend fun serveOnline(request: Request, output: ByteWriteChannel) {
+        val path = request.target.removePrefix("/hls/")
+        val session = online[path.substringBefore('/')] ?: return reply(output, 404, "Not Found")
+        val name = path.substringAfter('/', "")
+        if (!onlineSlots.tryAcquire()) return reply(output, 503, "Busy")
+        try {
+            val bytes = try {
+                session.read(name)
+            } catch (_: IOException) {
+                return reply(output, 502, "Bad Gateway")
+            } ?: return reply(output, 404, "Not Found")
+            val size = bytes.size.toLong()
+            val get = request.method == HttpMethod.Get
+            val range = ByteRange.parse(if (get) request.range else null, size)
+            val type = if (name == "index.m3u8") "application/vnd.apple.mpegurl" else "video/mp2t"
+            when (range) {
+                ByteRange.Unsatisfiable -> return reply(output, 416, "Range Not Satisfiable",
+                    extras = "Content-Range: bytes */$size\r\n")
+                ByteRange.Full -> reply(output, 200, "OK", size, type = type)
+                is ByteRange.Partial -> reply(output, 206, "Partial Content", range.length,
+                    extras = "Content-Range: bytes ${range.first}-${range.last}/$size\r\n", type = type)
+            }
+            if (get) withTimeout(15_000) {
+                val part = range as? ByteRange.Partial
+                output.writeFully(bytes, startIndex = part?.first?.toInt() ?: 0,
+                    endIndex = part?.let { it.last.toInt() + 1 } ?: bytes.size)
+            }
+        } finally {
+            onlineSlots.release()
+        }
+    }
+
     private suspend fun reply(
         output: ByteWriteChannel, status: Int, reason: String, length: Long = 0, extras: String = "",
-        keepAlive: Boolean = false, flush: Boolean = true,
+        keepAlive: Boolean = false, flush: Boolean = true, type: String = "application/octet-stream",
     ) {
         withTimeout(5_000) {
             output.writeStringUtf8(
                 "HTTP/1.1 $status $reason\r\nConnection: ${if (keepAlive) "keep-alive" else "close"}\r\nAccept-Ranges: bytes\r\n" +
                     "Date: ${HTTP_DATE.format(LocalDateTime.now(ZoneOffset.UTC))}\r\n" +
-                    "Cache-Control: no-store\r\nContent-Type: application/octet-stream\r\n" +
+                    "Cache-Control: no-store\r\nContent-Type: $type\r\n" +
                     "Content-Length: $length\r\n$extras\r\n",
             )
             if (flush) output.flush()

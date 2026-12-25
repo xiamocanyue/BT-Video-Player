@@ -1,6 +1,7 @@
 package com.btplayer.app.engine
 
 import com.btplayer.app.core.diagnostics.DiagnosticLog
+import com.btplayer.app.engine.stream.OnlineHlsTest
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
@@ -21,6 +22,7 @@ import com.btplayer.app.engine.source.SubtitleSearchTest
 import com.btplayer.app.engine.source.SubtitleServiceTest
 import com.btplayer.app.engine.source.SubtitleCancellationTest
 import com.btplayer.app.engine.source.SubtitleLibraryTest
+import com.btplayer.app.engine.source.OnlinePlaybackTest
 import com.btplayer.app.ui.AggregateSearchTest
 import com.btplayer.app.ui.player.chineseSubtitleFiltersPreserveUnspecifiedResults
 import com.btplayer.app.ui.player.compactChineseSubtitleTagsStayInFilters
@@ -454,6 +456,17 @@ object EngineJvmChecks {
             ::samplingKeepsBothAxesStrictlyMonotonic,
             ::snapSegmentsTrimPieceAndUseKeyframe,
             ::offsetAtInvertsTimeInterpolation,
+            OnlinePlaybackTest()::historyKeepsWorkAndOriginButNotTemporaryUrls,
+            OnlinePlaybackTest()::templateAndVideoTagsKeepRequestsWithinConfiguredHosts,
+            OnlinePlaybackTest()::resumeFetchesANewManifestForTheSameWork,
+            OnlinePlaybackTest()::challengeRequiresUserAndRechecksTheVideoOrigin,
+            OnlinePlaybackTest()::verificationRejectsUnrelatedNavigationAndLateResults,
+            OnlinePlaybackTest()::onlyDistinctVideosRequireAChoice,
+            OnlinePlaybackTest()::cancelledVideoChoicesCannotStartTheNextPlayback,
+            OnlineHlsTest()::rewritesRedirectedVodAndLoadsOnlyRequestedSegments,
+            OnlineHlsTest()::rejectsUnsafeOrUnsupportedPlaylists,
+            OnlineHlsTest()::rejectsNonTransportStreamAndTruncation,
+            OnlineHlsTest()::revocationCancelsPendingSegment,
             ::staleBlockedReadCancelsOnlyWhenWaitingPastGrace,
             ::verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery,
             ::completedReadsAreNotCutDuringASeekRecheck,

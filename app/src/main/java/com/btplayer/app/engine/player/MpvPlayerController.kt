@@ -35,6 +35,11 @@ import com.btplayer.app.domain.PlaybackState
 import com.btplayer.app.domain.PlaybackWaitingReason
 import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PlaybackTicket
+import com.btplayer.app.engine.stream.OnlineHlsTicket
+import com.btplayer.app.data.settings.ProxyMode
+import com.btplayer.app.engine.source.OnlineSource
+import com.btplayer.app.engine.source.onlineCoverValue
+import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.engine.stream.StaleCommittedReadMode
 import java.io.File
 import java.io.FileNotFoundException
@@ -58,7 +63,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 enum class AspectMode { FIT, FILL, STRETCH, RATIO_16_9, RATIO_4_3 }
 enum class PlaybackEngine { LIBMPV_HARDWARE, LIBMPV_SOFTWARE, ANDROID_MEDIA_PLAYER }
 
-class MpvPlayerController(
+class MpvPlayerController internal constructor(
     context: Context,
     private val scope: CoroutineScope,
     private val streams: LocalRangeServer,
@@ -68,9 +73,11 @@ class MpvPlayerController(
     private val subtitles: SubtitleCharsetHelper,
     private val settings: AppSettingsStore,
     private val snapshots: AtomicSnapshot,
+    private val sourceNetwork: NetworkStack,
 ) : PlaybackSessionController {
     private val app = context.applicationContext
     private val mutex = Mutex()
+    private var onlineOpen: Job? = null
     private val mutableState = MutableStateFlow(PlaybackState())
     override val state = mutableState.asStateFlow()
     private val mutableTracks = MutableStateFlow<List<SubtitleTrackInfo>>(emptyList())
@@ -146,8 +153,9 @@ class MpvPlayerController(
 
     override suspend fun open(target: PlaybackTarget, resumeAtMs: Long) = openInternal(target, resumeAtMs)
 
-    internal suspend fun openForHost(host: Any, target: PlaybackTarget, resumeAtMs: Long, paused: Boolean) =
-        openInternal(target, resumeAtMs, host, paused)
+    internal suspend fun openForHost(
+        host: Any, target: PlaybackTarget, resumeAtMs: Long, paused: Boolean, picker: OnlineVideoPicker,
+    ) = openInternal(target, resumeAtMs, host, paused, picker)
 
     // For BT playback Media.title is the selected file's basename, even when streaming over HTTP.
     internal suspend fun torrentFileName(host: Any, target: PlaybackTarget.Torrent): String? = operation {
@@ -159,6 +167,7 @@ class MpvPlayerController(
         resumeAtMs: Long,
         host: Any? = null,
         paused: Boolean = false,
+        picker: OnlineVideoPicker? = null,
     ) = operation {
         require(resumeAtMs >= 0)
         closeMedia(save = true)
@@ -207,6 +216,14 @@ class MpvPlayerController(
                             duration = duration, torrentSizeBytes = file.sizeBytes)
                     }
                 }
+                is PlaybackTarget.Online -> {
+                    // Resolve outside the playback lock so surface changes and closing stay responsive.
+                    onlineOpen = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                        resolveOnline(target, resumeAtMs, picker)
+                    }
+                    onlineOpen?.start()
+                    return@operation
+                }
                 is PlaybackTarget.Local -> {
                     require(target.uri.scheme == "content" || target.uri.scheme == "file")
                     Media(target, MediaInput.Local(target.uri), displayName(target.uri) ?: "本地视频", null, null, resumeAtMs)
@@ -249,6 +266,66 @@ class MpvPlayerController(
             throw cancelled
         } catch (failure: Exception) {
             fail(failure)
+        }
+    }
+
+    private suspend fun resolveOnline(
+        target: PlaybackTarget.Online, resumeAtMs: Long, picker: OnlineVideoPicker?,
+    ) {
+        val request = requireNotNull(kotlinx.coroutines.currentCoroutineContext()[Job])
+        var pending: OnlineHlsTicket? = null
+        try {
+            val (template, hosts) = settings.onlineSource.first()
+            val source = OnlineSource.parse(template, hosts)
+            if (source == null || source.host != target.mediaKey.host) {
+                throw PlaybackFailure("ONLINE_SOURCE", "请在番号结果页设置来源 ${target.mediaKey.host} 后重试")
+            }
+            var position = resumeAtMs
+            val url = source.resolve(
+                sourceNetwork, target.mediaKey,
+                choose = { labels ->
+                    val choice = picker?.select(labels, resumeAtMs)
+                        ?: throw PlaybackFailure("ONLINE_CHOICE", "此页面需要手动选片")
+                    position = choice.positionMs
+                    choice.index
+                },
+                verify = { challenge ->
+                    val config = settings.settings.first()
+                    if (config.proxyMode != ProxyMode.DIRECT || config.dohEnabled) {
+                        throw PlaybackFailure("ONLINE_ROUTE", "验证网页无法使用当前应用代理或 DoH 设置，已停止加载")
+                    }
+                    try {
+                        picker?.verify(challenge) ?: throw IOException()
+                    } catch (_: IOException) {
+                        throw PlaybackFailure("ONLINE_VERIFY", "无法完成网页验证，请检查来源或更新系统 WebView")
+                    }
+                },
+            )
+            val ticket = streams.issueOnlineTicket(sourceNetwork, source.host, url, source.hosts)
+            pending = ticket
+            operation {
+                if (onlineOpen !== request) return@operation
+                val item = Media(target, MediaInput.Http(ticket.url), target.title, onlineCoverValue(target.cover),
+                    null, position, onlineTicket = ticket)
+                media = item
+                pending = null
+                restoreSubtitleSettings(item)
+                lastWrite = 0L
+                startBackend(item)
+                onlineOpen = null
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            operation {
+                if (onlineOpen === request) {
+                    onlineOpen = null
+                    fail(failure as? PlaybackFailure ?: PlaybackFailure("ONLINE_OPEN",
+                        "无法获取点播内容，请检查来源、允许的域名和 HLS 格式"))
+                }
+            }
+        } finally {
+            pending?.close()
         }
     }
 
@@ -946,7 +1023,7 @@ class MpvPlayerController(
     suspend fun onAppBackgrounded() = pauseForBackground()
 
     internal suspend fun pauseForBackground(host: Any? = null) = operation {
-        if (media == null || (host != null && activeHost !== host)) return@operation
+        if ((media == null && onlineOpen == null) || (host != null && activeHost !== host)) return@operation
         DiagnosticLog.i("BtPlayer", "Pausing for background")
         userPaused = true
         try {
@@ -1096,7 +1173,7 @@ class MpvPlayerController(
             if (durationChanged && item.loaded) {
                 item.ticket?.let { streams.updatePlaybackDemand(it.playbackSessionId, seeking, playbackBitrate(item)) }
             }
-            progress.title?.takeIf { item.target !is PlaybackTarget.Torrent }?.let { item.title = it.take(240) }
+            progress.title?.takeIf { item.target is PlaybackTarget.Local }?.let { item.title = it.take(240) }
             val raw = progress.streamPosition
             val size = item.torrentSizeBytes
             // Sample only while actually playing: a paused or ended stream position is not a (byte, time) pair.
@@ -1432,6 +1509,8 @@ class MpvPlayerController(
             is PlaybackTarget.Torrent -> PlaybackHistoryEntity(commonKey, target.file.torrentId, target.file.fileIndex,
                 positionMs = item.position, durationMs = item.duration, title = item.title, coverPath = item.cover,
                 updatedAt = System.currentTimeMillis())
+            is PlaybackTarget.Online -> PlaybackHistoryEntity(commonKey, positionMs = item.position,
+                durationMs = item.duration, title = item.title, coverPath = item.cover, updatedAt = System.currentTimeMillis())
             is PlaybackTarget.Local -> PlaybackHistoryEntity(commonKey, localUri = target.uri.toString(), positionMs = item.position,
                 durationMs = item.duration, title = item.title, coverPath = item.cover, updatedAt = System.currentTimeMillis())
         }
@@ -1458,6 +1537,8 @@ class MpvPlayerController(
     }
 
     private suspend fun closeMedia(save: Boolean) {
+        onlineOpen?.cancel()
+        onlineOpen = null
         val item = media
         try {
             if (save) checkpoint()
@@ -1473,6 +1554,7 @@ class MpvPlayerController(
                 coordinator.reportPlaybackMetrics(t.file, paused = true, continuousPlayableMs = null, blockedOnMissingPiece = false)
             }
             try {
+                item?.onlineTicket?.close()
                 item?.ticket?.let { streams.revokeTicket(it.playbackSessionId) }
                 closeBackend()
             } finally {
@@ -1568,6 +1650,7 @@ class MpvPlayerController(
         var loadedSubtitles: Int = 0,
         val completedPayload: CompletedPayload? = null,
         val torrentSizeBytes: Long? = null,
+        val onlineTicket: OnlineHlsTicket? = null,
     ) {
         val subtitles = SubtitleSession()
         var memory: SubtitleMemory? = null

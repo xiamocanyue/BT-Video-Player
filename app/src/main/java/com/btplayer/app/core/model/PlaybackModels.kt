@@ -14,6 +14,18 @@ sealed interface PlaybackMediaKey {
         override val encoded: String get() = "BT:$torrentId:$fileIndex"
     }
 
+    data class Online(val host: String, val code: String) : PlaybackMediaKey {
+        init {
+            require(host.length <= 253 && host.matches(Regex("[a-z0-9][a-z0-9.-]*[a-z0-9]")))
+            require(validCode(code))
+        }
+        companion object {
+            private val codePattern = Regex("[A-Za-z0-9][A-Za-z0-9._-]{0,95}")
+            fun validCode(code: String) = codePattern.matches(code)
+        }
+        override val encoded: String get() = "ONLINE:$host:$code"
+    }
+
     data class Local(val importId: String) : PlaybackMediaKey {
         init {
             require(importId.isNotBlank())
@@ -31,6 +43,7 @@ sealed interface PlaybackMediaKey {
                         body.substringBefore(':'),
                         body.substringAfter(':', "").toIntOrNull() ?: return null,
                     )
+                    "ONLINE" -> Online(body.substringBefore(':'), body.substringAfter(':', ""))
                     "LOCAL" -> Local(body)
                     else -> return null
                 }
@@ -47,6 +60,12 @@ sealed interface PlaybackTarget {
 
     data class Torrent(val file: TorrentFileRef) : PlaybackTarget {
         override val mediaKey get() = PlaybackMediaKey.Bt(file.torrentId, file.fileIndex)
+    }
+
+    data class Online(
+        override val mediaKey: PlaybackMediaKey.Online, val title: String, val cover: CoverRef? = null,
+    ) : PlaybackTarget {
+        override fun toString() = "PlaybackTarget.Online"
     }
 
     data class Local(val importId: String, val uri: Uri) : PlaybackTarget {

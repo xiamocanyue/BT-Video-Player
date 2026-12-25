@@ -255,6 +255,8 @@ fun BtPlayerRoot(
                     viewModel.mediaRoute(entry.arguments?.getString("key"))
                 }
                 val state by model.state.collectAsState()
+                val online by viewModel.onlineSource.collectAsState(initial = "" to "")
+                val playbackScope = rememberCoroutineScope()
                 MediaDetailScreen(
                     state.detail, model.magnetPager, sourceName, goBack, openActor,
                     onCopy = copyMagnet,
@@ -265,6 +267,16 @@ fun BtPlayerRoot(
                     onSourceError = { error -> handleSourceError(error, model::load) },
                     onBrowse = ::browse,
                     code = state.code,
+                    onlineConfiguration = online,
+                    saveOnlineSource = viewModel::saveOnlineSource,
+                    onPlayOnline = { target ->
+                        playbackScope.launch {
+                            val resume = viewModel.resolveResumePositionMs(target.mediaKey)
+                            if (navController.currentBackStackEntry == entry) {
+                                onOpenPlayer(target, target.title, resume)
+                            }
+                        }
+                    },
                     rawQuery = state.rawQuery,
                     onSearchRelated = { term ->
                         if (navController.currentBackStackEntry == entry && term.isNotBlank() && term.length <= 512) {
