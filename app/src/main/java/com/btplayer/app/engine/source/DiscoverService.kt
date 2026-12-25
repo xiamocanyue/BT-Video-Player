@@ -203,9 +203,9 @@ internal class DiscoverService(
     override suspend fun retryMagnets(detail: MediaDetail, sourceId: String): SourceResult<List<MagnetCandidate>> {
         val code = detail.code?.let(::normalizeWorkCode)
             ?: return SourceResult.Failure(SourceError.Blocked("当前作品没有可识别番号"))
-        val rule = catalog.availableRules().find { it.sourceId == sourceId && it.hasMagnetLookup() }
+        val source = catalog.availableSources().find { it.rule.sourceId == sourceId && it.hasMagnetLookup() }
             ?: return SourceResult.Failure(SourceError.Blocked("磁力源已停用"))
-        return when (val result = magnetsFrom(rule, code, code, MagnetCursor())) {
+        return when (val result = magnetsFrom(source, code, code, MagnetCursor())) {
             is SourceResult.Failure -> result
             is SourceResult.Success -> SourceResult.Success(result.value.items)
         }
@@ -271,18 +271,21 @@ internal class DiscoverService(
             return@flow
         }
         val code = if (literal) null else normalizeWorkCode(query)
-        val rules = catalog.availableRules().filter {
-            it.sourceId != initialSource && (cursors == null || it.sourceId in cursors) &&
-                (it.capabilities().magnetSearch || code != null && it.hasMagnetLookup())
+        val rules = catalog.availableSources().filter { source ->
+            val rule = source.rule
+            // JavBus serves magnets separately. Opening its own media page still needs the lookup.
+            (rule.sourceId != initialSource || source.javBusMagnets) &&
+                (cursors == null || rule.sourceId in cursors) &&
+                (rule.capabilities().magnetSearch || code != null && source.hasMagnetLookup())
         }
         val cacheQuery = if (literal) "literal:$query" else query
-        val key = if (initialSource == null && cursors == null) cacheQuery to cacheSources(rules) else null
+        val key = if (initialSource == null && cursors == null) cacheQuery to cacheSources(rules.map { it.rule }) else null
         val cached = key?.let { synchronized(magnetCache) { magnetCache[it] } }
         if (cached != null && now() - cached.at in 0 until 600_000) {
             emit(cached.page)
             return@flow
         }
-        val original = if (initialSource == null) 0 else 1
+        val original = if (initialSource == null || rules.any { it.rule.sourceId == initialSource }) 0 else 1
         val total = rules.size + original
         val matches = initial.toMutableList()
         val errors = linkedMapOf<String, SourceError>()
@@ -292,7 +295,8 @@ internal class DiscoverService(
         emit(MagnetPage(mergeMagnetCandidates(matches), complete = rules.isEmpty(),
             completedSources = completed, totalSources = total))
         fun cursor(rule: RuleV1) = cursors?.get(rule.sourceId) ?: MagnetCursor()
-        forEachSource(rules, { rule -> magnetsFrom(rule, query, code, cursor(rule)) }) { rule, result, last ->
+        forEachSource(rules, { magnetsFrom(it, query, code, cursor(it.rule)) }) { source, result, last ->
+            val rule = source.rule
             completed++
             when (result) {
                 is SourceResult.Success -> {
@@ -317,10 +321,19 @@ internal class DiscoverService(
     private class SourcePage(val items: List<MagnetCandidate>, val next: MagnetCursor? = null)
 
     private suspend fun magnetsFrom(
-        rule: RuleV1, query: String, code: String?, cursor: MagnetCursor,
+        source: ActiveSource, query: String, code: String?, cursor: MagnetCursor,
     ): SourceResult<SourcePage> {
+        val rule = source.rule
         val result = withTimeoutOrNull(15_000) {
-            if (rule.capabilities().magnetSearch) {
+            if (source.javBusMagnets) {
+                if (code == null || cursor != MagnetCursor()) {
+                    return@withTimeoutOrNull SourceResult.Failure(SourceError.Blocked("仅支持完整番号的首屏查询"))
+                }
+                when (val response = engine.javBusMagnets(network, mirrors, rule, code)) {
+                    is SourceResult.Failure -> response
+                    is SourceResult.Success -> SourceResult.Success(SourcePage(response.value))
+                }
+            } else if (rule.capabilities().magnetSearch) {
                 val variants = if (code == null) listOf(query) else workCodeQueries(code)
                 if (cursor.page < 1 || cursor.variant !in variants.indices) {
                     return@withTimeoutOrNull SourceResult.Failure(SourceError.Blocked("分页参数无效"))
@@ -355,7 +368,9 @@ internal class DiscoverService(
         return result
     }
 
-    private fun RuleV1.hasMagnetLookup() = capabilities().let { it.magnetSearch || (it.search && it.detail && it.magnets) }
+    private fun ActiveSource.hasMagnetLookup() = javBusMagnets || rule.capabilities().let {
+        it.magnetSearch || (it.search && it.detail && it.magnets)
+    }
 
     override suspend fun continueWithBrowserHtml(request: BrowserRequest, html: String): SourceResult<BrowserContinuation> {
         val pending = synchronized(challenges) { challenges[request.requestId] }
@@ -428,12 +443,12 @@ internal class DiscoverService(
     private class PendingList(val request: BrowserRequest, val rule: RuleV1, val endpoint: String)
 }
 
-internal suspend fun <T> forEachSource(
-    rules: List<RuleV1>,
-    request: suspend (RuleV1) -> T,
-    result: suspend (RuleV1, T, Boolean) -> Unit,
+internal suspend fun <S, T> forEachSource(
+    rules: List<S>,
+    request: suspend (S) -> T,
+    result: suspend (S, T, Boolean) -> Unit,
 ) = coroutineScope {
-    val responses = Channel<Pair<RuleV1, T>>(Channel.BUFFERED)
+    val responses = Channel<Pair<S, T>>(Channel.BUFFERED)
     for (rule in rules) launch { responses.send(rule to request(rule)) }
     repeat(rules.size) { index ->
         val (rule, value) = responses.receive()

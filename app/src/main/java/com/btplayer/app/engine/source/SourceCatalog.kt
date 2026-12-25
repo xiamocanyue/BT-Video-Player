@@ -47,6 +47,10 @@ private fun List<SourceRuleEntity>.inSearchOrder() = sortedBy { row ->
     }
 }
 
+internal class ActiveSource(val rule: RuleV1, val origin: SourceOriginKind) {
+    val javBusMagnets get() = usesJavBusMagnets(rule.sourceId, origin)
+}
+
 internal class SourceCatalog(
     private val repository: SourceRuleRepository,
     private val network: NetworkStack,
@@ -96,7 +100,8 @@ internal class SourceCatalog(
                 rule = SourceRuleSummary(row.sourceId, row.enabled, origin, row.activeRevision,
                     row.rollbackRevision.takeIf { origin == SourceOriginKind.SUBSCRIPTION }, row.updatedAt),
                 name = rule.name,
-                capabilities = rule.capabilities(),
+                capabilities = if (usesJavBusMagnets(row.sourceId, origin)) rule.capabilities().copy(magnets = true)
+                    else rule.capabilities(),
                 currentMirror = mirror,
                 mirrorDegraded = mirrors?.degraded(rule, states) == true,
                 lastError = failure,
@@ -252,9 +257,13 @@ internal class SourceCatalog(
         checkRule(repository.setEnabled(sourceId, enabled, now()), "源规则不存在")
     }
 
-    internal suspend fun availableRules(): List<RuleV1> {
+    internal suspend fun availableRules(): List<RuleV1> = availableSources().map { it.rule }
+
+    internal suspend fun availableSources(): List<ActiveSource> {
         ensureInitialized()
-        return repository.all().inSearchOrder().filter { it.enabled }.mapNotNull { decodeStoredRule(it.activeRuleJson) }
+        return repository.all().inSearchOrder().filter { it.enabled }.mapNotNull { row ->
+            decodeStoredRule(row.activeRuleJson)?.let { ActiveSource(it, row.originKind) }
+        }
     }
 
     private fun decodeStoredRule(json: String): RuleV1? = try {

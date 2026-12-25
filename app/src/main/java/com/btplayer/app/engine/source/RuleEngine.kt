@@ -357,7 +357,7 @@ private fun String?.asBoolean(): Boolean? = when (this?.lowercase()) {
     else -> null
 }
 
-private fun magnetHash(uri: String): String? {
+internal fun magnetHash(uri: String): String? {
     val normalized = shortMagnet(uri) ?: return null
     val v1 = normalized.substringAfter("xt=urn:btih:", "").substringBefore('&').takeIf { it.length == 40 }
     val hash = v1 ?: normalized.substringAfter("xt=urn:btmh:1220", "").takeIf { it.length == 64 }
@@ -374,7 +374,7 @@ private fun magnetFromHash(value: String): String? {
 
 private val sizeFormat = Regex("""([0-9]+(?:\.[0-9]+)?)\s*(B|[KMGT]I?B)?""", RegexOption.IGNORE_CASE)
 
-private fun parseMagnetSize(value: String?): Long? {
+internal fun parseMagnetSize(value: String?): Long? {
     if (value == null || value.length > 40) return null
     val parts = sizeFormat.matchEntire(value.replace(",", ""))?.groupValues ?: return null
     val unit = parts[2].uppercase()
