@@ -149,6 +149,14 @@ internal fun boundaryPayloadLength(root: File, layout: TorrentFileLayout): Long 
     0L
 }
 
+/** Only subtitles deferred by resumeStorageFiles depend entirely on restored slots. */
+internal inline fun unavailableRestoredSubtitles(
+    selected: Set<Int>, storage: Set<Int>, available: (Int) -> Boolean,
+): Set<Int> {
+    if (selected.size == storage.size) return emptySet()
+    return selected.filterTo(mutableSetOf()) { it !in storage && !available(it) }
+}
+
 /** Fill only the requested file's intersection with the piece, at the usual piece-relative offset. */
 internal fun readFileBoundary(root: File, file: NativeFile, pieceStart: Long, destination: ByteArray) {
     val start = maxOf(pieceStart, file.offset)

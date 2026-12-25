@@ -6,10 +6,12 @@ internal class FilePrioritySelection(
     private val playing: Set<Int>,
     downloading: Boolean,
     cover: Int?,
+    unavailableSubtitles: Set<Int> = emptySet(),
 ) {
-    val wanted = if (downloading) selected + playing + listOfNotNull(cover) else emptySet()
-    // A paused download still needs backing files for the active playback window.
-    val storage = if (downloading) wanted else playing
+    // Keep the saved selection intact. Native promotion would export missing .parts data.
+    private val requested = if (downloading) selected + playing + listOfNotNull(cover) else playing
+    val storage = if (unavailableSubtitles.isEmpty()) requested else requested - unavailableSubtitles
+    val wanted = if (downloading) storage else emptySet()
 
     enum class Change { NONE, PIECES, FILES_AND_PIECES }
 

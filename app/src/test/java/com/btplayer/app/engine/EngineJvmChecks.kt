@@ -342,6 +342,7 @@ object EngineJvmChecks {
             SharedFilePieceTest()::pausedSnapshotUsesOnlyAvailableBytesAtVerifiedBoundaries,
             SharedFilePieceTest()::pausedSnapshotProbesOnlySelectedFilesSharingVerifiedPieces,
             SharedFilePieceTest()::pausedPlaybackPinsSubtitlesWithoutChangingTheirStorage,
+            SharedFilePieceTest()::resumingSkipsOnlyThePinnedSubtitleWithIncompletePartData,
             SharedFilePieceTest()::resumeStillChecksStandaloneAndPartiallyBackedFiles,
             SharedFilePieceTest()::restoredSlotsIncludeAllIgnoredRangesButNotPadding,
             SharedFilePieceTest()::restoredSubtitleRequiresItsLastByteAtTheMappedSlot,

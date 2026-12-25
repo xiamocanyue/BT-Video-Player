@@ -522,11 +522,13 @@ class TorrentCoordinator internal constructor(
         task?.let { refreshFileProgress(it) }
         repo.files(torrentId).filterNot { it.isPadding }.map { row ->
             val file = row.layout()
-            val verified = task?.verifiedBytes(file) ?: 0L
-            val complete = task?.fileProgress?.getOrNull(file.fileIndex) != null && verified == file.sizeBytes
+            // The native have-bit covers the video too. It cannot attest to a lost subtitle slot.
+            val available = task?.takeUnless { file.fileIndex in it.unavailableSubtitles }
+            val verified = available?.verifiedBytes(file) ?: 0L
+            val complete = available?.fileProgress?.getOrNull(file.fileIndex) != null && verified == file.sizeBytes
             TorrentFileProgressItem(
                 file.fileIndex, file.relativePath, file.sizeBytes, file.isPadding, row.selectedForDownload,
-                task?.downloadedBytes(file) ?: 0L, task?.let { readablePayload(it, file, verified) }, complete,
+                available?.downloadedBytes(file) ?: 0L, available?.let { readablePayload(it, file, verified) }, complete,
             )
         }
     }
@@ -1381,6 +1383,7 @@ class TorrentCoordinator internal constructor(
         }
 
     private suspend fun restoredPartsAvailable(task: Task, file: NativeFile): Boolean {
+        if (file.layout.fileIndex in task.unavailableSubtitles) return false
         val restored = task.restoredBoundaries
         if (restored.isEmpty() || file.layout.sizeBytes == 0L) return true
         val first = pieceAt(task, file, 0)
@@ -1752,6 +1755,11 @@ class TorrentCoordinator internal constructor(
         task.restoredBoundaries = boundaries
         if (peers.isNotEmpty()) task.resumePeers = ResumePeerSample(peers, requireNotNull(snapshot).peerSampleMs)
         installLayout(task, info, layout, selected)
+        // Playback may already have pinned these subtitles before a paused snapshot.
+        // Check them while the handle is still paused, before RUN can export a short slot.
+        task.unavailableSubtitles = unavailableRestoredSubtitles(selected, storageFiles) {
+            restoredPartsAvailable(task, layout[it])
+        }
         refreshFileProgress(task, trackCompletions = false)
         if (resume?.hasResumePieces() == true) task.snapshotSavedBytes = task.fileProgress.sum()
         storageBlocks.remove(id)
@@ -2331,7 +2339,9 @@ class TorrentCoordinator internal constructor(
             it.playback && it.ref.generation == task.generation && it.ref.lifetime.isActive
         }.mapTo(mutableSetOf()) { it.ref.file.fileIndex }
         val coverFile = automaticCoverFile(task)
-        val selection = FilePrioritySelection(task.selected, playing, downloading, coverFile?.fileIndex)
+        val selection = FilePrioritySelection(
+            task.selected, playing, downloading, coverFile?.fileIndex, task.unavailableSubtitles,
+        )
         val change = selection.changeFrom(task.fileSelection, force)
         if (change == FilePrioritySelection.Change.NONE) return
         // V7-34: same-stem subtitles pinned for playback and the automatic cover image must not be capped below playback pieces.
@@ -3600,6 +3610,7 @@ class TorrentCoordinator internal constructor(
         val nativeId = handle.swig().id()
         var files = emptyList<NativeFile>()
         var restoredBoundaries = emptyMap<Int, RestoredBoundary>()
+        var unavailableSubtitles = emptySet<Int>()
         var images = emptyList<TorrentFileLayout>()
         var coverJob: Job? = null
         var coverCacheChecked = false
