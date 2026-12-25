@@ -22,7 +22,9 @@ import com.btplayer.app.engine.source.SubtitleServiceTest
 import com.btplayer.app.engine.source.SubtitleCancellationTest
 import com.btplayer.app.engine.source.SubtitleLibraryTest
 import com.btplayer.app.ui.AggregateSearchTest
+import com.btplayer.app.ui.player.chineseSubtitleAliasesRequireWholeLanguageFields
 import com.btplayer.app.ui.player.chineseSubtitleFiltersPreserveUnspecifiedResults
+import com.btplayer.app.ui.player.chineseSubtitleNamesShareFiltersWithLanguageCodes
 import com.btplayer.app.ui.player.compactChineseSubtitleTagsStayInFilters
 import com.btplayer.app.ui.player.subtitleLabelsRespectScriptBeforeRegion
 import com.btplayer.app.ui.BrowserLinksTest
@@ -348,6 +350,8 @@ object EngineJvmChecks {
             ::subtitleLabelsRespectScriptBeforeRegion,
             ::chineseSubtitleFiltersPreserveUnspecifiedResults,
             ::compactChineseSubtitleTagsStayInFilters,
+            ::chineseSubtitleNamesShareFiltersWithLanguageCodes,
+            ::chineseSubtitleAliasesRequireWholeLanguageFields,
             BrowserLinksTest()::snifferRecognizesMagnetPathsWithoutChangingNavigation,
             BrowserLinksTest()::snifferRequiresExactHashFieldsAndNormalizesDuplicates,
             BrowserLinksTest()::snifferUsesLocalTitleAndOneUnambiguousSize,

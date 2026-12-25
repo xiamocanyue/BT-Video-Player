@@ -92,12 +92,17 @@ internal fun subtitleRetryKeywords(keyword: String): List<String> {
 }
 
 private val chineseLabels = setOf("中文", "简体中文", "繁体中文")
-private val compactChineseTag = Regex("""^(zh|zho|chi)(cn|sg|tw|hk|mo|hans|hant)$""", RegexOption.IGNORE_CASE)
+private val chineseTagAlias = Regex("""^(zh|zho|chi)[.．]?(cn|sg|tw|hk|mo|hans|hant)$""", RegexOption.IGNORE_CASE)
 
 internal fun subtitleLanguage(code: String?): String {
     val tag = code?.trim()?.takeIf { it.isNotEmpty() }?.replace('_', '-') ?: return "未知语言"
-    // Expand only whole subtitle aliases such as zhCN or zhHant before parsing the locale.
-    val locale = Locale.forLanguageTag(compactChineseTag.replace(tag.take(32), "$1-$2"))
+    // Subscription rules may supply display names instead of language codes. Match whole fields only.
+    when (tag.lowercase().replace('簡', '简').replace('體', '体')) {
+        "简", "简中", "简体", "简体中文", "中文简体", "中文(简体)", "中文（简体）" -> return "简体中文"
+        "繁", "繁中", "繁体", "繁体中文", "中文繁体", "中文(繁体)", "中文（繁体）" -> return "繁体中文"
+        "中文", "chinese" -> return "中文"
+    }
+    val locale = Locale.forLanguageTag(chineseTagAlias.replace(tag.take(32), "$1-$2"))
     return when (locale.language) {
         "chs", "zhs" -> "简体中文"
         "cht", "zht" -> "繁体中文"
