@@ -115,6 +115,7 @@ internal class MpvBackend private constructor(
     private val isHttp: Boolean,
     private var position: Long,
     private val subtitleWindow: Int?,
+    private val videoOutput: VideoOutputTrace,
 ) : PlaybackBackend {
     private var loaded = false
     private var seekingBeforeLoad = position
@@ -198,6 +199,11 @@ internal class MpvBackend private constructor(
                     seekInProgress = false
                     replacement = null
                 }
+            }
+        }
+        if (loaded && !failed && !ended && !videoOutput.frameObserved) {
+            videoOutput.pollMpv(SystemClock.elapsedRealtime()) { bridge.get(handle, it) }?.let {
+                DiagnosticLog.i("BtMpv", "First video frame observed $it")
             }
         }
         if (loaded) optionState.takeLog(SystemClock.elapsedRealtime())?.let { options ->
@@ -465,7 +471,7 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun close() = withContext(Dispatchers.IO) {
-        DiagnosticLog.i("BtMpv", "Closing backend; provider descriptor owned=${descriptor != null}")
+        DiagnosticLog.i("BtMpv", "Closing backend; provider descriptor owned=${descriptor != null} frameObserved=${videoOutput.frameObserved}")
         try { bridge.close(handle) } finally { descriptor?.close() }
     }
 
@@ -491,11 +497,13 @@ internal class MpvBackend private constructor(
             surface: Surface,
             hardware: Boolean,
             position: Long,
+            videoOutput: VideoOutputTrace,
         ): MpvBackend = withContext(Dispatchers.IO) {
             var descriptor: ParcelFileDescriptor? = null
             DiagnosticLog.i("BtMpv", "Opening backend hwCopy=$hardware local=${input !is MediaInput.Http}")
             val handle = bridge.create(context.applicationContext, surface, hardware)
             try {
+                DiagnosticLog.i("BtMpv", "wid attached ${videoOutput.stamp(SystemClock.elapsedRealtime())}")
                 val path = when (input) {
                     is MediaInput.Local -> {
                         descriptor = context.contentResolver.openFileDescriptor(input.uri, "r")
@@ -515,7 +523,7 @@ internal class MpvBackend private constructor(
                 // The Matroska demuxer reads this at open. Only indexed, overlapping cues
                 // qualify for the longer preroll. Unsupported options must not block playback.
                 if (window != null) bridge.set(handle, "demuxer-mkv-subtitle-preroll-secs-index", window.toString())
-                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position, window)
+                val backend = MpvBackend(bridge, handle, descriptor, input is MediaInput.Http, position, window, videoOutput)
                 if (input is MediaInput.Http && path.startsWith("http://127.0.0.1:") &&
                     Uri.parse(path).path?.startsWith("/bt/") == true
                 ) {
@@ -593,6 +601,7 @@ internal class PlatformPlaybackBackend private constructor(
     attributes: AudioAttributes,
     resumeAtMs: Long,
     onVideoAspect: (Float) -> Unit,
+    private val videoOutput: VideoOutputTrace,
     private val onSubtitle: (String?) -> Unit,
 ) : PlaybackBackend {
     private val player = MediaPlayer()
@@ -619,9 +628,10 @@ internal class PlatformPlaybackBackend private constructor(
 
         suspend fun open(
             context: Context, input: MediaInput, surface: Surface, attributes: AudioAttributes,
-            resumeAtMs: Long, onVideoAspect: (Float) -> Unit, onSubtitle: (String?) -> Unit,
+            resumeAtMs: Long, videoOutput: VideoOutputTrace,
+            onVideoAspect: (Float) -> Unit, onSubtitle: (String?) -> Unit,
         ) = withContext(worker) {
-            PlatformPlaybackBackend(context, input, surface, attributes, resumeAtMs, onVideoAspect, onSubtitle)
+            PlatformPlaybackBackend(context, input, surface, attributes, resumeAtMs, onVideoAspect, videoOutput, onSubtitle)
         }
     }
 
@@ -630,6 +640,7 @@ internal class PlatformPlaybackBackend private constructor(
             DiagnosticLog.i("BtPlatformPlayer", "Preparing MediaPlayer local=${input !is MediaInput.Http}")
             player.setAudioAttributes(attributes)
             player.setSurface(surface)
+            DiagnosticLog.i("BtPlatformPlayer", "Surface bound ${videoOutput.stamp(SystemClock.elapsedRealtime())}")
             // MediaPlayer scales to the entire Surface. Let the host fit that Surface
             // to the display dimensions reported by the decoder, including rotation.
             fun reportSize(width: Int, height: Int) {
@@ -659,6 +670,12 @@ internal class PlatformPlaybackBackend private constructor(
             }
             player.setOnInfoListener { _, what, _ ->
                 when (what) {
+                    MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                        if (!released) videoOutput.firstFrame(SystemClock.elapsedRealtime())?.let {
+                            DiagnosticLog.i("BtPlatformPlayer", "First video frame submitted $it")
+                        }
+                        true
+                    }
                     MediaPlayer.MEDIA_INFO_BUFFERING_START -> { buffering = true; true }
                     MediaPlayer.MEDIA_INFO_BUFFERING_END -> { buffering = false; refreshSrt(); true }
                     MediaPlayer.MEDIA_INFO_METADATA_UPDATE -> { trackCache = null; true }
@@ -811,7 +828,7 @@ internal class PlatformPlaybackBackend private constructor(
     private fun release() {
         released = true
         handler.removeCallbacks(subtitleTick)
-        DiagnosticLog.i("BtPlatformPlayer", "Releasing MediaPlayer")
+        DiagnosticLog.i("BtPlatformPlayer", "Releasing MediaPlayer frameObserved=${videoOutput.frameObserved}")
         player.release()
     }
 }

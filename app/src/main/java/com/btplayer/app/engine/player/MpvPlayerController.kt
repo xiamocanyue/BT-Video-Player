@@ -1114,10 +1114,13 @@ class MpvPlayerController internal constructor(
         if (!userPaused) requestFocus()
         val native = NativeMpvBridge.load()
         val mode = item.preferredMode
+        val videoOutput = VideoOutputTrace(surfaceGeneration, SystemClock.elapsedRealtime())
         if (native != null && mode != PlaybackEngine.ANDROID_MEDIA_PLAYER) {
             try {
                 withContext(NonCancellable) {
-                    backend = MpvBackend.open(app, native, item.input, window, mode != PlaybackEngine.LIBMPV_SOFTWARE, item.position)
+                    backend = MpvBackend.open(
+                        app, native, item.input, window, mode != PlaybackEngine.LIBMPV_SOFTWARE, item.position, videoOutput,
+                    )
                 }
                 mutableEngine.value = mode
             } catch (cancelled: CancellationException) {
@@ -1131,7 +1134,7 @@ class MpvPlayerController internal constructor(
                 return
             }
         } else {
-            startPlatform(item, window)
+            startPlatform(item, window, videoOutput)
         }
         item.loaded = false
         item.subtitleReady.value = false
@@ -1188,11 +1191,11 @@ class MpvPlayerController internal constructor(
 
     private fun streamUnsupported() = PlaybackFailure("BT_PLAYER", "当前播放器无法边下边播，请下载完成后重试")
 
-    private suspend fun startPlatform(item: Media, window: Surface) {
+    private suspend fun startPlatform(item: Media, window: Surface, videoOutput: VideoOutputTrace) {
         if (item.ticket != null) throw streamUnsupported()
         withContext(NonCancellable) {
             backend = PlatformPlaybackBackend.open(
-                app, item.input, window, audioAttributes, item.position,
+                app, item.input, window, audioAttributes, item.position, videoOutput,
                 onVideoAspect = { mutablePlatformVideoAspect.value = it },
                 onSubtitle = { mutableSubtitleText.value = it?.let(::plainSubtitleText) },
             )
