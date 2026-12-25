@@ -9,7 +9,8 @@ import androidx.compose.runtime.LaunchedEffect
 import com.btplayer.app.ui.search.MagnetPager
 import com.btplayer.app.engine.source.FakeSourceServices
 import com.btplayer.app.ui.detail.MediaDetailScreen
-import com.btplayer.app.ui.search.ActorWorksScreen
+import com.btplayer.app.ui.detail.WorksLookup
+import com.btplayer.app.ui.search.WorksScreen
 import com.btplayer.app.ui.search.DiscoverPageState
 import com.btplayer.app.ui.search.SearchRankScreen
 import com.btplayer.app.ui.source.SourceLicensesScreen
@@ -58,8 +59,8 @@ private fun ActorWorksPreview() {
     val fake = remember { FakeSourceServices() }
     val feed = fake.previewFeed()
     BtPlayerTheme {
-        ActorWorksScreen(
-            actor = feed.actors.first(), page = DiscoverPageState(items = feed.items),
+        WorksScreen(
+            lookup = WorksLookup.Actor(feed.actors.first()), page = DiscoverPageState(items = feed.items),
             sourceName = fake::nameForPreview, onBack = {}, onRefresh = {}, onLoadMore = {},
             onOpenItem = {}, onSourceError = {},
         )

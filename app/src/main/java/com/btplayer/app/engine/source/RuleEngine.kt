@@ -18,6 +18,8 @@ import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
 
+internal val collectionKeyPattern = Regex("[a-zA-Z0-9_-]{1,64}")
+
 internal class RuleListExtraction(
     val feed: FeedPage,
     val magnets: List<MagnetCandidate> = emptyList(),
@@ -175,15 +177,38 @@ internal class RuleEngine(
         val magnets = detail.magnets?.let { list ->
             documents[list.from]?.let { doc -> select(doc.root, list.item).mapNotNull { magnet(rule, list, it) } }
         }.orEmpty()
+        // Read the label and the link from the same match. Missing links must not shift later tags.
+        val collections = mutableListOf<WorkCollection>()
+        fun metadata(selector: RuleSelector?, kind: CollectionKind): List<String> {
+            if (selector == null || "collectionWorks" !in rule.endpoints || selector.attr != null ||
+                selector.regex != null || selector.json != null) return detailValues(selector)
+            val doc = documents[selector.from] ?: return emptyList()
+            val names = linkedSetOf<String>()
+            for (match in select(doc.root, selector)) {
+                val element = (match as? RuleNode.Html)?.node ?: continue
+                val name = element.text().trim()
+                if (name.isEmpty() || !names.add(name)) continue
+                val href = element.attr("href").trim()
+                val target = resourceUrl(rule, doc.url, href, sameSource = true)
+                if (target != null && sameOrigin(doc.url, target) && target.query == null && target.fragment == null &&
+                    (href == target.encodedPath || href == target.toString()) && target.encodedPath.startsWith("/${kind.path}/")) {
+                    val key = target.encodedPath.removePrefix("/${kind.path}/").removeSuffix("/")
+                    if (collectionKeyPattern.matches(key)) collections += WorkCollection(rule.sourceId, kind, key, name)
+                }
+                if (kind != CollectionKind.GENRE || !selector.all || names.size == 50) break
+            }
+            return names.toList()
+        }
         MediaDetail(rule.sourceId, mediaId, title, detailValue(detail.code), cover, detailValue(detail.date),
             actorNames = (detailValues(detail.actorNames) + actors.map { it.name }).distinct(),
             magnets = magnets, actors = actors,
-            studio = detailValue(detail.studio),
-            label = detailValue(detail.label),
-            series = detailValue(detail.series),
+            studio = metadata(detail.studio, CollectionKind.STUDIO).firstOrNull(),
+            label = metadata(detail.label, CollectionKind.LABEL).firstOrNull(),
+            series = metadata(detail.series, CollectionKind.SERIES).firstOrNull(),
             durationMinutes = detailValue(detail.durationMinutes)?.toIntOrNull()?.takeIf { it > 0 },
-            tags = detailValues(detail.tags).distinct().take(50),
+            tags = metadata(detail.tags, CollectionKind.GENRE).distinct().take(50),
             sampleImages = samples,
+            collections = collections,
         )
     }
 

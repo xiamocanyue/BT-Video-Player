@@ -12,6 +12,7 @@ import com.btplayer.app.core.model.PlaybackTarget
 import com.btplayer.app.domain.DetailResult
 import com.btplayer.app.domain.MediaDetail
 import com.btplayer.app.domain.SourceError
+import com.btplayer.app.domain.WorkCollection
 import com.btplayer.app.ui.browser.SearchSiteTemplate
 import com.btplayer.app.ui.components.*
 import com.btplayer.app.ui.theme.LocalBtPalette
@@ -33,6 +34,7 @@ internal fun MediaDetailScreen(
     code: String? = null,
     rawQuery: String? = null,
     onSearchRelated: (String) -> Unit,
+    onOpenCollection: (WorkCollection) -> Unit = {},
     onSearchLiteral: ((String) -> Unit)? = null,
     onlineConfiguration: Pair<String, String> = "" to "",
     saveOnlineSource: suspend (String, String) -> Unit = { _, _ -> },
@@ -86,7 +88,7 @@ internal fun MediaDetailScreen(
                 is DetailResult.Failed -> item {
                     SourceErrorRow(null, result.error) { onSourceError(result.error) }
                 }
-                is DetailResult.Success -> item { MediaHeader(result.media, sourceName, onOpenActor, onSearchRelated) }
+                is DetailResult.Success -> item { MediaHeader(result.media, sourceName, onOpenActor, onSearchRelated, onOpenCollection) }
             }
             val work = (code ?: media?.code)?.takeIf { PlaybackMediaKey.Online.validCode(it) }
             if (work != null) item(key = "online-$work") {
@@ -105,6 +107,7 @@ private fun MediaHeader(
     sourceName: (String) -> String,
     onOpenActor: (ActorCandidate) -> Unit,
     onSearchRelated: (String) -> Unit,
+    onOpenCollection: (WorkCollection) -> Unit,
 ) {
     BtSectionCard {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -130,7 +133,7 @@ private fun MediaHeader(
                 }
             }
         }
-        WorkMetadata(detail, onSearchRelated)
+        WorkMetadata(detail, onSearchRelated, onOpenCollection)
     }
 }
 

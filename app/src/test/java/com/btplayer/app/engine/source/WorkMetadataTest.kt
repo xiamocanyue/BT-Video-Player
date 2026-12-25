@@ -1,6 +1,9 @@
 package com.btplayer.app.engine.source
 
+import com.btplayer.app.domain.CollectionKind
 import com.btplayer.app.domain.SourceResult
+import com.btplayer.app.domain.WorkCollection
+import com.btplayer.app.ui.detail.WorksLookup
 import com.btplayer.app.engine.assertEquals
 import java.io.File
 import kotlinx.coroutines.flow.last
@@ -62,6 +65,72 @@ class WorkMetadataTest {
         assertEquals(first, mergeWorkProfile(first, later.copy(code = null)))
         val invalid = primary.readText().replace("\"attr\": \"href\", \"all\": true", "\"from\": \"missing\"")
         check(runCatching { RuleCodec.decode(invalid.encodeToByteArray()) }.exceptionOrNull() is RuleInvalid)
+    }
+
+    fun collectionLinksStayWithTheirOwnLabelsAndSource() {
+        val html = """
+            <div class="info">
+              <a href="/studio/A-2">Same</a>
+              <a href="https://www.javbus.com/label/X_3/">Same</a>
+              <a href="/series/abc">Series</a>
+              <a href="/genre/0"></a>
+              <a href="https://other.example/genre/1">External</a>
+              <a href="/genre/2/3">Extra path</a>
+              <a href="/genre/4?x=5">Query</a>
+              <a href="/genre/6%2F7">Encoded</a>
+              <a href="/genre/8"> Same </a><a href="/genre/9">Same</a>
+              <a href="/genre/a">Last</a>
+            </div>
+        """.trimIndent()
+        val detail = parse(primary, heading + html)
+        assertEquals(listOf("External", "Extra path", "Query", "Encoded", "Same", "Last"), detail.tags)
+        assertEquals(listOf(
+            WorkCollection(detail.sourceId, CollectionKind.STUDIO, "A-2", "Same"),
+            WorkCollection(detail.sourceId, CollectionKind.LABEL, "X_3", "Same"),
+            WorkCollection(detail.sourceId, CollectionKind.SERIES, "abc", "Series"),
+            WorkCollection(detail.sourceId, CollectionKind.GENRE, "8", "Same"),
+            WorkCollection(detail.sourceId, CollectionKind.GENRE, "a", "Last"),
+        ), detail.collections)
+        val other = parse(primary, heading).copy(sourceId = "other/source", studio = "Same", tags = listOf("Last"))
+        val merged = mergeWorkProfile(other, detail)
+        assertEquals(detail.collections.slice(1..2), merged.collections)
+        val many = (1..60).joinToString("") { """<a href="/genre/$it">T$it</a>""" }
+        val bounded = parse(primary, heading + """<div class="info">$many</div>""")
+        assertEquals(50, bounded.tags.size)
+        assertEquals(bounded.tags, bounded.collections.map { it.name })
+    }
+
+    fun collectionPagesUseOnlyTheChosenSourceAndPath() = runBlocking {
+        val paths = mutableListOf<String>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            assertEquals("www.javbus.com", request.url.host)
+            paths += request.url.encodedPath
+            val next = if (paths.size == 1) """<a id="next" href="/genre/G/2">Next</a>""" else ""
+            val html = """<a class="movie-box" href="/ABC-123"><img title="Demo"></a>$next"""
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200)
+                .message("fixture").body(html.toResponseBody()).build()
+        }.build()
+        val detail = parse(primary, heading + """
+            <div class="info"><a href="/genre/G">ABC-123</a><a href="/studio/S">Studio</a>
+            <a href="/label/L">Label</a><a href="/series/Z">Series</a></div>
+        """.trimIndent())
+        val genre = detail.collections.single { it.kind == CollectionKind.GENRE }
+        withMediaCatalog(client, listOf(primary, fallback)) { api, catalog ->
+            val lookup = WorksLookup.Collection(genre)
+            val first = lookup.page(api, 1).last()
+            check(first.hasMore && first.interpretedCode == null)
+            assertEquals("Demo", first.items.single().title)
+            check(!lookup.page(api, 2).last().hasMore)
+            for (link in detail.collections - genre) {
+                assertEquals("Demo", api.collectionWorks(link, 1).last().items.single().title)
+            }
+            check(api.collectionWorks(genre.copy(key = "../other"), 1).last().items.isEmpty())
+            check(api.collectionWorks(genre, 0).last().items.isEmpty())
+            check(catalog.setEnabled(detail.sourceId, false) is SourceResult.Success)
+            check(lookup.page(api, 1).last().items.isEmpty())
+            assertEquals(listOf("/genre/G/1", "/genre/G/2", "/studio/S/1", "/label/L/1", "/series/Z/1"), paths)
+        }
     }
 
     fun relatedNamesBypassCodeRecognition() = runBlocking {

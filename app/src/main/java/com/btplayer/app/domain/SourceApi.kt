@@ -44,6 +44,7 @@ interface DiscoverApi {
     /** A metadata link is a keyword even when its text resembles a work code. */
     fun searchRelated(query: String, page: Int): Flow<FeedPage> = search(query, page)
     fun actorWorks(sourceId: String, actorKey: String, page: Int): Flow<FeedPage>
+    fun collectionWorks(collection: WorkCollection, page: Int): Flow<FeedPage> = flowOf(FeedPage(emptyList()))
     suspend fun detail(sourceId: String, stableMediaId: String): DetailResult
     fun profileFor(code: String): Flow<ProfileResult> = flowOf(ProfileResult.Missing)
     /** Emits the detail's magnets first, then cumulative snapshots through completion. */
@@ -222,6 +223,12 @@ sealed interface DetailResult {
     }
 }
 
+enum class CollectionKind(val path: String) {
+    STUDIO("studio"), LABEL("label"), SERIES("series"), GENRE("genre"),
+}
+
+data class WorkCollection(val sourceId: String, val kind: CollectionKind, val key: String, val name: String)
+
 data class MediaDetail(
     val sourceId: String,
     val stableMediaId: String,
@@ -238,6 +245,7 @@ data class MediaDetail(
     val durationMinutes: Int? = null,
     val tags: List<String> = emptyList(),
     val sampleImages: List<CoverRef> = emptyList(),
+    val collections: List<WorkCollection> = emptyList(),
 )
 
 data class MagnetCandidate(

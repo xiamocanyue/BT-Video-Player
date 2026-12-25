@@ -107,11 +107,24 @@ internal class DiscoverService(
     override fun actorWorks(sourceId: String, actorKey: String, page: Int): Flow<FeedPage> = flow {
         val rule = catalog.availableRules().find { it.sourceId == sourceId && it.capabilities().actorWorks }
         val result = rule?.let { queryList(it, "actorWorks", mapOf("actorKey" to actorKey, "page" to page.toString()), BrowserPurpose.ACTOR) }
-        emit(when (result) {
-            is SourceResult.Success -> result.value.feed.copy(items = mergeDiscoverItems(result.value.feed.items))
-            is SourceResult.Failure -> FeedPage(emptyList(), errors = mapOf(sourceId to result.error))
-            null -> FeedPage(emptyList())
-        })
+        emit(worksPage(sourceId, result))
+    }
+
+    override fun collectionWorks(collection: WorkCollection, page: Int): Flow<FeedPage> = flow {
+        val rule = catalog.availableRules().find {
+            it.sourceId == collection.sourceId && "collectionWorks" in it.endpoints
+        }
+        val result = if (rule == null || page < 1 || !collectionKeyPattern.matches(collection.key)) null else
+            queryList(rule, "collectionWorks", mapOf(
+                "collectionKind" to collection.kind.path, "collectionKey" to collection.key, "page" to page.toString(),
+            ))
+        emit(worksPage(collection.sourceId, result))
+    }
+
+    private fun worksPage(sourceId: String, result: SourceResult<RuleListExtraction>?) = when (result) {
+        is SourceResult.Success -> result.value.feed.copy(items = mergeDiscoverItems(result.value.feed.items))
+        is SourceResult.Failure -> FeedPage(emptyList(), errors = mapOf(sourceId to result.error))
+        null -> FeedPage(emptyList())
     }
 
     override suspend fun detail(sourceId: String, stableMediaId: String): DetailResult {
