@@ -10,12 +10,17 @@
 
 ---
 
-## 当前远端在途 PR（截至 2026-12-23，开发前请先核查避免撞车）
+## 2026-12-25 合包状态（PR #111–#141 全部已合入本地 `main`，待推送远端与真机验收）
 
-- **PR #111**（`fix/webvtt-whitespace-separators`）：修复 WebVTT 分隔行含空格时显示时间码和跳转漏句
-- **PR #112**（`feat/online-hls-loopback`）：`R-STREAM-01` 为在线播放接入受控 HLS 点播与本机分片服务
-- **PR #113**（`feat/online-playback-resume`）：`R-STREAM-01` 按番号在线播放并从观看历史重新取流续播
-- **PR #114**（`feat/online-video-selection`）：`R-STREAM-01` 在线播放页有多个视频时支持手动选片与从头播放
+- **合并范围**：已基于最新 `origin/main`（`af4ae64`）无冲突合并全部 31 个远端分支（**PR #111 ~ PR #141**），包含 4 项 P0 根因修复（`#116–#119`）、方案 A 一键在线播放全链路（`#112–#115`）、全部 P1/P2/P3 功能与修复（`#120–#129`、`#132–#134`）以及字幕/预览/BT 专项修复与测试（`#111, #125, #130, #131, #135–#141`）。
+- **编译与自动校验**：
+  - `:app:assembleDebug :app:compileDebugUnitTestKotlin`：**BUILD SUCCESSFUL**
+  - `EngineJvmChecks`：**590/590 PASS**
+  - `EngineJvmChecks --apk`：**9/9 PASS**
+  - `zipalign -c -P 16 4`：**PASS**
+  - `apksigner verify --verbose`：**PASS**（v2，1 signer）
+- **APK 交付**：`D:\Antifravity_download\BTPlayer-debug.apk`（`135,795,038 B`，SHA-256：`688C34CEB0743CC823BA2FC9EAC63D19A0225B17B1DF99DE957C763E0C6961C9`），基线 `BTPlayer-P230-playback-debug.apk` 完整保留。
+- **下一步**：① 确认后将本地 `main` 推送至 `origin/main`；② 连接手机通过 `adb install -r D:\Antifravity_download\BTPlayer-debug.apk` 覆盖安装，逐项复测下方 P0 / P1 / P2 场景。
 
 ---
 
