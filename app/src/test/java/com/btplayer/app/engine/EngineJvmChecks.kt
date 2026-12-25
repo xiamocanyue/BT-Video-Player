@@ -45,6 +45,7 @@ import com.btplayer.app.ui.PreviewPlaybackTest
 import com.btplayer.app.ui.SettingsLayoutTest
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.ui.MagnetTextTest
+import com.btplayer.app.ui.ParseQueueTest
 import com.btplayer.app.core.network.SourceNetworkTest
 import com.btplayer.app.engine.source.RuleEngineTest
 import com.btplayer.app.engine.source.JavBusMediaTest
@@ -569,6 +570,9 @@ object EngineJvmChecks {
             MagnetTextTest()::extractsMixedNamesAndDeduplicatesEquivalentHashes,
             MagnetTextTest()::unreadableNamesFallBackToPastedTitlesWithoutChangingLinks,
             MagnetTextTest()::keepsOriginalMagnetOptionsAndAcceptsV2Topics,
+            ParseQueueTest()::remainsSubscribedWithNoScreenAndReleasesOnCompletion,
+            ParseQueueTest()::batchLimitsAreSharedAndPartialPinPreservesUnfinishedRows,
+            ParseQueueTest()::stopRetryAndSharedWaitersDoNotInterfere,
             SourceReviewTest()::retryAfterExpiryIsSourceLocal,
             SourceReviewTest()::sourceRetryPreservesSuccessfulMagnets,
             SourceNetworkTest()::sourceIpv4RejectsNonPublicRanges,

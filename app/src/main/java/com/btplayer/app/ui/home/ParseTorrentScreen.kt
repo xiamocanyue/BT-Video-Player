@@ -79,8 +79,9 @@ private val subtitleExts = setOf("srt", "ass", "ssa", "vtt", "sub")
 private const val AD_MIN_VIDEO_BYTES = 20L * 1024 * 1024
 
 @Composable
-fun ParseTorrentScreen(
+internal fun ParseTorrentScreen(
     initialMagnetText: String,
+    choices: ParseChoices?,
     parseState: TorrentParseState?,
     onBack: () -> Unit,
     onChangeLink: () -> Unit,
@@ -99,15 +100,13 @@ fun ParseTorrentScreen(
 
     var magnetInput by remember(initialMagnetText) { mutableStateOf(initialMagnetText) }
     var showInputPanel by remember { mutableStateOf(parseState == null) }
-    var selectedIndices by remember { mutableStateOf<Set<Int>>(emptySet()) }
+    val selection = choices ?: remember { ParseChoices() }
+    var selectedIndices by selection.singleFiles
 
     LaunchedEffect(parseState) {
         when (parseState) {
             is TorrentParseState.Resolving -> showInputPanel = false
-            is TorrentParseState.Ready -> {
-                showInputPanel = false
-                selectedIndices = defaultSelectFiles(parseState.files)
-            }
+            is TorrentParseState.Ready -> showInputPanel = false
             is TorrentParseState.Failed -> showInputPanel = true
             null -> showInputPanel = true
         }
@@ -270,7 +269,7 @@ fun ParseTorrentScreen(
                                     text = if (diag.stillSearching) {
                                         "后台继续搜索中（最长 3 分钟），可随时点击停止或直接导入 .torrent"
                                     } else {
-                                        "仅拉取文件目录，不会提前消耗视频流量"
+                                        "仅获取文件目录。返回首页后继续解析，选好文件并确认后才下载。"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = palette.inkMuted,

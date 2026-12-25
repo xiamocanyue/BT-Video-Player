@@ -24,6 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 class TorrentForegroundService : Service() {
@@ -35,6 +37,7 @@ class TorrentForegroundService : Service() {
     private var started = false
     private var timedOut = false
     private var stopping = false
+    private var parseOnly = true
 
     override fun onCreate() {
         super.onCreate()
@@ -47,6 +50,7 @@ class TorrentForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (timedOut || stopping) return START_NOT_STICKY
+        if (intent?.action != PARSE) parseOnly = false
         if (!started) {
             // The platform permits the service to start even when notification permission is denied.
             try {
@@ -62,12 +66,19 @@ class TorrentForegroundService : Service() {
             scope.launch {
                 try {
                     container.torrentEngine.foregroundStarted()
+                    val parsing = container.parseQueue.groups.map { groups -> groups.sumOf { it.activeMagnets } }
+                        .distinctUntilChanged()
                     combine(
-                        container.torrentEngine.downloadActivity, container.networkMonitor.state,
-                    ) { download, network -> download to network.hasWifi }.collect { (download, wifi) ->
-                        updateLocks(!timedOut && !stopping && download.activeTasks > 0, wifi)
+                        container.torrentEngine.downloadActivity, container.networkMonitor.state, parsing,
+                    ) { download, network, count -> Triple(download, network.hasWifi, count) }.collect { (download, wifi, count) ->
+                        if (parseOnly && count == 0 && download.activeTasks == 0 && download.waitingTasks == 0) {
+                            updateLocks(false, false)
+                            stopSelf()
+                            return@collect
+                        }
+                        updateLocks(!timedOut && !stopping && (download.activeTasks > 0 || count > 0), wifi)
                         try {
-                            notifications.notify(NOTIFICATION, notification(download))
+                            notifications.notify(NOTIFICATION, notification(download, count))
                         } catch (_: SecurityException) {
                             // Android can hide the notification while the dataSync service continues.
                         }
@@ -86,6 +97,7 @@ class TorrentForegroundService : Service() {
             RESUME -> command { container.torrentEngine.resumeAllDownloads() }
             STOP -> {
                 stopping = true
+                container.parseQueue.stopAll()
                 updateLocks(false, false)
                 command {
                     try {
@@ -101,6 +113,7 @@ class TorrentForegroundService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         timedOut = true
+        container.parseQueue.stopAll()
         container.torrentEngine.foregroundEnded(limit = true)
         try {
             scope.cancel()
@@ -133,11 +146,15 @@ class TorrentForegroundService : Service() {
         }
     }
 
-    private fun notification(download: DownloadActivity): Notification {
+    private fun notification(
+        download: DownloadActivity,
+        parsing: Int = container.parseQueue.groups.value.sumOf { it.activeMagnets },
+    ): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE,
         )
         val status = when {
+            parsing > 0 && download.activeTasks == 0 -> "正在解析 $parsing 个磁力链接"
             download.activeTasks > 0 -> "${download.activeTasks} 个任务 · ${download.bytesPerSecond / 1024} KiB/s"
             download.waitingForWifi > 0 && download.waitingForWifi == download.waitingTasks ->
                 "${download.waitingForWifi} 个任务等待 Wi-Fi"
@@ -147,11 +164,11 @@ class TorrentForegroundService : Service() {
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle("BT Player")
-            .setContentText(status)
+            .setContentText(if (parsing > 0 && download.activeTasks > 0) "$status · 解析中 $parsing" else status)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .setProgress(100, download.percent ?: 0, download.activeTasks > 0 && download.percent == null)
+            .setProgress(100, download.percent ?: 0, (download.activeTasks > 0 || parsing > 0) && download.percent == null)
             .addAction(0, "暂停全部", action(PAUSE, 1))
             .addAction(0, "恢复下载", action(RESUME, 2))
             .addAction(0, "停止", action(STOP, 3))
@@ -197,8 +214,12 @@ class TorrentForegroundService : Service() {
         private const val RESUME = "com.btplayer.app.action.RESUME_DOWNLOADS"
         private const val STOP = "com.btplayer.app.action.STOP_DOWNLOADS"
 
-        fun start(context: Context): Boolean = try {
-            ContextCompat.startForegroundService(context, Intent(context, TorrentForegroundService::class.java))
+        private const val PARSE = "com.btplayer.app.action.PARSE"
+
+        fun start(context: Context, parsing: Boolean = false): Boolean = try {
+            val intent = Intent(context, TorrentForegroundService::class.java)
+            if (parsing) intent.action = PARSE
+            ContextCompat.startForegroundService(context, intent)
             true
         } catch (_: IllegalStateException) {
             false

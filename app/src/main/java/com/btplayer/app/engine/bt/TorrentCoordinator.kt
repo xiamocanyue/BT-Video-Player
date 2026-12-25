@@ -315,7 +315,10 @@ class TorrentCoordinator internal constructor(
             post {
                 tasks.values.firstOrNull { watchId in it.watchers }?.let {
                     it.watchers.remove(watchId)
-                    if (!it.wantsMetadata()) it.cacheJob?.cancel()
+                    if (!it.wantsMetadata()) {
+                        it.backgroundSearch = false
+                        it.cacheJob?.cancel()
+                    }
                     applyTask(it)
                 }
             }
@@ -3672,7 +3675,8 @@ class TorrentCoordinator internal constructor(
         var backgroundThrottleActive: Boolean = false
         var backgroundThrottleLimitBps: Int? = null
 
-        fun wantsMetadata() = backgroundSearch || watchers.isNotEmpty() ||
+        // The 45-second diagnostic is not a lease. The app queue keeps a waiter until stop or timeout.
+        fun wantsMetadata() = watchers.isNotEmpty() ||
             (resumeAfterMetadata && record.userRunIntent == UserRunIntent.RUN)
 
         fun verifiedBytes(file: TorrentFileLayout) = (fileProgress.getOrNull(file.fileIndex) ?: 0L)

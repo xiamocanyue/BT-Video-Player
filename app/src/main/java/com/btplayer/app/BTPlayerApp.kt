@@ -44,6 +44,8 @@ import com.btplayer.app.engine.source.SourceServices
 import com.btplayer.app.engine.source.SourceServicesProvider
 import java.io.File
 import kotlin.system.exitProcess
+import com.btplayer.app.torrent.TorrentForegroundService
+import com.btplayer.app.ui.home.ParseQueue
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -157,6 +159,11 @@ class AppContainer(context: Context) {
         )
     }
     val coordinator: TorrentCoordinatorApi get() = torrentEngine
+    internal val parseQueue by lazy {
+        ParseQueue(CoroutineScope(engineScope.coroutineContext + Dispatchers.Main.immediate)) {
+            TorrentForegroundService.start(app, parsing = true)
+        }
+    }
     val pieceReader get() = torrentEngine.pieceReader
     val rangeServer by lazy { LocalRangeServer(engineScope, torrentEngine) }
     val subtitleCharsetHelper = SubtitleCharsetHelper()

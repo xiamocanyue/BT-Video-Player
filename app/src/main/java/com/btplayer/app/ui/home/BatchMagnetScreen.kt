@@ -21,7 +21,6 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -39,33 +38,27 @@ import com.btplayer.app.ui.components.formatBytes
 import com.btplayer.app.ui.theme.LocalBtPalette
 import kotlinx.coroutines.launch
 
-internal class BatchMagnetRow(
-    val input: MagnetInput,
-    val state: TorrentParseState? = null,
-    val failed: Boolean = false,
-)
-
 @Composable
 internal fun BatchMagnetScreen(
-    rows: List<BatchMagnetRow>,
+    rows: List<ParseRow>,
+    choices: ParseChoices,
     onBack: () -> Unit,
     onChangeLink: () -> Unit,
-    onRetryItem: (MagnetInput) -> Unit = {},
-    onStopItem: (MagnetInput, String?) -> Unit = { _, _ -> },
+    onRetryItem: (ParseSource) -> Unit,
+    onStopItem: (ParseSource) -> Unit,
     confirm: suspend (List<Pair<String, Set<Int>>>) -> Unit,
 ) {
     val palette = LocalBtPalette.current
-    var selectedTaskIds by rememberSaveable { mutableStateOf(emptyList<String>()) }
-    var fileSelections by remember { mutableStateOf<Map<String, Set<Int>>>(emptyMap()) }
-    var expandedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
-    var initializedTaskIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var selectedTaskIds by choices.checkedTasks
+    var fileSelections by choices.batchFiles
+    var expandedTaskIds by choices.expandedTasks
     var committing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     val readyRows = rows.mapNotNull { it.state as? TorrentParseState.Ready }
     // Auto-populate default file selections and expand newly ready tasks just like single-magnet parsing.
     LaunchedEffect(readyRows.map { it.torrentId }) {
-        val newlyReady = readyRows.filter { it.torrentId !in initializedTaskIds }
+        val newlyReady = readyRows.filter { it.torrentId !in fileSelections }
         if (newlyReady.isNotEmpty()) {
             val addedSelections = newlyReady.associate { it.torrentId to defaultSelectFiles(it.files) }
             fileSelections = fileSelections + addedSelections
@@ -75,11 +68,10 @@ internal fun BatchMagnetScreen(
             }
             expandedTaskIds = expandedTaskIds + autoExpand
             selectedTaskIds = (selectedTaskIds + newlyReady.map { it.torrentId }).distinct()
-            initializedTaskIds = initializedTaskIds + newlyReady.map { it.torrentId }
         }
     }
 
-    val failedCount = rows.count { it.failed || it.state is TorrentParseState.Failed }
+    val failedCount = rows.count { it.state is TorrentParseState.Failed }
     val activeCount = rows.size - readyRows.size - failedCount
     val doneCount = readyRows.size + failedCount
     val chosenTasks = readyRows.mapNotNull { ready ->
@@ -140,7 +132,7 @@ internal fun BatchMagnetScreen(
                 val ready = row.state as? TorrentParseState.Ready
                 val resolving = row.state as? TorrentParseState.Resolving
                 val failedState = row.state as? TorrentParseState.Failed
-                val isFailed = row.failed || failedState != null
+                val isFailed = failedState != null
                 BtSectionCard {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         // Card Header: Task Checkbox + Title + Expand/Collapse
@@ -163,7 +155,7 @@ internal fun BatchMagnetScreen(
                             )
                             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val title = ready?.files?.firstOrNull { !it.isPadding }?.relativePath
-                                    ?: row.input.temporaryTitle ?: "任务 ${index + 1}"
+                                    ?: row.source.magnet?.temporaryTitle ?: "任务 ${index + 1}"
                                 Text(
                                     text = title,
                                     style = MaterialTheme.typography.titleSmall,
@@ -182,7 +174,7 @@ internal fun BatchMagnetScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.inkMuted,
                                     )
-                                } else if (row.state == null && !row.failed) {
+                                } else if (row.state == null) {
                                     Text(
                                         text = "排队等待并发槽（最多 4 路同时解析）…",
                                         style = MaterialTheme.typography.bodySmall,
@@ -234,7 +226,7 @@ internal fun BatchMagnetScreen(
                                         CompactPillButton(
                                             label = "停止此项",
                                             icon = Icons.Outlined.Close,
-                                            onClick = { onStopItem(row.input, diag.torrentId) },
+                                            onClick = { onStopItem(row.source) },
                                         )
                                     }
                                 }
@@ -251,23 +243,9 @@ internal fun BatchMagnetScreen(
                                         label = "继续重试",
                                         icon = Icons.Outlined.Refresh,
                                         primary = true,
-                                        onClick = { onRetryItem(row.input) },
+                                        onClick = { onRetryItem(row.source) },
                                     )
                                 }
-                            }
-
-                            row.failed -> {
-                                Text(
-                                    text = "解析失败",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = palette.danger,
-                                )
-                                CompactPillButton(
-                                    label = "继续重试",
-                                    icon = Icons.Outlined.Refresh,
-                                    primary = true,
-                                    onClick = { onRetryItem(row.input) },
-                                )
                             }
 
                             ready != null -> {
@@ -456,8 +434,6 @@ internal fun BatchMagnetScreen(
                             committing = true
                             try {
                                 confirm(chosenTasks.map { (ready, indices) -> ready.torrentId to indices })
-                                val remainingIds = rows.mapNotNull { (it.state as? TorrentParseState.Ready)?.torrentId }.toSet()
-                                selectedTaskIds = selectedTaskIds.filter { it in remainingIds }
                             } finally {
                                 committing = false
                             }

@@ -86,8 +86,11 @@ private enum class BookshelfFilter(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeDownloadsScreen(
+internal fun HomeDownloadsScreen(
     cards: List<TorrentCardUiModel>,
+    parseGroups: List<ParseGroup>,
+    onOpenGroup: (Long) -> Unit,
+    onDismissGroup: (Long) -> Unit,
     onOpenParseScreen: () -> Unit,
     onTorrentCardClick: (TorrentCardUiModel) -> Unit,
     onOpenTorrentDetail: (TorrentCardUiModel) -> Unit,
@@ -164,6 +167,33 @@ fun HomeDownloadsScreen(
         }
 
         Spacer(Modifier.height(12.dp))
+
+        if (parseGroups.isNotEmpty()) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(parseGroups, key = { it.id }) { group ->
+                    BtSectionCard(
+                        modifier = Modifier.fillParentMaxWidth(if (parseGroups.size == 1) 1f else 0.9f)
+                            .clickable { onOpenGroup(group.id) },
+                        padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(group.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.titleSmall, color = palette.inkPrimary)
+                                Text(group.status, style = MaterialTheme.typography.bodySmall, color = palette.accent)
+                            }
+                            if (group.resolving == 0) {
+                                TextButton(onClick = { onDismissGroup(group.id) }) { Text("移除") }
+                            } else {
+                                TextButton(onClick = { onOpenGroup(group.id) }) { Text("查看") }
+                            }
+                        }
+                        if (group.resolving > 0) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
 
         // Filter row + Grid/List toggle
         Row(
