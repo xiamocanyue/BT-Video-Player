@@ -35,9 +35,12 @@ internal data class SourceNetworkSettings(
 
     // A redirect must qualify on its own. Arbitrary URLs (including subscription
     // indexes) and user-selected proxy / DoH paths retain strict public DNS.
-    fun canUseSourceVpn(url: HttpUrl, policy: SourceNetworkPolicy): Boolean =
-        proxy == SourceProxy.DIRECT && !dohEnabled && url.isHttps && url.port == 443 &&
-            policy.allowedHosts?.contains(url.host) == true
+    fun canUseSourceVpn(url: HttpUrl, policy: SourceNetworkPolicy): Boolean {
+        if (proxy != SourceProxy.DIRECT || dohEnabled || !url.isHttps || url.port != 443) return false
+        if (policy.exactOrigin != null && !sameOrigin(url, policy.exactOrigin)) return false
+        return policy.allowedHosts?.contains(url.host)
+            ?: (policy.exactOrigin != null || url.host in policy.vpnImageHosts)
+    }
 }
 
 internal class SourceHttpResponse(
@@ -209,21 +212,9 @@ internal class NetworkStack private constructor(
         } else {
             vpnClient?.let { if (it.first == vpn) return it.second }
         }
-        val dns = if (vpn == null) Dns.SYSTEM else object : Dns {
-            override fun lookup(hostname: String) = vpn.getAllByName(hostname).toList()
-        }
-        val builder = root.newBuilder().connectionPool(ConnectionPool())
-            .dns(PublicSourceDns(dns, boundToVpn = vpn != null))
-            .addNetworkInterceptor { chain ->
-                val connectedTarget = chain.connection()?.route()?.socketAddress?.address
-                if (connectedTarget == null ||
-                    !allowsSourceAddress(chain.request().url.host, connectedTarget, boundToVpn = vpn != null)
-                ) throw UnsafeSourceAddress()
-                chain.proceed(chain.request())
-            }
+        val builder = root.newBuilder().publicRoute(vpn, activeVpn = vpn)
         if (vpn != null) {
-            // Resolve and connect on the same network, with no default-socket fallback on VPN loss.
-            val client = builder.socketFactory(vpn.socketFactory).build()
+            val client = builder.build()
             vpnClient?.second?.connectionPool?.evictAll()
             vpnClient = vpn to client
             return client
@@ -283,6 +274,30 @@ internal class NetworkStack private constructor(
                     continuation.resume(buffered)
                 }
             })
+        }
+}
+
+/** Resolve and connect on the same network. A bound Wi-Fi or cellular network is not a VPN.
+ * Keep connection pools separate so a route cannot reuse sockets from another network. */
+internal fun OkHttpClient.Builder.publicRoute(
+    network: Network?,
+    activeVpn: Network?,
+    systemDns: Dns = Dns.SYSTEM,
+): OkHttpClient.Builder {
+    val boundToVpn = network != null && network == activeVpn
+    val resolver = if (network == null) systemDns else object : Dns {
+        override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+    }
+    if (network != null) socketFactory(network.socketFactory)
+    return connectionPool(ConnectionPool())
+        .dns(PublicSourceDns(resolver, boundToVpn))
+        .addNetworkInterceptor { chain ->
+            val url = chain.request().url
+            val peer = chain.connection()?.route()?.socketAddress?.address ?: throw UnsafeSourceAddress()
+            if (!allowsSourceAddress(url.host, peer, boundToVpn && url.isHttps && url.port == 443)) {
+                throw UnsafeSourceAddress()
+            }
+            chain.proceed(chain.request())
         }
 }
 
