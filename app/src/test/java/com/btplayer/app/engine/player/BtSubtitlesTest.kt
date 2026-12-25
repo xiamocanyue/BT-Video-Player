@@ -96,6 +96,27 @@ class BtSubtitlesTest {
         assertEquals(listOf(1, 7), order(BtSubtitlePreference.ENGLISH).take(2))
     }
 
+    fun joinedBilingualCodesRankBothLanguagesBeforeTheLimit() {
+        val names = ((1..12).map { "zh.release$it" } + listOf(
+            "CHSENG", "[EngCht]", "ＣＨＴＥＮＧ", "engchs", "chsJpn", "JPNCHT",
+        )).map { "Season/Show.01.$it.srt" }.toTypedArray()
+        fun order(pref: BtSubtitlePreference) = candidates(*names, preference = pref).map { it.file.fileIndex }
+        assertEquals(listOf(13, 16, 17, 14, 15, 18) + (1..6), order(BtSubtitlePreference.SIMPLIFIED))
+        assertEquals(listOf(14, 15, 18, 13, 16, 17) + (1..6), order(BtSubtitlePreference.TRADITIONAL))
+        assertEquals(listOf(13, 14, 15, 16, 17, 18) + (1..6), order(BtSubtitlePreference.ENGLISH))
+        check(candidates(*names, preference = BtSubtitlePreference.MANUAL).none { it.shouldSelect(null) })
+    }
+
+    fun joinedBilingualCodesRequireWholeTokens() {
+        val matches = candidates(
+            "Season/Show.01.myCHSENG.srt", "Season/Show.01.ENGCHT2.ass", "Season/Show.01.chsengine.vtt",
+            "Season/Show.01.srt", "Season/Show.01.[CHTENG][forced].ass", "Season/Show.01.JPNCHS.ssa",
+            "Season/Show.01.eng.srt", "Season/Show.01.JPNCHS_ENGCHT.vtt",
+            preference = BtSubtitlePreference.ENGLISH,
+        )
+        assertEquals(listOf(5, 7, 8, 6, 4, 1, 2, 3), matches.map { it.file.fileIndex })
+    }
+
     fun bracketedLanguageTagsRankAheadOfUnlabelledTracks() {
         val names = arrayOf(
             "Season/Show.01.srt", "Season/Show.01.(ENG).srt", "Season/Show.01.【CHT】.ass",
