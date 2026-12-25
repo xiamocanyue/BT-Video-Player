@@ -4,6 +4,7 @@ import com.btplayer.app.core.model.TorrentFileLayout
 import com.btplayer.app.engine.assertEquals
 import java.io.DataOutputStream
 import java.io.EOFException
+import java.io.RandomAccessFile
 import java.nio.file.Files
 
 class SharedFilePieceTest {
@@ -22,13 +23,23 @@ class SharedFilePieceTest {
         val selected = setOf(1)
         fun boundaries(have: Boolean, backed: Set<Int>) =
             restoredFileBoundaries(files, 2_097_152, selected, backed::contains) { have }
-        assertEquals(mapOf(0 to selected), boundaries(true, selected))
+        assertEquals(mapOf(0 to RestoredBoundary(selected, 2_001_226)), boundaries(true, selected))
         check(boundaries(false, selected).isEmpty())
         check(boundaries(true, emptySet()).isEmpty())
         check(boundaries(true, setOf(0, 1)).isEmpty())
         val mixed = listOf(file(0, 0, 12), file(1, 12, 2), file(2, 14, 7), file(3, 21, 3, true))
         val active = setOf(0, 2)
-        assertEquals(mapOf(1 to active), restoredFileBoundaries(mixed, 8, active, active::contains) { true })
+        val shared = restoredFileBoundaries(mixed, 8, active, active::contains) { true }
+        assertEquals(mapOf(1 to RestoredBoundary(active, 6)), shared)
+    }
+
+    fun restoredSlotsIncludeAllIgnoredRangesButNotPadding() {
+        val files = listOf(
+            file(0, 0, 1), file(1, 1, 2), file(2, 3, 8), file(3, 11, 1), file(4, 12, 2), file(5, 14, 2, true),
+        )
+        val selected = setOf(0, 3)
+        val boundaries = restoredFileBoundaries(files, 8, selected, selected::contains) { true }
+        assertEquals(mapOf(0 to RestoredBoundary(setOf(0), 8), 1 to RestoredBoundary(setOf(3), 6)), boundaries)
     }
 
     fun restoredSubtitleChecksOnlyPersistedSharedSlots() {
@@ -37,9 +48,12 @@ class SharedFilePieceTest {
             val parts = dir.resolve(".fixture.parts")
             fun write(vararg values: Int) {
                 DataOutputStream(parts.outputStream()).use { out -> values.forEach(out::writeInt) }
+                if (values.size == 6) RandomAccessFile(parts, "rw").use { it.setLength(1024L + 3 * 2_097_152) }
             }
             fun available(vararg restored: Int) =
-                restoredPartSlotsAvailable(parts, 4, 2_097_152, 1..2, restored.toSet())
+                restoredPartSlotsAvailable(parts, 4, 2_097_152, 1..2, restored.associateWith {
+                    RestoredBoundary(setOf(0), 2_001_226)
+                })
 
             check(available() && available(0, 3)) // A live download need not have flushed yet.
             check(!available(1))
@@ -55,6 +69,31 @@ class SharedFilePieceTest {
             check(!available(1))
             write(4, 2_097_152, -1, 0, 2, 1)
             check(available(1, 2))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun restoredSubtitleRequiresItsLastByteAtTheMappedSlot() {
+        val dir = Files.createTempDirectory("subtitle-truncated").toFile()
+        try {
+            val parts = dir.resolve(".fixture.parts")
+            val length = 2_097_152
+            val restored = mapOf(0 to RestoredBoundary(setOf(1), 2_001_226))
+            // 254 entries fit exactly in a 1 KiB header. The next entry needs a second KiB.
+            for ((count, slot, header) in listOf(Triple(4, 0, 1024), Triple(254, 2, 1024), Triple(255, 2, 2048))) {
+                val end = header + slot.toLong() * length + 2_001_226
+                RandomAccessFile(parts, "rw").use {
+                    it.writeInt(count)
+                    it.writeInt(length)
+                    it.writeInt(slot)
+                    repeat(count - 1) { _ -> it.writeInt(-1) }
+                    it.setLength(end - 1)
+                }
+                check(!restoredPartSlotsAvailable(parts, count, length, 0..0, restored))
+                RandomAccessFile(parts, "rw").use { it.setLength(end) }
+                check(restoredPartSlotsAvailable(parts, count, length, 0..0, restored))
+            }
         } finally {
             dir.deleteRecursively()
         }

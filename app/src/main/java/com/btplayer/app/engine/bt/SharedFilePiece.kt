@@ -14,6 +14,8 @@ internal data class NativeFile(val layout: TorrentFileLayout, val offset: Long)
 internal fun needsPartFileFlush(files: List<NativeFile>, storage: Set<Int>): Boolean =
     files.any { !it.layout.isPadding && it.layout.sizeBytes > 0 && it.layout.fileIndex !in storage }
 
+internal data class RestoredBoundary(val backedFiles: Set<Int>, val partEnd: Int)
+
 /**
  * Older snapshots can mark a shared piece complete while the part file contains data but
  * no slot index. Only a selected file that already had its own backing store can bypass
@@ -25,24 +27,27 @@ internal fun restoredFileBoundaries(
     selected: Set<Int>,
     backed: (Int) -> Boolean,
     verified: (Int) -> Boolean,
-): Map<Int, Set<Int>> {
+): Map<Int, RestoredBoundary> {
     if (files.size < 2 || selected.isEmpty()) return emptyMap()
-    val skipped = mutableSetOf<Int>()
+    val partEnds = mutableMapOf<Int, Int>()
     val candidates = mutableMapOf<Int, MutableSet<Int>>()
     for ((layout, offset) in files) {
         if (layout.isPadding || layout.sizeBytes == 0L) continue
         val index = layout.fileIndex
         val first = PieceLocation.map(offset, 0, pieceLength).index
-        val last = PieceLocation.map(offset, layout.sizeBytes - 1, pieceLength).index
+        val last = PieceLocation.map(offset, layout.sizeBytes - 1, pieceLength)
         if (!backed(index)) {
-            skipped.add(first)
-            skipped.add(last)
+            // A native whole-piece read also visits other ignored files in this slot.
+            if (first != last.index) partEnds[first] = pieceLength
+            partEnds[last.index] = maxOf(partEnds[last.index] ?: 0, last.offset + 1)
         } else if (index in selected) {
             candidates.getOrPut(first) { mutableSetOf() }.add(index)
-            if (last != first) candidates.getOrPut(last) { mutableSetOf() }.add(index)
+            if (last.index != first) candidates.getOrPut(last.index) { mutableSetOf() }.add(index)
         }
     }
-    return candidates.filterKeys { it in skipped && verified(it) }
+    return candidates.filterKeys { it in partEnds && verified(it) }.mapValues { (piece, files) ->
+        RestoredBoundary(files, partEnds.getValue(piece))
+    }
 }
 
 /**
@@ -55,17 +60,23 @@ internal fun restoredPartSlotsAvailable(
     pieceCount: Int,
     pieceLength: Int,
     pieces: IntRange,
-    restored: Set<Int>,
+    restored: Map<Int, RestoredBoundary>,
 ): Boolean {
     if (restored.isEmpty() || pieces.none { it in restored }) return true
     return try {
         if (!Files.isRegularFile(partFile.toPath(), LinkOption.NOFOLLOW_LINKS)) return false
         RandomAccessFile(partFile, "r").use { input ->
             if (input.readInt() != pieceCount || input.readInt() != pieceLength) return false
+            // libtorrent rounds the slot table up to 1 KiB. Only ignored ranges are
+            // written, so the final slot can legitimately be shorter than a full piece.
+            val headerSize = (8L + 4L * pieceCount + 1023) / 1024 * 1024
+            val length = input.length()
             for (piece in pieces) {
-                if (piece !in restored) continue
+                val boundary = restored[piece] ?: continue
                 input.seek(8L + 4L * piece)
-                if (input.readInt() !in 0 until pieceCount) return false
+                val slot = input.readInt()
+                if (slot !in 0 until pieceCount) return false
+                if (length < headerSize + slot.toLong() * pieceLength + boundary.partEnd) return false
             }
             true
         }

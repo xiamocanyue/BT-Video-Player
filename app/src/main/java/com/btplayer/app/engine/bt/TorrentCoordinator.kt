@@ -335,10 +335,10 @@ class TorrentCoordinator internal constructor(
         pinFiles(torrentId) { selectedFileIndices.toSet() }
 
     suspend fun pinSingleFileDownload(file: TorrentFileRef) = pinFiles(file.torrentId) { task ->
-        task.selected + file.fileIndex + sameStemCompanions(task, file.fileIndex)
+        task.selected + file.fileIndex + pinnableCompanions(task, file.fileIndex)
     }
 
-    private suspend fun pinFiles(torrentId: String, select: (Task) -> Set<Int>) = call {
+    private suspend fun pinFiles(torrentId: String, select: suspend (Task) -> Set<Int>) = call {
         ensureInitialized()
         val task = readyTask(torrentId, reopenIntent = UserRunIntent.RUN)
         val selected = select(task)
@@ -409,15 +409,7 @@ class TorrentCoordinator internal constructor(
                     last < bits.size() && (first..last).all { bits.getBit(it) }
                 }
                 if (!complete) return@call null
-                val restored = task.restoredBoundaries.keys
-                if (restored.isNotEmpty()) {
-                    // A native read of an unindexed slot would fail the entire torrent.
-                    val parts = File(task.dirs.payload, ".${task.handle.infoHash().toHex()}.parts")
-                    val available = withContext(Dispatchers.IO) {
-                        restoredPartSlotsAvailable(parts, task.pieceCount, task.pieceLength, first..last, restored)
-                    }
-                    if (!available) throw PieceUnavailable("Missing restored part file index")
-                }
+                if (!restoredPartsAvailable(task, entry)) throw PieceUnavailable("Incomplete restored part file")
                 val ref = TorrentReadRef(file, layout.sizeBytes, id, task.generation, Job(), release = ::releaseRef)
                 registerRef(task, ref, preview = false, onRevoke = {})
                 layout.relativePath.substringAfterLast('/') to ref
@@ -1220,7 +1212,7 @@ class TorrentCoordinator internal constructor(
         waiter.location = location
         val alreadyVerified = task.handle.havePiece(location.index)
         val boundaryFile = file.layout.fileIndex.takeIf {
-            alreadyVerified && it in task.selected && task.restoredBoundaries[location.index]?.contains(it) == true
+            alreadyVerified && it in task.selected && task.restoredBoundaries[location.index]?.backedFiles?.contains(it) == true
         }
         waiter.key = PieceKey(task.record.torrentId, task.generation, location.index, boundaryFile)
         if (pending.size >= 48) throw PieceUnavailable("Too many Piece requests")
@@ -1381,8 +1373,27 @@ class TorrentCoordinator internal constructor(
     private fun sameStemCompanions(task: Task, index: Int) =
         sameStemCompanions(task.files.map { it.layout }, index)
 
+    // Promoting an ignored file exports its bytes from the part file. Check before
+    // promotion as well as before a paused read, or a short slot can become a bad subtitle.
+    private suspend fun pinnableCompanions(task: Task, index: Int): List<Int> =
+        sameStemCompanions(task, index).filter { candidate ->
+            candidate in task.selected || restoredPartsAvailable(task, task.files[candidate])
+        }
+
+    private suspend fun restoredPartsAvailable(task: Task, file: NativeFile): Boolean {
+        val restored = task.restoredBoundaries
+        if (restored.isEmpty() || file.layout.sizeBytes == 0L) return true
+        val first = pieceAt(task, file, 0)
+        val last = pieceAt(task, file, file.layout.sizeBytes - 1)
+        if (first !in restored && last !in restored) return true
+        val parts = File(task.dirs.payload, ".${task.handle.infoHash().toHex()}.parts")
+        return withContext(Dispatchers.IO) {
+            restoredPartSlotsAvailable(parts, task.pieceCount, task.pieceLength, first..last, restored)
+        }
+    }
+
     private suspend fun pinOnPlayback(task: Task, index: Int) {
-        val companions = sameStemCompanions(task, index)
+        val companions = pinnableCompanions(task, index)
         val selected = task.selected + index + companions
         val firstDownload = task.record.retention == RetentionIntent.EPHEMERAL || task.selected.isEmpty()
         val intent = if (firstDownload) UserRunIntent.RUN else task.record.userRunIntent
@@ -3581,7 +3592,7 @@ class TorrentCoordinator internal constructor(
         val identity get() = record.storageIdentity()
         val nativeId = handle.swig().id()
         var files = emptyList<NativeFile>()
-        var restoredBoundaries = emptyMap<Int, Set<Int>>()
+        var restoredBoundaries = emptyMap<Int, RestoredBoundary>()
         var images = emptyList<TorrentFileLayout>()
         var coverJob: Job? = null
         var coverCacheChecked = false

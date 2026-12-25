@@ -339,6 +339,8 @@ object EngineJvmChecks {
             SharedFilePieceTest()::snapshotsFlushOnlyWhenFilesCanUsePartStorage,
             SharedFilePieceTest()::onlyVerifiedSharedBoundariesWithBackingFilesQualify,
             SharedFilePieceTest()::restoredSubtitleChecksOnlyPersistedSharedSlots,
+            SharedFilePieceTest()::restoredSlotsIncludeAllIgnoredRangesButNotPadding,
+            SharedFilePieceTest()::restoredSubtitleRequiresItsLastByteAtTheMappedSlot,
             SharedFilePieceTest()::readOnlyTargetBytesAndRejectTruncation,
             SharedFilePieceTest()::partialBuffersCannotSatisfyAnotherFileOrCaptureNativeAlerts,
             SharedFilePieceTest()::interleavedNativeErrorsAreRateLimitedIndependently,
