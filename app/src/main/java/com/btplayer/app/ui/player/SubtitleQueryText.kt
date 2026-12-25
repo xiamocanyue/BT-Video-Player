@@ -18,6 +18,7 @@ private val tagOrTechnicalSuffix = Regex(
     """(?i)(${releaseTags.pattern})|(?:^|[\s_])(?:$technicalMarker)(?=\b|_).*""",
 )
 private val hdrSuffix = Regex("""(?i)[\s_]+(?:\[HDR10\+?]|HDR10\+?)$""")
+private val episodeCodecSuffix = Regex("""(?i)(?:[\s_]+(?:hevc|avc|av1|10bit|hdr10\+?))+$""")
 private val yearOrResolution = Regex(""".*-(?:19\d\d|20\d\d|480|720|1080|2160)$""")
 
 private const val MAX_KEYWORD_LENGTH = 160
@@ -48,7 +49,7 @@ internal fun torrentSubtitleKeyword(
         }
         if (keepTags) return base
         val clean = withoutReleaseTags(base)
-        return if (clean.isBlank() || clean == "480" || clean == "720") base else clean
+        return if (clean.isBlank() || isResolution(clean)) base else clean
     }
     val episode = episodeTitle(file)
     if (!episodeSuffix.matches(episode)) return subtitleKeyword(file.ifBlank { display })
@@ -67,13 +68,21 @@ internal fun torrentSubtitleKeyword(
 private fun episodeKeyword(show: String, episode: String) =
     show.take(MAX_KEYWORD_LENGTH - episode.length - 1).trimEnd() + " " + episode
 
+private fun isResolution(value: String) = value == "480" || value == "720"
+
 private fun subtitleBase(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
     val name = title.substringAfterLast('/').substringAfterLast('\\').take(512)
     val stem = if (name.substringAfterLast('.', "").lowercase() in videoExtensions) name.substringBeforeLast('.') else name
-    return stem.replace('.', ' ')
+    val base = stem.replace('.', ' ')
         .replace(tagOrTechnicalSuffix, "$1").trim()
         .replace(hdrSuffix, "")
+    // Codec names can also be title words. Only peel complete trailing tokens from an episode.
+    val suffix = episodeCodecSuffix.find(base) ?: return base
+    val prefix = base.take(suffix.range.first)
+    val title = prefix.replace('_', ' ')
+    if (isResolution(title)) return base
+    return if (episodeSuffix.containsMatchIn(title) || bracketedEpisodeKeyword(title) != null) prefix else base
 }
 
 internal fun subtitleKeyword(title: String): String {
@@ -98,7 +107,7 @@ private fun isEpisodeTag(tag: MatchResult) = episodeSuffix.matches(tag.value.dro
 private fun bracketedEpisodeKeyword(base: String): String? {
     val match = releaseTags.findAll(base).singleOrNull(::isEpisodeTag) ?: return null
     val episode = match.value.drop(1).dropLast(1).trim()
-    if (episode == "480" || episode == "720") return null
+    if (isResolution(episode)) return null
     if (withoutReleaseTags(base.substring(match.range.last + 1)).isNotEmpty()) return null
     if (searchWorkCode(base.removeRange(match.range)) != null) return null
     val prefix = base.take(match.range.first).trimEnd(' ', '-')
@@ -122,9 +131,12 @@ private fun numberedShowKeyword(base: String, code: String): String? {
 }
 
 internal fun subtitleRetryKeywords(keyword: String): List<String> {
-    val base = bracketedEpisodeKeyword(subtitleBase(keyword).replace('_', ' '))
+    val raw = bracketedEpisodeKeyword(subtitleBase(keyword).replace('_', ' '))
         ?: subtitleBase(withoutReleaseTags(keyword))
-    val code = normalizeWorkCode(base)
+    // Parse explicit codes before replacing episode separators, as in automatic search.
+    val code = normalizeWorkCode(raw)
+    val title = raw.replace('_', ' ')
+    val base = if (code == null && episodeSuffix.containsMatchIn(title)) title else raw
     val show = if (code == null) base.replace(episodeSuffix, "").trim() else ambiguousSubtitleTitle(base).orEmpty()
     val variants = code?.let(::workCodeQueries).orEmpty()
     return (listOf(base, show) + variants)

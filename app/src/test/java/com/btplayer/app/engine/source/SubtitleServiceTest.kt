@@ -897,6 +897,41 @@ class SubtitleServiceTest {
         }
     }
 
+    fun codecSuffixesKeepEpisodeSearchAndRetryConsistent() {
+        for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
+            val expected = "Sample Show $episode"
+            for (label in listOf(episode, "[$episode]", "【$episode】")) {
+                for (suffix in listOf(".HEVC", "_avC", ".AV1_10bit", " HEVC 10bit", ".HEVC.1080p", ".HDR10+.hevc")) {
+                    val file = "$label$suffix.3gp"
+                    val title = "Sample Show_$file"
+                    check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == expected) { file }
+                    check(subtitleKeyword(title) == expected) { title }
+                    check(subtitleRetryKeywords(title) == listOf(expected, "Sample Show")) { title }
+                }
+            }
+        }
+        check(subtitleRetryKeywords("Sample_Show_02_1080p.mkv") == listOf("Sample Show 02", "Sample Show"))
+        check(torrentSubtitleKeyword("02.HEVC.mp4", "Other Show 01.AVC", "task", "Sample Show") == "Sample Show 02")
+    }
+
+    fun codecCleaningLeavesTitlesAndExplicitWorkCodesAlone() {
+        check(subtitleRetryKeywords("Studio_AV1").isEmpty())
+        for (value in listOf("480", "720")) {
+            for (codec in listOf(".HEVC", "_avc", " AV1 10bit", ".hdr10+.HEVC")) {
+                val file = "$value$codec.mkv"
+                check(torrentSubtitleKeyword(file, file, "private-id", "Other Show") == subtitleKeyword(file))
+            }
+        }
+        check(subtitleKeyword("HEVC [02].mkv") == "HEVC 02")
+        check(subtitleKeyword("剧名 HEVC.mkv") == "剧名 HEVC")
+        check(subtitleKeyword("剧名 [02] HEVC花絮.mkv") == "剧名 [02] HEVC花絮")
+        check(subtitleKeyword("剧名 [02] 10bit Trailer.mkv") == "剧名 [02] 10bit Trailer")
+        check(subtitleKeyword("剧名 [02] HEVC [ABC-123].mkv") == "ABC-123")
+        check(subtitleKeyword("ABC_123.HEVC.mp4") == "ABC-123")
+        check(subtitleKeyword("1pondo-123456_001.HEVC.mkv") == "1PONDO-123456_001")
+        check(subtitleRetryKeywords("ABC_123") == workCodeQueries("ABC-123").take(3))
+    }
+
     fun technicalSuffixOnlyCutsOutsideCompleteTags() {
         check(subtitleKeyword("[Group WEB-DL] Orbit [02] 1080p x265.mkv") == "Orbit 02")
         check(subtitleKeyword("Sample Show [02] [WEB-DL 1080p ABC-123].mp4") == "ABC-123")
