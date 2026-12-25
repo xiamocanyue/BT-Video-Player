@@ -65,6 +65,7 @@ import com.btplayer.app.engine.bt.periodicDownloadSamplesAreRateLimitedAndReport
 import com.btplayer.app.engine.bt.tailMoovSchedulesHeadAndActualIndexTogether
 import com.btplayer.app.engine.bt.PiecePriorityPlanTest
 import com.btplayer.app.engine.bt.PlaybackFileRecoveryTest
+import com.btplayer.app.engine.bt.HybridMetadataTest
 import com.btplayer.app.engine.bt.PlaybackPieceWindowTest
 import com.btplayer.app.engine.bt.VerifiedTargetRateTest
 import com.btplayer.app.engine.bt.ProbeBudgetTest
@@ -467,6 +468,8 @@ object EngineJvmChecks {
             PlaybackFileRecoveryTest()::previewHandoffWaitsForPlaybackWithoutMovingTheDeadline,
             PlaybackFileRecoveryTest()::handoffCancelsOnPausePolicyChangeOrNativeRecovery,
             PlaybackFileRecoveryTest()::playbackRecoverySkipsPermanentErrorsAndStaleAlerts,
+            HybridMetadataTest()::hybridImportFindsTheOtherPendingHandleInEitherOrder,
+            HybridMetadataTest()::hybridImportRejectsPartialAndAmbiguousHandleMatches,
             TrackerTiersTest()::flattensPublicAndUnknownButPreservesPrivateTiers,
             TrackerTiersTest()::onlyMultiTrackerPrivateTorrentsRequireSequentialAnnounce,
             TrackerTiersTest()::restoreWaitsForPolicyAndFileChecksThenAnnouncesOnce,
