@@ -295,12 +295,10 @@ internal class PieceScheduler(private val pieceLength: Int) {
     val tailPiece: Int? get() = tailRead?.key?.index
 
     fun beginTailRecovery(waiter: PieceWaiter, nowNs: Long, stalledTail: Boolean): Boolean {
-        // A sole deadline has no other timed piece to reinstall first. Otherwise keep
-        // prefetch running unless a second stall is down to the tail.
+        // Dual-track prefetch can have a zero deadline without a reader. Only a real competing
+        // read must prevent isolation of a stalled tail.
         if (active.size > 1 && !stalledTail) return false
-        if (!canRetryPlayback(waiter) || playbackWindows.size != 1 ||
-            active.any { (index, delay) -> delay == 0 && index != waiter.key.index }
-        ) return false
+        if (!canRetryPlayback(waiter) || playbackWindows.size != 1) return false
         tailRead = waiter
         // Idle end-game peers wait at least five seconds before trying a busy block
         // again. Allow another tick and a short transfer before restoring prefetch.
@@ -328,8 +326,11 @@ internal class PieceScheduler(private val pieceLength: Int) {
         if (tailRead != null || !livePlaybackRead(waiter)) return false
         val piece = waiter.key.index
         return active[piece] == 0 && (active.size > 1 || playbackWindows.size == 1) &&
-            demands.none { !it.result.isCompleted && it.key.index != piece && it.key.index in active }
+            !hasCompetingRead(piece, active)
     }
+
+    private fun hasCompetingRead(piece: Int, deadlines: Map<Int, Int>): Boolean =
+        demands.any { !it.result.isCompleted && it.key.index != piece && it.key.index in deadlines }
 
     /**
      * On the first deadline libtorrent cancels outstanding non-critical requests on this handle.
@@ -494,7 +495,7 @@ internal class PieceScheduler(private val pieceLength: Int) {
             val piece = read.key.index
             if (force || nowNs - tailUntilNs >= 0 || !livePlaybackRead(read) || playbackWindows.size != 1 ||
                 playbackWindows[read.ref.probeBudgetId]?.dualPlan?.paused == true || next[piece] != 0 ||
-                next.any { (index, delay) -> delay == 0 && index != piece }
+                hasCompetingRead(piece, next)
             ) {
                 stopTailRecovery()
             } else {
@@ -520,7 +521,12 @@ internal class PieceScheduler(private val pieceLength: Int) {
         // Quantize / diff deadlines so minor polling drift does not reset libtorrent piece deadlines every tick.
         val committed = mutableMapOf<Int, Int>()
         for ((piece, rawDelay) in next) {
-            val prev = active[piece]
+            // On the first deadline libtorrent cancels non-critical block requests.
+            // Untimed prefetch can queue at a peer too. The previous priority set
+            // includes both kinds of work and shrinks to the reader after this tick.
+            val rearm = piece == tailPiece && prioritized.any { it != piece && missing(it) }
+            if (rearm) update(piece, null)
+            val prev = if (rearm) null else active[piece]
             val shouldUpdate = force || prev == null || rawDelay == 0 && prev != 0 ||
                 (rawDelay > 0 && abs(rawDelay - prev) >= DEADLINE_DIFF_THRESHOLD_MS)
             val chosen = if (shouldUpdate) rawDelay else prev!!
