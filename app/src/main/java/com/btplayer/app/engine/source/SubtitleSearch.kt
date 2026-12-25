@@ -56,6 +56,8 @@ internal suspend fun SubtitleSearchApi.searchAllSubtitles(
                 null -> Unit
             }
         }
+        // The optional supplement stays quiet when another source supplied usable subtitles.
+        if (candidates.isNotEmpty()) failures.remove(SUBTITLE_CAT)
         return SubtitleSearchReport(keyword, sources, candidates, failures)
     }
 

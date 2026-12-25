@@ -5,6 +5,7 @@ import com.btplayer.app.domain.SourceResult
 import com.btplayer.app.domain.SubtitleCandidate
 import com.btplayer.app.domain.SubtitleQuery
 import com.btplayer.app.domain.SubtitleSearchApi
+import com.btplayer.app.ui.player.emptySearchMessage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
@@ -65,5 +66,16 @@ class SubtitleSearchTest {
         }
         val result = api.searchAllSubtitles("Demo", providers) { error("premature empty search") }
         check(result.candidates.isEmpty() && result.failures == mapOf("slow" to SourceError.Network))
+        check(result.emptySearchMessage().contains("部分字幕源搜索失败"))
+    }
+
+    fun emptySearchMessageDistinguishesUnavailableSourcesFromNoMatches() = runBlocking {
+        val keyword = "Sample Show 02"
+        val empty = Sources { SourceResult.Success(emptyList()) }.searchAllSubtitles("  $keyword  ", providers)
+        check(empty.emptySearchMessage().startsWith("搜索「$keyword」没有找到字幕"))
+        val unavailable = Sources { SourceResult.Failure(SourceError.Network) }
+            .searchAllSubtitles(keyword, providers)
+        val message = unavailable.emptySearchMessage()
+        check("搜索「$keyword」" in message && "所有字幕源搜索失败" in message && "没有找到字幕" !in message)
     }
 }

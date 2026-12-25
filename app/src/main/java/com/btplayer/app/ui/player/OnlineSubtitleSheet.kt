@@ -341,8 +341,7 @@ internal fun OnlineSubtitleSheet(
                         item { Hint("输入片名或番号，搜索所有已启用的字幕源。") }
                     } else if (response != null && response.candidates.isEmpty()) {
                         item {
-                            val message = if (response.failures.size == response.sources.size) "所有字幕源搜索失败" else "没有找到字幕"
-                            Hint("搜索「${response.keyword}」${message}。可修改关键词重试，或检查网络和代理。")
+                            Hint(response.emptySearchMessage())
                         }
                         val alternatives = subtitleRetryKeywords(response.keyword)
                         if (alternatives.isNotEmpty()) item {
@@ -405,6 +404,15 @@ private fun SubtitleRow(
         }
     }
     HorizontalDivider(color = LocalBtPalette.current.hairline, modifier = Modifier.padding(top = 8.dp))
+}
+
+internal fun SubtitleSearchReport.emptySearchMessage(): String {
+    val prefix = "搜索「$keyword」"
+    return when {
+        failures.isEmpty() -> "${prefix}没有找到字幕。可修改关键词重试。"
+        failures.size == sources.size -> "$prefix：所有字幕源搜索失败。请查看下方原因后重试。"
+        else -> "$prefix：部分字幕源搜索失败，其余来源没有找到字幕。可修改关键词重试。"
+    }
 }
 
 private fun SourceError.subtitleMessage() = when (this) {
