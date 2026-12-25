@@ -33,6 +33,48 @@ class SharedFilePieceTest {
         assertEquals(mapOf(1 to RestoredBoundary(active, 6)), shared)
     }
 
+    fun pausedSnapshotUsesOnlyAvailableBytesAtVerifiedBoundaries() {
+        val dir = Files.createTempDirectory("paused-payload").toFile()
+        try {
+            // Both priorities were IGNORE at pause. Video starts in piece 0 and ends in piece 2.
+            val video = file(1, 6, 13)
+            val files = listOf(file(0, 0, 6), video, file(2, 19, 5))
+            val payload = dir.resolve(video.layout.relativePath)
+            val selected = setOf(1)
+            fun boundaries(vararg have: Int) = restoredFileBoundaries(
+                files, 8, selected, backed = { false },
+                payloadLength = { boundaryPayloadLength(dir, it) },
+                verified = { it in have },
+            )
+
+            check(boundaries(0, 2).isEmpty())
+            payload.writeBytes(ByteArray(1))
+            check(boundaries(0, 2).isEmpty())
+            payload.writeBytes(ByteArray(2))
+            assertEquals(mapOf(0 to RestoredBoundary(selected, 6)), boundaries(0, 2))
+            payload.writeBytes(ByteArray(13))
+            assertEquals(mapOf(2 to RestoredBoundary(selected, 8)), boundaries(2))
+            check(boundaries(1).isEmpty())
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    fun pausedSnapshotProbesOnlySelectedFilesSharingVerifiedPieces() {
+        val files = listOf(file(0, 0, 2), file(1, 2, 6), file(2, 8, 8), file(3, 16, 3), file(4, 19, 5))
+        val probes = mutableListOf<Int>()
+        val shared = restoredFileBoundaries(
+            files, 8, setOf(1, 2, 3), backed = { false },
+            payloadLength = { layout ->
+                probes.add(layout.fileIndex)
+                layout.sizeBytes
+            },
+            verified = { it != 2 },
+        )
+        assertEquals(listOf(1), probes)
+        assertEquals(mapOf(0 to RestoredBoundary(setOf(1), 2)), shared)
+    }
+
     fun restoredSlotsIncludeAllIgnoredRangesButNotPadding() {
         val files = listOf(
             file(0, 0, 1), file(1, 1, 2), file(2, 3, 8), file(3, 11, 1), file(4, 12, 2), file(5, 14, 2, true),

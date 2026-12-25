@@ -1737,9 +1737,14 @@ class TorrentCoordinator internal constructor(
         val boundaries = resume?.let { saved ->
             val priorities = saved.filePriorities()
             val have = saved.swig().get_have_pieces()
-            restoredFileBoundaries(layout, info.pieceLength(), selected,
-                backed = { it < priorities.size && priorities[it] != Priority.IGNORE },
-                verified = { it < have.size() && have.get_bit(it) })
+            withContext(Dispatchers.IO) {
+                restoredFileBoundaries(
+                    layout, info.pieceLength(), selected,
+                    backed = { it < priorities.size && priorities[it] != Priority.IGNORE },
+                    payloadLength = { boundaryPayloadLength(dirs.payload, it) },
+                    verified = { it < have.size() && have.get_bit(it) },
+                )
+            }
         }.orEmpty()
         val task = addTask(record, restored, aliases, info.isPrivate, dirs, selected, peers)
         task.restoredBoundaries = boundaries

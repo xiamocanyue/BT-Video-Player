@@ -26,6 +26,7 @@ internal fun restoredFileBoundaries(
     pieceLength: Int,
     selected: Set<Int>,
     backed: (Int) -> Boolean,
+    payloadLength: (TorrentFileLayout) -> Long = { 0L },
     verified: (Int) -> Boolean,
 ): Map<Int, RestoredBoundary> {
     if (files.size < 2 || selected.isEmpty()) return emptyMap()
@@ -34,18 +35,35 @@ internal fun restoredFileBoundaries(
     for ((layout, offset) in files) {
         if (layout.isPadding || layout.sizeBytes == 0L) continue
         val index = layout.fileIndex
-        val first = PieceLocation.map(offset, 0, pieceLength).index
+        val first = PieceLocation.map(offset, 0, pieceLength)
         val last = PieceLocation.map(offset, layout.sizeBytes - 1, pieceLength)
-        if (!backed(index)) {
-            // A native whole-piece read also visits other ignored files in this slot.
-            if (first != last.index) partEnds[first] = pieceLength
-            partEnds[last.index] = maxOf(partEnds[last.index] ?: 0, last.offset + 1)
-        } else if (index in selected) {
-            candidates.getOrPut(first) { mutableSetOf() }.add(index)
-            if (last.index != first) candidates.getOrPut(last.index) { mutableSetOf() }.add(index)
+        val leading = first.offset > 0 && verified(first.index)
+        val trailing = last.offset + 1 < pieceLength && index < files.lastIndex && verified(last.index)
+        if (!leading && !trailing) continue
+
+        // Pausing can save IGNORE for every file, even a partially downloaded video.
+        // Only probe selected files at verified boundaries, before priorities change.
+        val bytes = when {
+            backed(index) -> layout.sizeBytes
+            index in selected -> payloadLength(layout)
+            else -> 0L
+        }
+        fun include(piece: Int, end: Int, requiredBytes: Long) {
+            if (bytes < requiredBytes) {
+                // A native whole-piece read also visits other ignored files in this slot.
+                partEnds[piece] = maxOf(partEnds[piece] ?: 0, end)
+            } else if (index in selected) {
+                candidates.getOrPut(piece) { mutableSetOf() }.add(index)
+            }
+        }
+        if (first.index == last.index) {
+            include(first.index, last.offset + 1, layout.sizeBytes)
+        } else {
+            if (leading) include(first.index, pieceLength, (pieceLength - first.offset).toLong())
+            if (trailing) include(last.index, last.offset + 1, layout.sizeBytes)
         }
     }
-    return candidates.filterKeys { it in partEnds && verified(it) }.mapValues { (piece, files) ->
+    return candidates.filterKeys { it in partEnds }.mapValues { (piece, files) ->
         RestoredBoundary(files, partEnds.getValue(piece))
     }
 }
@@ -87,15 +105,29 @@ internal fun restoredPartSlotsAvailable(
     }
 }
 
+private fun boundaryPayload(root: File, layout: TorrentFileLayout): File {
+    val base = root.toPath().toRealPath()
+    val path = base.resolve(layout.relativePath).toRealPath()
+    if (!path.startsWith(base) || !Files.isRegularFile(path) || !Files.isReadable(path)) {
+        throw IOException("Invalid payload file")
+    }
+    return path.toFile()
+}
+
+internal fun boundaryPayloadLength(root: File, layout: TorrentFileLayout): Long = try {
+    boundaryPayload(root, layout).length()
+} catch (_: IOException) {
+    0L
+} catch (_: SecurityException) {
+    0L
+}
+
 /** Fill only the requested file's intersection with the piece, at the usual piece-relative offset. */
 internal fun readFileBoundary(root: File, file: NativeFile, pieceStart: Long, destination: ByteArray) {
     val start = maxOf(pieceStart, file.offset)
     val end = minOf(pieceStart + destination.size, file.offset + file.layout.sizeBytes)
     require(start < end && !file.layout.isPadding)
-    val base = root.toPath().toRealPath()
-    val path = base.resolve(file.layout.relativePath).toRealPath()
-    if (!path.startsWith(base) || !Files.isRegularFile(path)) throw IOException("Invalid payload file")
-    RandomAccessFile(path.toFile(), "r").use {
+    RandomAccessFile(boundaryPayload(root, file.layout), "r").use {
         it.seek(start - file.offset)
         it.readFully(destination, (start - pieceStart).toInt(), (end - start).toInt())
     }
