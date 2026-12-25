@@ -7,6 +7,8 @@ import com.btplayer.app.engine.stream.committedSeekInsideDeliveredBytesKeepsTheW
 import com.btplayer.app.engine.stream.deliveredSeekRangeIsHalfOpenAndResponseRelative
 import com.btplayer.app.engine.stream.continuationStopsAtReplacementOrEpochChange
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
+import com.btplayer.app.engine.stream.rejectedReconnectWithoutTargetGetInterruptsOnlyItsSeek
+import com.btplayer.app.engine.stream.unrelatedRequestsDoNotSignalAnInterruptedSeek
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlatformSrtTest
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
@@ -464,6 +466,8 @@ object EngineJvmChecks {
             ::deliveredSeekRangeIsHalfOpenAndResponseRelative,
             ::continuationStopsAtReplacementOrEpochChange,
             ::staleReconnectRequiresSameOffsetWithinWindow,
+            ::rejectedReconnectWithoutTargetGetInterruptsOnlyItsSeek,
+            ::unrelatedRequestsDoNotSignalAnInterruptedSeek,
             ::reopensAtMostOncePerSeek,
             ::compactTrackLabelsKeepSuffixAndDistinguishCollisions,
             ::playerControlsWrapBeforeClippingSpeed,

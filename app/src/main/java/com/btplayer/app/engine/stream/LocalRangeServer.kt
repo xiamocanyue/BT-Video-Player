@@ -268,6 +268,12 @@ class LocalRangeServer internal constructor(
         tickets.values.firstOrNull { it.id == playbackSessionId }?.latestGetGeneration ?: -1L
     }
 
+    internal fun interruptedSeek(id: String, generation: Long): Boolean = synchronized(ticketsLock) {
+        val session = tickets.values.firstOrNull { it.id == id && it.mpv } ?: return false
+        session.demand.generation == generation &&
+            session.staleReconnect?.interruptedSeek(generation, session.latestGetGeneration) == true
+    }
+
     internal suspend fun recoverCommittedSeek(
         playbackSessionId: String, generation: Long, playbackReady: Boolean, mode: StaleCommittedReadMode,
     ): Boolean {
@@ -439,7 +445,7 @@ class LocalRangeServer internal constructor(
                     val stale = it.staleReconnect
                     if (stale != null) {
                         val start = (ByteRange.parse(parsed.range, it.ref.sizeBytes) as? ByteRange.Partial)?.first
-                        if (stale.matches(start, demand.generation, System.nanoTime())) {
+                        if (stale.rejectIfStale(start, demand.generation, System.nanoTime())) {
                             rejectedOffset = start
                             return@synchronized null
                         }

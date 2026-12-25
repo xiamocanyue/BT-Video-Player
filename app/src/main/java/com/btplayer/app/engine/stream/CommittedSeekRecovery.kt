@@ -33,7 +33,20 @@ internal fun shouldRecoverCommittedRead(
     latestGetGeneration < generation && !playbackReady && elapsedNs >= STALE_BLOCKED_READ_GRACE_NS
 
 /** A later seek can legitimately request the same offset before the reconnect window expires. */
-internal data class StaleReconnect(val offset: Long, val generation: Long, val cutAtNs: Long) {
+internal class StaleReconnect(val offset: Long, val generation: Long, val cutAtNs: Long) {
+    private var rejected = false
+
+    // Called under ticketsLock. A cut alone is not a failure: mpv normally requests
+    // the target range immediately after the obsolete reconnect receives 410.
+    fun rejectIfStale(start: Long?, currentGeneration: Long, nowNs: Long): Boolean {
+        if (!matches(start, currentGeneration, nowNs)) return false
+        rejected = true
+        return true
+    }
+
+    fun interruptedSeek(pendingGeneration: Long, latestGetGeneration: Long): Boolean =
+        rejected && generation == pendingGeneration && latestGetGeneration < generation
+
     fun matches(start: Long?, currentGeneration: Long, nowNs: Long): Boolean =
         currentGeneration == generation && start == offset && nowNs - cutAtNs in 0 until 2_000_000_000L
 }

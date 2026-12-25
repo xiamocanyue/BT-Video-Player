@@ -63,6 +63,28 @@ internal fun committedReadRecoveryRequiresAllConditions() {
     check(!shouldRecoverCommittedRead(8, null, 7, false, second)) // Old response is not waiting.
 }
 
+internal fun rejectedReconnectWithoutTargetGetInterruptsOnlyItsSeek() {
+    val stale = StaleReconnect(327_680, generation = 5, cutAtNs = 100)
+    check(!stale.interruptedSeek(5, 4))
+    check(stale.rejectIfStale(327_680, 5, 101))
+    check(stale.interruptedSeek(5, 4))
+    check(!stale.interruptedSeek(6, 4))
+    check(!stale.interruptedSeek(5, 5))
+    check(!stale.interruptedSeek(5, 6))
+    // A delayed second reconnect must not invalidate a successful replacement GET.
+    check(stale.rejectIfStale(327_680, 5, 102))
+    check(!stale.interruptedSeek(5, 5))
+}
+
+internal fun unrelatedRequestsDoNotSignalAnInterruptedSeek() {
+    val stale = StaleReconnect(393_216, generation = 3, cutAtNs = 100)
+    check(!stale.rejectIfStale(null, 3, 101))
+    check(!stale.rejectIfStale(485_730, 3, 101))
+    check(!stale.rejectIfStale(393_216, 4, 101))
+    check(!stale.rejectIfStale(393_216, 3, 2_000_000_100))
+    check(!stale.interruptedSeek(3, 2))
+}
+
 internal fun staleReconnectRequiresSameOffsetWithinWindow() {
     val cutAt = 100L
     val rejected = StaleReconnect(4100, generation = 8, cutAtNs = cutAt)

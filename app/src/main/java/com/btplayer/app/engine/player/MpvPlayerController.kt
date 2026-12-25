@@ -1163,7 +1163,11 @@ class MpvPlayerController(
         val waitingForPiece = ticket != null && item.clock.stalled(now, item.position) &&
             (activeBlocked != null || streams.waitingForPiece(ticket.playbackSessionId))
         if (progress.ended && ticket != null && !item.interrupted) {
-            item.interrupted = interruptedEnd(
+            // A cross-piece seek can end at the rejected reconnect without a target GET.
+            // Retry only that unfinished seek, keeping normal EOF and later seeks independent.
+            val interruptedSeek = trace != null && trace.targetMs < (item.duration ?: Long.MAX_VALUE) &&
+                streams.interruptedSeek(ticket.playbackSessionId, trace.generation)
+            item.interrupted = interruptedSeek || interruptedEnd(
                 item.position,
                 item.duration,
                 streams.recentReadFailure(ticket.playbackSessionId) || waitingForPiece,
