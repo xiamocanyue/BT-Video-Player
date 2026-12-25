@@ -385,6 +385,85 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun webVttSeparatesPaddedBlocksAndKeepsCueIds() {
+        val start = "WEBVTT\n\nNOTE editor\ncredit\n \t\n00:00.000 --> 00:01.000\n甲\n"
+        val next = "00:01,5-->00:03,0 line:80%\n乙"
+        for (gap in listOf(" ", "\t", "\u3000", " \t\u3000\n\u3000", " \t \n  ", "  \n \t\n\t \n   ", " \t\n")) {
+            for (id in listOf("", "part two\n")) {
+                val text = "$start$gap\n$id$next".replace("\n", "\r\n")
+                assertEquals("vtt", helper.detectFormat(text))
+                assertEquals("甲\n乙", subtitlePreview(text))
+                val output = playbackWebVtt(text)
+                val header = "WEBVTT\n\nNOTE editor\ncredit\n\n00:00.000 --> 00:01.000\n甲\n\n"
+                assertEquals("$header${id}00:01.500 --> 00:03.000 line:80%\n乙", output)
+                assertEquals(output, playbackWebVtt(output))
+            }
+        }
+    }
+
+    fun webVttRepairsIdeographicSpacingOnlyAtCueBoundaries() {
+        val header = "WEBVTT\n\nNOTE editor\n示例\n"
+        val body = "00:00.000\u3000-->\u300000:01.000\u3000line:80% align:start\n中\u3000文\n\u3000\n第二行"
+        val source = "$header\u3000\n$body\n \t\u3000\npart\u30002\n00:01.000 --> 00:02.000\n乙"
+        val expected = "$header\n00:00.000 --> 00:01.000 line:80% align:start\n中\u3000文\n\u3000\n第二行\n\n" +
+            "part\u30002\n00:01.000 --> 00:02.000\n乙"
+        assertEquals("vtt", helper.detectFormat("$header\u3000\n$body"))
+        assertEquals("中\u3000文\n第二行\n乙", subtitlePreview(source))
+        assertEquals(expected, playbackWebVtt(source))
+        assertEquals(expected, playbackWebVtt(expected))
+    }
+
+    fun webVttRepairsMissingSeparatorsAndKeepsNumericCueIds() {
+        val header = "WEBVTT\n\n"
+        val start = "00:00.000 --> 00:02.000\n第一行\n第二行\n"
+        val next = "00:02.000 --> 00:03.500 line:80%\n第三行"
+        for ((id, following) in listOf("" to "", "1\n" to "2\n", "041\n" to "042\n")) {
+            val packed = header + id + start + following + "00:02,0-->00:03,5 line:80%\n第三行"
+            val expected = header + id + start + "\n" + following + next
+            assertEquals("vtt", helper.detectFormat(packed))
+            assertEquals("第一行\n第二行\n第三行", subtitlePreview(packed))
+            assertEquals(expected, playbackWebVtt(packed.replace("\n", "\r\n")))
+            assertEquals(expected, playbackWebVtt(expected))
+        }
+        val third = "\n00:04.000 --> 00:06.000\n尾句"
+        assertEquals(header + start + "\n" + next + "\n" + third, playbackWebVtt(header + start + next + third))
+    }
+
+    fun webVttKeepsNumericDialogueAndIgnoresRangesInsideMetadata() {
+        val start = "00:00.000 --> 00:02.000\n"
+        val second = "00:02.000 --> 00:04.000"
+        for (kind in listOf("NOTE editor", "STYLE", "REGION")) {
+            val metadata = "WEBVTT\n\n$kind\n" + start + "注释\n$second\n示例\n"
+            assertEquals(metadata, playbackWebVtt(metadata))
+            assertEquals(null, helper.detectFormat(metadata))
+            assertEquals("", subtitlePreview(metadata))
+        }
+        val prefix = "WEBVTT\n\n1\n$start"
+        for (body in listOf("2", "价格\n99", "向左 --> 向右", "甲\n2\n乙")) {
+            val first = prefix + body + "\n"
+            assertEquals(first + "\n$second\n末句", playbackWebVtt(first + "$second\n末句"))
+            assertEquals("$body\n末句".lines().take(3).joinToString("\n"), subtitlePreview(first + "$second\n末句"))
+        }
+        val first = prefix + "台词\n"
+        for (rest in listOf("$second\n", "00:02.000 --> 00:01.000\n倒序", "00:01.000 --> 00:03.000\n重叠")) {
+            assertEquals(first + rest, playbackWebVtt(first + rest))
+        }
+    }
+
+    fun webVttKeepsDialogueAfterVisualSpacing() {
+        val timing = "00:01.000 --> 00:02.000"
+        for (spacing in listOf("\u00a0", "\u202f", " \t ", "\t \n   ")) {
+            val text = "WEBVTT\n\n$timing\n甲\n$spacing\n乙\n"
+            assertEquals(text, playbackWebVtt(text))
+            assertEquals("甲\n乙", subtitlePreview(text))
+            assertEquals("vtt", helper.detectFormat(text.replace("甲", spacing)))
+        }
+        val note = "WEBVTT\n\nNOTE editor\n\u00a0\n$timing\n示例"
+        assertEquals(null, helper.detectFormat(note))
+        assertEquals("", subtitlePreview(note))
+        assertEquals(note, playbackWebVtt(note))
+    }
+
     fun webVttPlaybackPreservesMetadataAndCueText() {
         val range = "00:00:01 --> 00:00:02"
         val notes = "WEBVTT\nKind: captions\nLanguage: zh\n\nNOTE editor\n$range\n\n" +

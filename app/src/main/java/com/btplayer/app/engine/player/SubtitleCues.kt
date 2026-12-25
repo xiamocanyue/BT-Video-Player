@@ -1,7 +1,9 @@
 package com.btplayer.app.engine.player
 
 private val cueTime = Regex("""(?:([0-9]{1,3}):)?([0-5][0-9]):([0-5][0-9])(?:[.,]([0-9]{1,3}))?""")
-private val cueRange = Regex("""([0-9:.,]+)[ \t]*-->[ \t]*([0-9:.,]+)([ \t]+.*)?""")
+// Include ideographic spaces from CJK editors, but keep non-breaking spaces inside cues.
+private const val VTT_SPACING = " \t\u3000"
+private val cueRange = Regex("""([0-9:.,]+)[$VTT_SPACING]*-->[$VTT_SPACING]*([0-9:.,]+)([$VTT_SPACING]+.*)?""")
 private val vttMetadata = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 
 private val srtRange = Regex("""$SRT_SPACE*([0-9:.,]+)$SRT_SPACE*-->$SRT_SPACE*([0-9:.,]+)(?:$SRT_SPACE+.*)?""")
@@ -19,14 +21,100 @@ internal fun increasing(start: String, end: String): Boolean {
     return to > from
 }
 
+// Spaces and tabs can be layout inside a cue. Buffer only those lines until
+// the next block is identifiable, including a possible ID before its timestamp.
+private fun paddedWebVttLines(text: String): Sequence<String> = sequence {
+    val padding = StringBuilder()
+    val lines = text.lineSequence().iterator()
+    var raw = lines.next()
+    while (true) {
+        val next = if (lines.hasNext()) lines.next() else null
+        if (raw.isNotEmpty() && raw.all { it in VTT_SPACING }) {
+            if (padding.isNotEmpty()) padding.append('\n')
+            padding.append(raw)
+        } else {
+            if (padding.isNotEmpty()) {
+                val newBlock = vttMetadata.matches(raw.trim()) || isWebVttTiming(raw) ||
+                    (next != null && isWebVttTiming(next))
+                when {
+                    raw.isEmpty() -> Unit // Already followed by a real separator.
+                    newBlock -> yield("")
+                    else -> yieldAll(padding.lineSequence())
+                }
+                padding.clear()
+            }
+            yield(raw)
+        }
+        raw = next ?: break
+    }
+    if (padding.isNotEmpty()) yieldAll(padding.lineSequence())
+}
+
+// A missing blank line otherwise makes libmpv display the next clock as dialogue.
+// Only split at a forward, non-overlapping range followed by another caption.
+internal fun webVttLines(text: String): Sequence<String> = sequence {
+    val lines = paddedWebVttLines(text).iterator()
+    var raw = lines.next()
+    var metadata = false
+    var previousEnd: Long? = null
+    var number: Int? = null
+    var hasText = false
+    var pendingId: String? = null
+    while (true) {
+        val next = if (lines.hasNext()) lines.next() else null
+        val end = previousEnd
+        val line = raw.trim()
+        if (end == null && vttMetadata.matches(line)) metadata = true
+        val range = if (metadata) null else webVttRange(raw)
+        val split = end != null && range != null && range.first >= end &&
+            !next.isNullOrBlank() && !isWebVttTiming(next)
+
+        if (split) yield("")
+        pendingId?.let { yield(it) }
+        val id = line.toIntOrNull()?.takeIf { it >= 0 && line.all { ch -> ch in '0'..'9' } }
+        // A standalone number may be dialogue. Only move consecutive IDs after text.
+        val hold = hasText && id != null && number == id - 1 && next != null && isWebVttTiming(next)
+        when {
+            raw.isEmpty() -> {
+                metadata = false
+                previousEnd = null
+                number = null
+                hasText = false
+            }
+            range != null && (end == null || split) -> {
+                if (split) number = pendingId?.trim()?.toIntOrNull()
+                previousEnd = range.last
+                hasText = false
+            }
+            end == null -> number = id
+            line.isNotEmpty() -> hasText = true
+        }
+        pendingId = if (hold) raw else null
+        if (!hold) yield(raw)
+        raw = next ?: break
+    }
+}
+
+private fun isWebVttTiming(raw: String) = webVttRange(raw) != null
+
+private fun webVttRange(raw: String): LongRange? {
+    if ("-->" !in raw) return null
+    val range = cueRange.matchEntire(raw.trim()) ?: return null
+    val start = timestampMs(range.groupValues[1]) ?: return null
+    val end = timestampMs(range.groupValues[2]) ?: return null
+    return (start..end).takeIf { start < end }
+}
+
 /** A time range alone may be an empty lead-in. Keep looking until a cue has a body. */
 internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
     val timing = if (webVtt) cueRange else srtRange
     var skipBlock = false
     var timed = false
-    for (raw in text.lineSequence()) {
+    val lines = if (webVtt) webVttLines(text) else text.lineSequence()
+    for (raw in lines) {
         val line = raw.trim()
         if (line.isEmpty()) {
+            if (webVtt && raw.isNotEmpty()) continue
             skipBlock = false
             timed = false
             continue
@@ -52,7 +140,7 @@ private fun webVttTime(value: String): String {
 // libmpv probes the signature at byte zero and can silently skip cues with no
 // fractional seconds, comma decimals, or a missing blank line after the header.
 internal fun playbackWebVtt(text: String): String {
-    val lines = text.trimStart().lineSequence().iterator()
+    val lines = webVttLines(text.trimStart()).iterator()
     val signature = lines.next()
     if (!signature.startsWith("WEBVTT", ignoreCase = true) ||
         (signature.length > 6 && signature[6] !in " \t")
@@ -80,7 +168,10 @@ internal fun playbackWebVtt(text: String): String {
             }
             if (inHeader) append('\n')
             val (start, end, settings) = range.destructured
-            append(webVttTime(start)).append(" --> ").append(webVttTime(end)).append(settings)
+            append(webVttTime(start)).append(" --> ").append(webVttTime(end))
+            val spacing = settings.takeWhile { it in VTT_SPACING }
+            if ('\u3000' in spacing) append(' ').append(settings, spacing.length, settings.length)
+            else append(settings)
             skipBlock = true
         }
     }
