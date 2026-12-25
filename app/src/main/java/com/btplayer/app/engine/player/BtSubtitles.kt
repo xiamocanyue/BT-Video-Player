@@ -44,10 +44,10 @@ private fun languageTag(codes: String, names: String) =
 
 // Keep single characters on the token side so that words such as 简介 or 英雄 are not language tags.
 private val simplified = languageTag(
-    "chs|zhs|$chineseCode[-_]?(?:cn|hans|sg)|sc|[简簡]|${bilingual("[简簡]", "[英日]")}", "简体|簡體|简中|簡中",
+    "chs|zhs|$chineseCode[-_.]?(?:cn|hans|sg)|sc|[简簡]|${bilingual("[简簡]", "[英日]")}", "简体|簡體|简中|簡中",
 )
 private val traditional = languageTag(
-    "cht|zht|$chineseCode[-_]?(?:tw|hant|hk|mo)|tc|繁|${bilingual("繁", "[英日]")}", "繁体|繁體|繁中",
+    "cht|zht|$chineseCode[-_.]?(?:tw|hant|hk|mo)|tc|繁|${bilingual("繁", "[英日]")}", "繁体|繁體|繁中",
 )
 private val chinese = languageTag("$chineseCode|chinese|${bilingual("中", "[英日]")}", "中文")
 private val english = languageTag("en|eng|english|英|${bilingual("英", "[简簡繁中日]")}", "英文|英语|英語")

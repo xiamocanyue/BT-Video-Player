@@ -199,6 +199,8 @@ object EngineJvmChecks {
             BtSubtitlesTest()::bilingualTagsRequireWholeTokens,
             BtSubtitlesTest()::shortChineseTagsAreRankedBeforeTheLimitButNotInsideWords,
             BtSubtitlesTest()::chineseRegionAndScriptTagsRespectThePreferredVariant,
+            BtSubtitlesTest()::dottedChineseTagsSurviveTheBtTrackLimit,
+            BtSubtitlesTest()::dottedChineseTagsRequireCompleteScriptOrRegionTokens,
             BtSubtitlesTest()::latePreferredTrackNeverOverridesAManualChoice,
             BtSubtitlesTest()::watchesAreIndependentAndStopAfterFirstCompleteRange,
             BtSubtitlesTest()::platformFiltersUnsupportedFilesBeforeRankingAndCapping,
