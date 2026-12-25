@@ -46,11 +46,67 @@ class SecondarySubtitleTest {
         val active = SecondarySubtitle(2L, File("second.srt"))
         for (id in listOf(1L, 2L, 3L)) {
             val removed = mutableListOf<Long>()
-            val next = finishSubtitleReplacement(id, active, "1",
+            val next = MpvSubtitleVisibility().installSubtitleTrack(id, active, true,
+                currentSid = { "1" }, add = {},
                 remove = { removed += it }, addedId = { error("unexpected lookup") },
-                selectPrimary = { error("unexpected rollback") })
+                set = { _, _ -> error("unexpected rollback") })
             assertEquals(listOf(id), removed)
             assertEquals(if (id == active.id) null else active, next)
+        }
+    }
+
+    fun failedImportKeepsTheHiddenPairAttached() {
+        val active = SecondarySubtitle(2L, File("second.srt"))
+        for (target in listOf(null, 1L, 2L)) {
+            val visibility = MpvSubtitleVisibility()
+            visibility.change(true, true) { _, _ -> }
+            val rejected = IOException("invalid subtitle")
+            val error = runCatching {
+                visibility.installSubtitleTrack(target, active, true,
+                    currentSid = { "1" }, add = { throw rejected },
+                    remove = { error("removed a track") }, addedId = { error("no new track") },
+                    set = { _, _ -> error("changed hidden selection") })
+            }.exceptionOrNull()
+            check(error === rejected && visibility.hidden)
+        }
+    }
+
+    fun hiddenImportRestoresBothLayersOnFailureAndOnlyRevealsSelectedFiles() {
+        val active = SecondarySubtitle(2L, File("second.srt"))
+        for (failure in listOf("secondary-sub-visibility", "remove", null)) {
+            val visibility = MpvSubtitleVisibility()
+            val properties = mutableMapOf("sid" to "1", "secondary-sid" to "2")
+            visibility.change(true, true) { key, value -> properties[key] = value }
+            val before = properties.toMap()
+            val removed = mutableListOf<Long>()
+            var secondary: SecondarySubtitle? = active
+            fun install(select: Boolean) {
+                secondary = visibility.installSubtitleTrack(if (select) 1L else null, secondary, select,
+                    currentSid = { properties.getValue("sid") },
+                    add = { if (select) properties["sid"] = "3" },
+                    remove = {
+                        if (it == 1L && failure == "remove") throw IOException("stale")
+                        removed += it
+                    },
+                    addedId = { 3L },
+                    set = { key, value ->
+                        if (key == failure) throw IOException("visibility")
+                        properties[key] = value
+                    })
+            }
+            install(false) // An automatic companion can arrive while CC is off.
+            check(visibility.hidden && secondary == active && properties == before)
+            val error = runCatching { install(true) }.exceptionOrNull()
+            if (failure != null) {
+                check(error is IOException && visibility.hidden && secondary == active)
+                assertEquals(before, properties)
+                assertEquals(listOf(3L), removed)
+            } else {
+                check(error == null && !visibility.hidden && secondary == null)
+                assertEquals(listOf(1L), removed)
+                assertEquals(mapOf("sid" to "3", "secondary-sid" to "no",
+                    "sub-visibility" to "yes", "secondary-sub-visibility" to "yes"), properties)
+            }
         }
     }
 
@@ -62,14 +118,15 @@ class SecondarySubtitleTest {
             val failed = IOException("stale track")
             val removed = mutableListOf<Long>()
             val thrown = runCatching {
-                secondary = finishSubtitleReplacement(2L, secondary, prior,
+                secondary = MpvSubtitleVisibility().installSubtitleTrack(2L, secondary, true,
+                    currentSid = { prior }, add = {},
                     remove = { id ->
                         removed += id
                         if (id == 2L) throw failed
                         if (cleanupFails) throw IOException("cleanup")
                     },
                     addedId = { 4L },
-                    selectPrimary = { primary = it },
+                    set = { key, value -> check(key == "sid"); primary = value },
                 )
             }.exceptionOrNull()
             check(thrown === failed)

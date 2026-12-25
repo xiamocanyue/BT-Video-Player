@@ -479,7 +479,7 @@ class MpvPlayerController internal constructor(
         val url = streams.nextPlaybackUrl(requireNotNull(item.ticket))
         item.backendEpoch++
         item.input = MediaInput.Http(url)
-        item.secondaryRestore.capture(current.secondary)
+        if (!current.subtitlesHidden) item.secondaryRestore.capture(current.secondary)
         current.reopenForSeek(url, target, if (item.loaded) item.subtitles.tracks.map { it.file } else emptyList(), retry)
         item.position = target
         item.retries.started()
@@ -745,7 +745,8 @@ class MpvPlayerController internal constructor(
     }
 
     private suspend fun PlaybackBackend.displayTracks(): List<SubtitleTrackInfo> {
-        val tracks = subtitleTracks()
+        val raw = subtitleTracks()
+        val tracks = if (this is MpvBackend && subtitlesHidden) raw.showSelection(null) else raw
         val imports = media?.subtitles?.tracks?.takeIf { it.isNotEmpty() } ?: return tracks
         val byName = imports.associateBy { it.file.name }
         return tracks.map { track ->
@@ -820,19 +821,52 @@ class MpvPlayerController internal constructor(
             current?.selectSubtitle(trackId)
             if (trackId == null) item.secondaryRestore.clear()
             val tracks = current?.displayTracks().orEmpty()
-            val choice = when {
-                trackId == null -> SavedSubtitle.Off
-                file != null -> item.subtitles.tracks.firstOrNull { it.file == file }?.savedChoice()
-                else -> rememberEmbedded(tracks, trackId)
-            }
-            selectedSubtitle = SubtitleChoice(trackId, file)
-            updateSubtitleSettings(subtitleSettings.value.copy(choice = choice))
-            mutableTracks.value = tracks
-            item.hiddenSubtitles = null
+            rememberSelection(item, trackId, file, tracks)
             true
         } catch (error: IOException) {
             DiagnosticLog.w("BtPlayer", "Select subtitle failed · ${DiagnosticLog.errorSummary(error)}")
             false
+        }
+    }
+
+    private fun rememberSelection(
+        item: Media, trackId: Long?, file: File?, tracks: List<SubtitleTrackInfo>, hidden: HiddenSubtitles? = null,
+    ) {
+        val choice = when {
+            trackId == null -> SavedSubtitle.Off
+            file != null -> item.subtitles.tracks.firstOrNull { it.file == file }?.savedChoice()
+            else -> rememberEmbedded(tracks, trackId)
+        }
+        selectedSubtitle = SubtitleChoice(trackId, file)
+        updateSubtitleSettings(subtitleSettings.value.copy(choice = choice))
+        mutableTracks.value = tracks
+        item.hiddenSubtitles = hidden
+    }
+
+    private suspend fun toggleMpvVisibility(item: Media, current: MpvBackend): Boolean {
+        val tracks = mutableTracks.value
+        val files = current.activeSubtitleFiles
+        val primary = tracks.firstOrNull { it.isSelected }
+        val secondary = tracks.firstOrNull { it.isSecondary }
+        val pair = if (current.subtitlesHidden) {
+            item.hiddenSubtitles?.resolve(tracks, files) ?: return false
+        } else {
+            if (primary == null || (primary.isExternal && primary.trackId !in files) ||
+                (secondary?.isExternal == true && secondary.trackId !in files)
+            ) return false
+            SubtitleSelection(primary.trackId, secondary?.trackId)
+        }
+        // Commit the UI and per-video memory even if the initiating composable is disposed.
+        return withContext(NonCancellable) {
+            if (!current.toggleVisibility(pair)) return@withContext false
+            if (current.subtitlesHidden) {
+                item.secondaryRestore.clear()
+                val hidden = HiddenSubtitles(requireNotNull(primary), secondary, files)
+                rememberSelection(item, null, null, tracks.showSelection(null), hidden)
+            } else {
+                rememberSelection(item, pair.primary, files[pair.primary], tracks.showSelection(pair))
+            }
+            true
         }
     }
 
@@ -843,6 +877,8 @@ class MpvPlayerController internal constructor(
         val current = backend ?: return@operation false
         if (activeHost !== host || !item.loaded || item.reopenStartedMs != null) return@operation false
         try {
+            // First activation, changed IDs, backend recreation and MediaPlayer use normal selection.
+            if (current is MpvBackend && toggleMpvVisibility(item, current)) return@operation true
             val tracks = current.displayTracks()
             val primary = tracks.firstOrNull { it.isSelected }
             if (primary != null) {
@@ -880,6 +916,7 @@ class MpvPlayerController internal constructor(
         val item = media ?: return@operation false
         val current = backend as? MpvBackend ?: return@operation false
         if (activeHost !== host || !item.loaded || item.reopenStartedMs != null) return@operation false
+        if (current.subtitlesHidden && id != null) return@operation false
         try {
             current.selectSecondary(id, item.secondaryPosition)
             item.secondaryRestore.clear()
@@ -1004,6 +1041,7 @@ class MpvPlayerController internal constructor(
                 current?.subtitle(it, replaceId, select)
             }
             if (select) {
+                item.hiddenSubtitles = null
                 val automatic = candidate?.takeUnless { it.rememberedBy(saved) }
                 selectedSubtitle = SubtitleChoice(null, file, automatic?.rank)
             }
@@ -1606,7 +1644,7 @@ class MpvPlayerController internal constructor(
         withContext(NonCancellable) {
             try {
                 val item = media
-                if (previous is MpvBackend) item?.secondaryRestore?.capture(previous.secondary)
+                if (previous is MpvBackend && !previous.subtitlesHidden) item?.secondaryRestore?.capture(previous.secondary)
                 if (previous != null && item?.ticket != null) {
                     item.input = MediaInput.Http(streams.nextPlaybackUrl(item.ticket))
                 }

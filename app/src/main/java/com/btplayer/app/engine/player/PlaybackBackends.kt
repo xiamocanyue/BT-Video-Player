@@ -121,6 +121,10 @@ internal class MpvBackend private constructor(
     private var paused = true
     private var redrawAfterResize = false
     private var subtitleArea: MpvSubtitleArea? = null
+    private val visibility = MpvSubtitleVisibility()
+    val subtitlesHidden get() = visibility.hidden
+    var activeSubtitleFiles: Map<Long, File> = emptyMap()
+        private set
     private var measuredAspect: AspectMode? = null
     private var secondaryPosition = SECONDARY_POSITION
     private var failed = false
@@ -254,6 +258,9 @@ internal class MpvBackend private constructor(
         if (!isHttp || !url.startsWith("http://127.0.0.1:") || (replacement != null && !retry)) {
             throw IOException("libmpv stream cannot be reopened")
         }
+        // A replacement may assign different IDs. Reopen as off and let HiddenSubtitles
+        // resolve the original pair by file or embedded metadata on the next tap.
+        clearHiddenSelection()
         val subtitle = trackChoice("sid")
         val selectedExternal = seekSubtitle.forReopen(subtitle, ::externalSubtitlePath)
         val options = "start=${positionMs / 1000.0}"
@@ -357,35 +364,55 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun subtitle(file: File, replaceId: Long?, select: Boolean) = withContext(Dispatchers.IO) {
-        // The replaced track may be secondary or unselected. Roll back to the actual
-        // primary (including "no"), never infer it from the replacement target.
-        val previousSid = if (replaceId != null) bridge.get(handle, "sid") ?: "no" else null
-        command("sub-add", file.absolutePath, if (select) "select" else "auto")
-        if (replaceId != null && previousSid != null) {
-            secondary = finishSubtitleReplacement(
-                replaceId, secondary, previousSid,
-                remove = { command("sub-remove", it.toString()) },
-                addedId = { externalSubtitles().entries.firstOrNull { it.value == file }?.key },
-                selectPrimary = { setting("sid", it) },
-            )
-        }
+        secondary = visibility.installSubtitleTrack(
+            replaceId, secondary, select,
+            currentSid = { bridge.get(handle, "sid") ?: "no" },
+            add = { command("sub-add", file.absolutePath, if (select) "select" else "auto") },
+            remove = { command("sub-remove", it.toString()) },
+            addedId = { externalSubtitles().entries.firstOrNull { it.value == file }?.key },
+            set = ::setting,
+        )
     }
 
     override suspend fun subtitleTracks(): List<SubtitleTrackInfo> = withContext(Dispatchers.IO) {
         val count = bridge.get(handle, "track-list/count")?.toIntOrNull()?.coerceIn(0, 256) ?: 0
         val second = bridge.get(handle, "secondary-sid")?.toLongOrNull()
-        (0 until count).mapNotNull { index ->
+        val files = mutableMapOf<Long, File>()
+        val tracks = (0 until count).mapNotNull { index ->
             val prefix = "track-list/$index/"
             if (bridge.get(handle, prefix + "type") != "sub") return@mapNotNull null
             val id = bridge.get(handle, prefix + "id")?.toLongOrNull() ?: return@mapNotNull null
+            val external = bridge.get(handle, prefix + "external") == "yes"
+            val selected = id != second && bridge.get(handle, prefix + "selected") == "yes"
+            // Capture just the active pair during the normal poll, not another scan on every tap.
+            if (external && (selected || id == second)) {
+                bridge.get(handle, prefix + "external-filename")?.let { files[id] = File(it) }
+            }
             SubtitleTrackInfo(
                 id, bridge.get(handle, prefix + "title"), bridge.get(handle, prefix + "lang"),
-                isExternal = bridge.get(handle, prefix + "external") == "yes",
-                isSecondary = id == second,
-                // mpv reports both tracks as selected. Editing and the main picker only target sid.
-                isSelected = id != second && bridge.get(handle, prefix + "selected") == "yes",
+                isExternal = external, isSecondary = id == second, isSelected = selected,
             )
         }
+        activeSubtitleFiles = files
+        tracks
+    }
+
+    suspend fun toggleVisibility(pair: SubtitleSelection): Boolean = withContext(Dispatchers.IO) {
+        // The UI snapshot may predate a track change. Never reveal a different pair.
+        if (trackChoice("sid")?.toLongOrNull() != pair.primary ||
+            trackChoice("secondary-sid")?.toLongOrNull() != pair.secondary
+        ) return@withContext false
+        visibility.change(!visibility.hidden, pair.secondary != null, ::setting)
+        true
+    }
+
+    // Explicit selection and stream replacement discard hidden tracks. Imports commit separately.
+    private fun clearHiddenSelection() {
+        if (!visibility.hidden) return
+        if (secondary != null) setting("secondary-sid", "no")
+        setting("sid", "no")
+        visibility.change(false, secondary != null, ::setting)
+        secondary = null
     }
 
     var secondary: SecondarySubtitle? = null
@@ -419,6 +446,7 @@ internal class MpvBackend private constructor(
     }
 
     override suspend fun selectSubtitle(id: Long?) = withContext(Dispatchers.IO) {
+        clearHiddenSelection()
         val second = secondary?.takeIf { id == null || id == it.id }
         if (second != null) setting("secondary-sid", "no")
         try {

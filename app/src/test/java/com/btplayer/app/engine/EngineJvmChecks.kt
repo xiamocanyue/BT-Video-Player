@@ -94,6 +94,10 @@ import com.btplayer.app.engine.stream.verifiedReadsLeaveTheNetworkWaitWithoutCan
 import com.btplayer.app.engine.stream.staleBlockedReadCancelsOnlyWhenWaitingPastGrace
 import com.btplayer.app.ui.player.compactTrackLabelsKeepSuffixAndDistinguishCollisions
 import com.btplayer.app.ui.player.playerControlsWrapBeforeClippingSpeed
+import com.btplayer.app.engine.player.quickVisibilityOnlyChangesTheAttachedSubtitleLayers
+import com.btplayer.app.engine.player.quickVisibilityRollsBackIfTheSecondLayerFails
+import com.btplayer.app.engine.player.hiddenTrackPollDoesNotReenableThePair
+import com.btplayer.app.engine.player.previewUsesThePlatformSubtitleSizeAcrossSliderSteps
 import com.btplayer.app.engine.player.quickSubtitleToggleRestoresThePrimaryOrOpensThePicker
 import com.btplayer.app.engine.player.quickSubtitleToggleRestoresBothFilesAcrossTrackIdChanges
 import com.btplayer.app.engine.player.quickSubtitleToggleNeverAssignsTheSameTrackTwice
@@ -297,6 +301,8 @@ object EngineJvmChecks {
             MpvOptionsTest()::reloadAndPartialFailureReplayAllPlaybackOptions,
             SecondarySubtitleTest()::secondaryPositionClearsTheToolbarAndResetsWhenHidden,
             SecondarySubtitleTest()::refreshingAnExternalTrackOnlyClearsTheRemovedSecondary,
+            SecondarySubtitleTest()::failedImportKeepsTheHiddenPairAttached,
+            SecondarySubtitleTest()::hiddenImportRestoresBothLayersOnFailureAndOnlyRevealsSelectedFiles,
             SecondarySubtitleTest()::failedReplacementRestoresTheOriginalPrimaryEvenIfCleanupFails,
             SecondarySubtitleTest()::onlyDistinctTracksCanBeSecondary,
             SecondarySubtitleTest()::externalSecondaryFollowsFileAcrossTrackRenumbering,
@@ -513,6 +519,10 @@ object EngineJvmChecks {
             ::reopensAtMostOncePerSeek,
             ::compactTrackLabelsKeepSuffixAndDistinguishCollisions,
             ::playerControlsWrapBeforeClippingSpeed,
+            ::quickVisibilityOnlyChangesTheAttachedSubtitleLayers,
+            ::quickVisibilityRollsBackIfTheSecondLayerFails,
+            ::hiddenTrackPollDoesNotReenableThePair,
+            ::previewUsesThePlatformSubtitleSizeAcrossSliderSteps,
             ::quickSubtitleToggleRestoresThePrimaryOrOpensThePicker,
             ::quickSubtitleToggleRestoresBothFilesAcrossTrackIdChanges,
             ::quickSubtitleToggleNeverAssignsTheSameTrackTwice,

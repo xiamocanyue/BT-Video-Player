@@ -47,19 +47,53 @@ private val scaleRange = 0.6f..1.8f
 // Round both the label and the slider input so e.g. 1.05f never truncates to 104%.
 internal fun subtitleScalePercent(scale: Float): Int = (scale.coerceIn(scaleRange) * 100).roundToInt()
 
+internal fun subtitleTextSizeSp(scale: Float): Float = 18f * scale.coerceIn(scaleRange)
+
 @Composable
-internal fun SubtitleScaleControls(scale: Float, onChange: (Float) -> Unit) {
+private fun SubtitleScalePreview(scale: Float, appearance: SubtitleAppearance, modifier: Modifier) {
+    // Reserve a full line at 180% so dragging the slider never moves it down.
+    val previewHeight = with(LocalDensity.current) { 48.sp.toDp() } + boxPaddingY * 2
+    Box(
+        modifier.heightIn(min = maxOf(48.dp, previewHeight)).background(
+            Brush.horizontalGradient(listOf(Color(0xFF203455), Color(0xFF406478))),
+            RoundedCornerShape(10.dp),
+        ),
+        contentAlignment = Alignment.Center,
+    ) {
+        BasicText(
+            "字幕预览",
+            style = TextStyle(
+                fontSize = subtitleTextSizeSp(scale).sp, lineHeight = (23f / 18f).em,
+                color = Color(appearance.color.argb), shadow = Shadow(color = Color.Black, blurRadius = 5f),
+            ),
+            modifier = Modifier.background(
+                if (appearance.darkBackground) Color(0xB8000000) else Color.Transparent, RoundedCornerShape(4.dp),
+            ).padding(horizontal = boxPaddingX, vertical = boxPaddingY),
+        )
+    }
+}
+
+@Composable
+internal fun SubtitleScaleControls(scale: Float, appearance: SubtitleAppearance, onChange: (Float) -> Unit) {
     val percent = subtitleScalePercent(scale)
     Column(Modifier.fillMaxWidth()) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "字号缩放：$percent%",
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.bodySmall,
-                fontFamily = FontFamily.Monospace,
-                color = LocalBtPalette.current.inkPrimary,
-            )
-            TextButton(enabled = scale != 1f, onClick = { onChange(1f) }) { Text("重置字号") }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            // Keep the slider and encoding action within reach in short landscape windows.
+            val inline = maxWidth >= 440.dp * LocalDensity.current.fontScale
+            Column {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "字号缩放：$percent%",
+                        modifier = if (inline) Modifier.padding(end = 12.dp) else Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                        color = LocalBtPalette.current.inkPrimary,
+                    )
+                    if (inline) SubtitleScalePreview(scale, appearance, Modifier.weight(1f))
+                    TextButton(enabled = scale != 1f, onClick = { onChange(1f) }) { Text("重置字号") }
+                }
+                if (!inline) SubtitleScalePreview(scale, appearance, Modifier.fillMaxWidth())
+            }
         }
         Slider(
             value = scale,
@@ -86,12 +120,12 @@ internal fun BoxScope.StyledSubtitle(
         contentAlignment = Alignment.BottomCenter,
     ) {
         val style = TextStyle(
-            color = Color(appearance.color.argb), fontSize = (18 * scale).sp,
+            color = Color(appearance.color.argb), fontSize = subtitleTextSizeSp(scale).sp,
             lineHeight = (23f / 18f).em, textAlign = TextAlign.Center,
             shadow = Shadow(color = Color.Black, blurRadius = 5f),
         )
         var inset = 0.dp
-        var requested = 18 * scale
+        var requested = subtitleTextSizeSp(scale)
         if (lock != null) {
             val measurer = rememberTextMeasurer()
             with(LocalDensity.current) {

@@ -62,24 +62,40 @@ internal fun secondarySubtitlePosition(playerHeight: Int, topBarHeight: Int): In
 internal fun List<SubtitleTrackInfo>.secondaryChoices(): List<SubtitleTrackInfo> =
     if (none { it.isSelected }) emptyList() else filterNot { it.isSelected }
 
-// sub-add has already succeeded. Only forget an active secondary after mpv removes
-// its old track. If removal fails, discard the new file's track and restore the pair.
-internal inline fun finishSubtitleReplacement(
-    replaceId: Long,
+// Leave the hidden pair attached until sub-add accepts the file. A failed import must
+// not turn the next quick toggle into a full track reload.
+internal inline fun MpvSubtitleVisibility.installSubtitleTrack(
+    replaceId: Long?,
     secondary: SecondarySubtitle?,
-    previousSid: String,
+    select: Boolean,
+    currentSid: () -> String,
+    add: () -> Unit,
     remove: (Long) -> Unit,
     addedId: () -> Long?,
-    selectPrimary: (String) -> Unit,
+    noinline set: (String, String) -> Unit,
 ): SecondarySubtitle? {
+    val reveal = select && hidden
+    // The replaced track may be secondary or unselected. Preserve the actual primary.
+    val previousSid = if (replaceId != null || reveal) currentSid() else null
+    add()
     try {
-        remove(replaceId)
+        if (reveal) {
+            // sub-add already selected the new primary. Only detach the old secondary.
+            if (secondary != null) set("secondary-sid", "no")
+            change(false, secondary != null, set)
+        }
+        // Remove the old track last so every preceding step can still be rolled back.
+        if (replaceId != null) remove(replaceId)
     } catch (failure: IOException) {
+        if (reveal) runCatching { change(true, secondary != null, set) }.onFailure(failure::addSuppressed)
         runCatching { addedId()?.let(remove) }.onFailure(failure::addSuppressed)
-        runCatching { selectPrimary(previousSid) }.onFailure(failure::addSuppressed)
+        if (previousSid != null) runCatching { set("sid", previousSid) }.onFailure(failure::addSuppressed)
+        if (reveal && secondary != null) {
+            runCatching { set("secondary-sid", secondary.id.toString()) }.onFailure(failure::addSuppressed)
+        }
         throw failure
     }
-    return secondary?.takeUnless { it.id == replaceId }
+    return secondary?.takeUnless { reveal || it.id == replaceId }
 }
 
 // mpv has separate clocks for the two tracks. The player exposes one shared offset.
