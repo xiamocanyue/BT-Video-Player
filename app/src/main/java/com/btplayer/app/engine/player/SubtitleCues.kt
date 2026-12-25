@@ -116,7 +116,7 @@ internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
         if (line.isEmpty()) {
             if (webVtt && raw.isNotEmpty()) continue
             skipBlock = false
-            timed = false
+            if (webVtt || raw.isEmpty()) timed = false
             continue
         }
         if (skipBlock) continue
@@ -127,7 +127,9 @@ internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
         val range = if ("-->" in line) timing.matchEntire(line) else null
         if (range != null) {
             timed = if (webVtt) increasing(range.groupValues[1], range.groupValues[2]) else increasingSrt(line)
-        } else if (timed) return true
+        } else if (timed && (webVtt || !line.isSrtBlank())) {
+            return true
+        }
     }
     return false
 }

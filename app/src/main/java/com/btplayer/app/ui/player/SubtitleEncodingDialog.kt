@@ -30,7 +30,9 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
+import com.btplayer.app.engine.player.srtLines
 import com.btplayer.app.engine.player.plainSubtitleText
+import com.btplayer.app.engine.player.srtSequenceNumber
 import com.btplayer.app.engine.player.srtTimingLine
 import com.btplayer.app.engine.player.webVttLines
 import com.btplayer.app.ui.components.FilterChipPill
@@ -184,7 +186,7 @@ internal fun subtitlePreview(text: String): String {
         // A literal [Events] in the body of a timed cue is dialogue, even on its own line.
         lines.takeWhile { !isPreviewTiming(it) }.any { it.equals("[Events]", true) } ->
             previewAss(lines.dropWhile { !it.equals("[Events]", true) }.drop(1))
-        else -> previewSrt(lines)
+        else -> previewSrt(source.lineSequence().srtLines(keepSpacing = false).map { it.trim() })
     }
     return dialogue.flatMap { line ->
         val sample = line.take(512)
@@ -259,11 +261,7 @@ private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
     // blank separators, only a consecutive number after dialogue starts a new cue.
     for (line in lines + "") {
         val timing = isPreviewTiming(line)
-        val number = if (timing) {
-            pending?.trim { it.isWhitespace() || it == '\uFEFF' || it == '\u200B' }
-                ?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
-                ?.takeIf { !inCue || (hasText && index == it - 1) }
-        } else null
+        val number = if (timing) srtSequenceNumber(pending, inCue, hasText, index) else null
         if (pending != null && number == null && (inCue || !timed)) {
             yield(pending)
             hasText = true

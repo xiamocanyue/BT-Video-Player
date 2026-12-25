@@ -58,18 +58,17 @@ internal class PlatformSrt(lines: Sequence<String>) {
         var pending: String? = null
         val text = StringBuilder()
         // A timing line also starts a cue when the usual blank separator is missing.
-        for (line in lines + "") {
+        for (line in lines.srtLines(keepSpacing = true) + "") {
             val next = if ("-->" in line) timing.matchEntire(line.trim().removePrefix("\uFEFF")) else null
             // Hold one line back to distinguish dialogue from the next index.
             // Even a consecutive number can be the cue's only line of dialogue.
-            val index = if (next == null) null else pending?.trim()?.removePrefix("\uFEFF")
-                ?.takeIf { it.all(Char::isDigit) }?.toIntOrNull()
-                ?.takeIf { header == null || (text.isNotEmpty() && number == it - 1) }
+            val index = if (next == null) null else
+                srtSequenceNumber(pending, header != null, text.isNotEmpty(), number)
             if (header != null && pending != null && index == null) {
                 if (text.isNotEmpty()) text.append('\n')
                 text.append(pending)
             }
-            if (next == null && line.isNotBlank()) {
+            if (next == null && line.isNotEmpty()) {
                 pending = line
                 continue
             }

@@ -257,7 +257,8 @@ class SubtitleCharsetTest {
     fun srtWhitespaceRepairPreservesDialogueAndRejectsSplitRanges() {
         val body = "你　-->　我\n　42　\n"
         val raw = "1\n00:00:01,000 --> 00:00:02,000\n$body" + "00:00:02,000-->00:00:03,000\n终点"
-        assertEquals(raw.replace("000-->00", "000 --> 00"), helper.playbackSrt(raw))
+        val expected = "1\n00:00:01,000 --> 00:00:02,000\n$body\n2\n00:00:02,000 --> 00:00:03,000\n终点"
+        assertEquals(expected, helper.playbackSrt(raw))
         assertEquals("你　-->　我\n42\n终点", subtitlePreview(raw))
         assertEquals("17\n00:00:01,000 --> 00:00:02,000\n台词",
             helper.playbackSrt("片名\n\n　17　\n\uFEFF00:00:01,000-->00:00:02,000\n台词"))
@@ -309,6 +310,109 @@ class SubtitleCharsetTest {
         }
         assertEquals(null, helper.detectFormat("WEBVTT\n\n00:00.000000 --> 00:02.555555\n台词"))
         assertEquals(null, helper.detectFormat("00:00:00,000000 --> 00:00:05,123456\n"))
+    }
+
+    fun paddedBreaksBeforeSrtHeadersKeepNumbersAndRemoveInvisibleRows() {
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n"
+        val next = "00:00:02,000 --> 00:00:03,000\n终点"
+        for (pad in listOf(" ", "\t", "\u3000", "\u00A0", "\uFEFF", "\u200B", " \n\t\n\u3000")) {
+            for ((body, index) in listOf("第一句" to "22.\n", "年份\n2026" to "", "2" to "")) {
+                val raw = "$first$body\n$pad\n$index$next"
+                val copy = helper.playbackSrt(raw)
+                val expectedIndex = if (index.isEmpty()) "2" else "22"
+                assertEquals("$first$body\n\n$expectedIndex\n$next", copy)
+                assertEquals(copy, helper.playbackSrt(copy))
+                assertEquals("$body\n终点", subtitlePreview(raw))
+                for (text in listOf(raw, copy)) {
+                    val timeline = PlatformSrt(text.lineSequence())
+                    assertEquals(body, timeline.frameAt(1_999).text)
+                    assertEquals("终点", timeline.frameAt(2_000).text)
+                }
+            }
+            assertEquals(null, helper.detectFormat(first + pad))
+        }
+    }
+
+    fun paddedBreaksPreserveDialogueSpacingAndHandleLongRuns() {
+        val first = "1\r\n00:00:01,000 --> 00:00:02,000\r\n　第一句　\r\n"
+        val second = "2\r\n00:00:02,000 --> 00:00:03,000\r\n下一句"
+        val inside = "\u00A0\r\n  第二行　\r\n"
+        val raw = first + inside + "\t\r\n".repeat(10_000) + second
+        assertEquals(first + inside + "\r\n" + second, helper.playbackSrt(raw))
+    }
+
+    fun bilingualSrtRowsSurvivePlaybackCopyPreviewAndSeek() {
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n"
+        val next = "\n\n2\n00:00:02,000 --> 00:00:03,000\n再见"
+        for (pad in listOf(" ", "    ", "\t", "\u00A0", "\u3000", "\uFEFF", "\u200B", " \n\t")) {
+            val raw = "${first}你好\n$pad\nHello$next"
+            val copy = helper.playbackSrt(raw)
+            check(!copy.contains("\n \n") && !copy.contains("\n    \n"))
+            assertEquals(copy, helper.playbackSrt(copy))
+            for (input in listOf(raw, copy)) {
+                assertEquals("你好\nHello\n再见", subtitlePreview(input))
+                val timeline = PlatformSrt(input.lineSequence())
+                assertEquals("再见", timeline.frameAt(2_000).text)
+                val gap = "\n\u00A0".repeat(pad.lines().size)
+                assertEquals("你好$gap\nHello", timeline.frameAt(1_999).text)
+            }
+        }
+    }
+
+    fun srtPaddingDoesNotHideTheOnlyLineOrAttachUntimedNotes() {
+        val time = "1\r\n00:00:01,000 --> 00:00:02,000\r\n"
+        val next = "42.\r\n00:00:02,000 --> 00:00:03,000\r\n下一句"
+        val cue = "$time \r\n第一句"
+        assertEquals("srt", helper.detectFormat(cue))
+        assertEquals(null, helper.detectFormat("$time \r\n\u200B\r\n"))
+        assertEquals(null, helper.detectFormat("$time \r\n\r\n说明"))
+        val raw = "$cue\r\n\r\n说明\r\n\r\n$next"
+        val copy = helper.playbackSrt(raw)
+        check(copy.contains("第一句\r\n \r\n\r\n说明"))
+        assertEquals(copy, helper.playbackSrt(copy))
+        for (input in listOf(raw, copy)) {
+            assertEquals("第一句\n下一句", subtitlePreview(input))
+            val timeline = PlatformSrt(input.lineSequence())
+            assertEquals("第一句", timeline.frameAt(1_500).text?.trim())
+            assertEquals("下一句", timeline.frameAt(2_000).text)
+        }
+    }
+
+    fun packedDottedIndicesUseTheSameBoundariesInBothPlayersAndPreview() {
+        for (eol in listOf("\n", "\r\n", "\r")) {
+            val a = "00:00:01,000 --> 00:00:02,000"
+            val b = "00:00:02,000 --> 00:00:03,000"
+            val c = "00:00:03,000 --> 00:00:04,000"
+            val raw = listOf("17.", a, "起点", "　018.\u200B", b, "中途", "\uFEFF19.", c, "终点").joinToString(eol)
+            val expected = listOf("17", a, "起点", "", "018", b, "中途", "", "19", c, "终点").joinToString(eol)
+            assertEquals("起点\n中途\n终点", subtitlePreview(raw))
+            assertEquals(expected, helper.playbackSrt(raw))
+            assertEquals(expected, helper.playbackSrt(expected))
+            for (input in listOf(raw, expected)) {
+                val timeline = PlatformSrt(input.lineSequence())
+                assertEquals("中途", timeline.frameAt(2_000).text)
+                assertEquals("终点", timeline.frameAt(3_000).text)
+                assertEquals("起点", timeline.frameAt(1_999).text)
+            }
+        }
+    }
+
+    fun numericDialogueBeforeMissingIndicesIsNotConsumedByThePlayer() {
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n"
+        val next = "00:00:02,000 --> 00:00:03,000\n下一句"
+        for (text in listOf("2", "2.", "年份\n2026", "年份\n2026.")) {
+            for (separator in listOf("\n", "\n\n")) {
+                val input = first + text + separator + next
+                val expected = first + text + "\n\n2\n" + next
+                assertEquals(expected, helper.playbackSrt(input))
+                assertEquals(expected, helper.playbackSrt(expected))
+                assertEquals("$text\n下一句", subtitlePreview(input))
+                assertEquals(text, PlatformSrt(expected.lineSequence()).frameAt(1_500).text)
+            }
+        }
+        val repeated = first + "2.\n2.\n" + next
+        assertEquals(first + "2.\n\n2\n" + next, helper.playbackSrt(repeated))
+        assertEquals("2.\n下一句", subtitlePreview(repeated))
     }
 
     fun dottedSrtIndicesStayOutOfDialogue() {
