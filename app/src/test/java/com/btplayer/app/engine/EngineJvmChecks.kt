@@ -81,6 +81,7 @@ import com.btplayer.app.engine.preview.restoredSamplesSkipDownloadsAndDuplicateF
 import com.btplayer.app.engine.bt.TrackerTiersTest
 import com.btplayer.app.engine.bt.TorrentCardStateTest
 import com.btplayer.app.engine.preview.PreviewBlockCacheTest
+import com.btplayer.app.engine.preview.PreviewFailureTest
 import com.btplayer.app.engine.preview.PreviewFrameCacheTest
 import com.btplayer.app.engine.preview.splitPreviewSamplingPreservesPreviousOutput
 import com.btplayer.app.engine.preview.coverLuminanceHasPicture
@@ -541,6 +542,8 @@ object EngineJvmChecks {
             PreviewBlockCacheTest()::shortTailBufferCannotBackAnEvictedFullBlock,
             PreviewFrameCacheTest()::deletesOnlyFrameImagesMissingFromTheManifest,
             PreviewFrameCacheTest()::keepsListedFramesAndToleratesAnUnreadableDirectory,
+            PreviewFailureTest()::guidesPlaybackWhenPlatformDecoderRejectsLimitedContainers,
+            PreviewFailureTest()::keepsPreviewReadAndTimeoutFailuresRetryable,
             ::coverRejectsDarkAndSolidFrames,
             BookshelfCoversTest()::acceptsOnlyOneCodeFromSelectedVideosAndTitle,
             BookshelfCoversTest()::localAndUnavailableTasksDoNotStartLookups,

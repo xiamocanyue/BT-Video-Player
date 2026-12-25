@@ -31,6 +31,7 @@ import com.btplayer.app.engine.player.IndexedContainer
 import com.btplayer.app.engine.stream.LocalRangeServer
 import com.btplayer.app.engine.stream.PreviewTicket
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.IOException
 import java.io.InterruptedIOException
 import java.io.RandomAccessFile
@@ -687,11 +688,10 @@ class FramePreviewEngine(
         val summary = DiagnosticLog.errorSummary(error)
         val readFailure = source?.lastReadError?.takeUnless { it == summary }
         val detail = if (readFailure == null) summary else "$summary · $readFailure"
-        if (source?.lastReadError == null && source?.hadReadError != true &&
-            error !is TimeoutCancellationException &&
-            (error is UnsupportedPreviewFormat ||
-                ((stage == "打开解码器" || stage == "抽帧") && extension in PLATFORM_LIMITED_CONTAINERS))
-        ) return EngineError("PREVIEW_UNSUPPORTED", "系统解码器无法预览此视频（$detail）。请尝试直接播放。")
+        val hadReadError = source?.lastReadError != null || source?.hadReadError == true
+        if (isPreviewFormatFailure(stage, error, extension, hadReadError)) {
+            return EngineError("PREVIEW_UNSUPPORTED", "系统解码器无法预览此视频（$detail）。请尝试直接播放。")
+        }
         val hint = if (source == null) "检查视频格式或本地文件" else "等待下载更多分片后重试，或尝试直接播放"
         return EngineError("PREVIEW_DECODER", "$stage 失败（$detail）。$hint。")
     }
@@ -765,12 +765,29 @@ class FramePreviewEngine(
 
     private companion object {
         const val POLL_MS = 250L
-        val PLATFORM_LIMITED_CONTAINERS = setOf("avi", "flv", "rmvb", "wmv", "vob")
         const val STALL_NS = 25_000_000_000L
         const val SLOT_READ_BUDGET_NS = 4_000_000_000L // 4s per-slot read budget (within 3-5s spec)
         const val MAX_DECODER_REBUILDS = 2
         fun timeLeftMs(deadline: Long) = ((deadline - System.nanoTime()) / 1_000_000).coerceAtLeast(1)
     }
+}
+
+private val PLATFORM_LIMITED_CONTAINERS = setOf("avi", "flv", "rmvb", "vob", "wmv")
+private val PLATFORM_OPEN_LIMITS = setOf("mpg", "mpeg", "rm", "asf", "mxf")
+
+// Only classify a failed decoder operation. Never skip a platform that can decode this file.
+internal fun isPreviewFormatFailure(
+    stage: String, error: Throwable, extension: String, hadReadError: Boolean,
+): Boolean {
+    if (hadReadError || error is CancellationException || error is InterruptedIOException ||
+        error is PieceUnavailable || error is PreviewSlotYieldException ||
+        error is FileNotFoundException || error is SecurityException
+    ) return false
+    // Some retrievers reject setDataSource with just a RuntimeException. Keep later failures
+    // (e.g. writing a decoded bitmap) retryable when this device did open the container.
+    if (stage == "打开解码器" && error is RuntimeException && extension in PLATFORM_OPEN_LIMITS) return true
+    return error is UnsupportedPreviewFormat ||
+        ((stage == "打开解码器" || stage == "抽帧") && extension in PLATFORM_LIMITED_CONTAINERS)
 }
 
 internal class PreviewSlotYieldException(
