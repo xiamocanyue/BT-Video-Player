@@ -1,5 +1,6 @@
 package com.btplayer.app.ui.player
 
+import com.btplayer.app.engine.bt.videoExtensions
 import com.btplayer.app.engine.source.ambiguousSubtitleTitle
 import com.btplayer.app.engine.source.extractWorkCodes
 import com.btplayer.app.engine.source.normalizeWorkCode
@@ -8,7 +9,6 @@ import com.btplayer.app.engine.source.subtitleInstallmentLabels
 import com.btplayer.app.engine.source.workCodeQueries
 import java.util.Locale
 
-private val mediaExtension = Regex("""(?i)\.(mkv|mp4|mov|webm|avi|m4v|wmv|flv|rmvb|ts|m2ts|mpg|mpeg)$""")
 private val releaseTags = Regex("""\[[^\]]{1,80}]|【[^】]{1,80}】""")
 private const val technicalMarker = """480p|720p|1080[pi]|2160p|4k|bluray|web-dl|webrip|x26[45]"""
 private val technicalTag = Regex("""(?i)(?<![a-z0-9])(?:$technicalMarker|hevc|avc|av1|10bit|hdr10)(?![a-z0-9])""")
@@ -69,8 +69,9 @@ private fun episodeKeyword(show: String, episode: String) =
 
 private fun subtitleBase(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
-    return title.substringAfterLast('/').substringAfterLast('\\').take(512)
-        .replace(mediaExtension, "").replace('.', ' ')
+    val name = title.substringAfterLast('/').substringAfterLast('\\').take(512)
+    val stem = if (name.substringAfterLast('.', "").lowercase() in videoExtensions) name.substringBeforeLast('.') else name
+    return stem.replace('.', ' ')
         .replace(tagOrTechnicalSuffix, "$1").trim()
         .replace(hdrSuffix, "")
 }

@@ -6,6 +6,7 @@ import com.btplayer.app.data.settings.RemoveLegacySubtitleKey
 import com.btplayer.app.core.network.NetworkStack
 import com.btplayer.app.core.network.SourceNetworkSettings
 import com.btplayer.app.domain.*
+import com.btplayer.app.engine.bt.videoExtensions
 import com.btplayer.app.engine.player.SubtitleCharsetHelper
 import com.btplayer.app.ui.player.subtitleKeyword
 import com.btplayer.app.ui.player.subtitleRetryKeywords
@@ -844,6 +845,19 @@ class SubtitleServiceTest {
         check(keyword(id.uppercase() + ".mp4", "剧集合集") == "剧集合集")
         check(keyword(null, "magnet:?xt=example").isEmpty())
         check(keyword(null, "/private/Sample.Movie.2024.720p.mkv") == "Sample Movie 2024")
+    }
+
+    fun videoExtensionsDoNotLeakIntoEpisodeSearchOrRetry() {
+        for (extension in videoExtensions) {
+            val file = "02." + extension.uppercase()
+            val local = "Sample.Show.[02].$extension"
+            check(torrentSubtitleKeyword(file, file, "private-task", "Sample Show") == "Sample Show 02")
+            check(subtitleKeyword(local) == "Sample Show 02")
+            check(subtitleRetryKeywords(local) == listOf("Sample Show 02", "Sample Show"))
+        }
+        check(subtitleKeyword("Orbit.3gp.notes") == "Orbit 3gp notes")
+        check(subtitleKeyword("Orbit.ogv.mkv") == "Orbit ogv")
+        check(subtitleKeyword("content://private/02.3gp").isEmpty())
     }
 
     fun compoundReleaseTagsKeepTheEpisodeForSearchAndRetry() {

@@ -169,6 +169,7 @@ object EngineJvmChecks {
             SubtitleServiceTest()::numberedShowKeepsItsTitleForLocalAndTorrentSubtitleSearch,
             SubtitleServiceTest()::numberedShowDetectionKeepsExplicitAndStandaloneWorkCodes,
             SubtitleServiceTest()::torrentSearchUsesThePlayingEpisodeAndNeverTheTaskId,
+            SubtitleServiceTest()::videoExtensionsDoNotLeakIntoEpisodeSearchOrRetry,
             SubtitleServiceTest()::compoundReleaseTagsKeepTheEpisodeForSearchAndRetry,
             SubtitleServiceTest()::bareTorrentEpisodesIgnoreReleaseTagsInFilesAndTitles,
             SubtitleServiceTest()::taggedTorrentEpisodesKeepAmbiguityAndPrivateTitlesOutOfSearch,
