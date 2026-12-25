@@ -610,6 +610,7 @@ class LocalRangeServer internal constructor(
                         }
                     },
                     previewWaitTimeoutMs = if (use == PieceUse.PREVIEW) request.previewWaitMs else null,
+                    committedMpvResponse = session.mpv && committed,
                 ) { slice ->
                     session.blockedReads.remove(job)
                     session.endCommittedRead(job)

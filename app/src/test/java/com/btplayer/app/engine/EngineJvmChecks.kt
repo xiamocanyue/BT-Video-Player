@@ -430,6 +430,7 @@ object EngineJvmChecks {
             PlaybackBlockRetryTest()::seedRetentionKeepsOverlappingWindowsAndRetriesIndependent,
             PlaybackBlockRetryTest()::seedRetentionRestoresTheSessionAfterTheLastRecovery,
             PlaybackBlockRetryTest()::samePieceSeeksKeepTailRecoveryWithoutExtendingIt,
+            PlaybackBlockRetryTest()::onlyRetainedMpvProbeCanRecoverAfterSeek,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeTailNeedsRecentProgressAndAnotherSource,

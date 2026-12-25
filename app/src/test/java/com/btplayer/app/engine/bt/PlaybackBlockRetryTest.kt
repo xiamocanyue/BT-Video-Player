@@ -298,6 +298,44 @@ class PlaybackBlockRetryTest {
         }
     }
 
+    fun onlyRetainedMpvProbeCanRecoverAfterSeek() {
+        val size = 8 * 1024 * 1024
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 9, emptyList())
+            fun probe(committed: Boolean) = PieceWaiter(
+                ref, PieceUse.PROBE, 0, null, size.toLong(), 1, committedMpvResponse = committed,
+            ).also {
+                it.key = PieceKey("fixture", 1, 1)
+                scheduler.demand(it, size, false)
+            }
+            fun apply(second: Long) {
+                scheduler.apply(true, false, { false }, { _, _, _ -> }, { _, _ -> }, nowNs = second * SECOND_NS)
+            }
+
+            val header = probe(false)
+            val body = probe(true)
+            apply(0)
+            check(!scheduler.canRetryPlayback(body))
+            scheduler.hintPlayback(ref.id, 1, 1, indexedKeyframe = true)
+            apply(1)
+            check(!scheduler.canRetryPlayback(header))
+            check(scheduler.canRetryPlayback(body))
+            check(scheduler.beginTailRecovery(body, 2 * SECOND_NS, stalledTail = true))
+            apply(2)
+            assertEquals(1, scheduler.tailPiece)
+            scheduler.hintPlayback(ref.id, 3, 2, indexedKeyframe = true)
+            apply(3)
+            check(scheduler.tailPiece == null && !scheduler.canRetryPlayback(body))
+            scheduler.hintPlayback(ref.id, 1, 3, indexedKeyframe = true)
+            apply(4)
+            check(scheduler.canRetryPlayback(body))
+            scheduler.observePlaybackRead(ref.id, 1, 3, PieceUse.PLAYBACK, null)
+            apply(5)
+            check(!scheduler.canRetryPlayback(body))
+        }
+    }
+
     fun samePieceSeeksKeepTailRecoveryWithoutExtendingIt() {
         val size = 8 * 1024 * 1024
         val scheduler = PieceScheduler(size)
