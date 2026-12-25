@@ -430,10 +430,16 @@ class MpvPlayerController internal constructor(
             DiagnosticLog.i("BtSeek", "Seek generation=$generation targetMs=$position")
         }
         item.ticket?.let {
-            streams.updatePlaybackDemand(it.playbackSessionId, generation, playbackBitrate(item), probing = false)
+            val hint = seekHint(item)
+            val retainedOffset = streams.publishPlaybackDemand(
+                it.playbackSessionId, generation, playbackBitrate(item), probing = false, seekOffset = hint?.offset,
+            )
+            // The keyframe has already been sent. The range reader and scheduler must
+            // both keep the waiter at the first missing byte, not reprioritize the keyframe.
+            val readHint = retainedOffset?.let { offset -> SeekHint(offset, indexed = false) } ?: hint
             // Must be posted before backend.seek: the coordinator mailbox is FIFO, so the hint is processed before
             // mpv's next GET can create a real read window that a same-generation hint would clear.
-            postPlaybackSeek(item, generation, position)
+            postPlaybackSeek(item, generation, position, readHint)
             postDualTrackPlan(item, force = true, targetPosMs = position, generationOverride = generation)
         }
         val current = backend
@@ -528,9 +534,8 @@ class MpvPlayerController internal constructor(
     }
 
     /** Non-suspending trace + hint for a user seek; see [TorrentCoordinator.postPlaybackSeek]. */
-    private fun postPlaybackSeek(item: Media, generation: Long, targetMs: Long) {
+    private fun postPlaybackSeek(item: Media, generation: Long, targetMs: Long, hint: SeekHint?) {
         val target = item.target as? PlaybackTarget.Torrent ?: return
-        val hint = seekHint(item)
         try {
             coordinator.postPlaybackSeek(target.file, generation, targetMs, hint?.offset, hint?.indexed ?: false)
         } catch (error: Exception) {
@@ -1235,7 +1240,11 @@ class MpvPlayerController internal constructor(
         val waitingForPiece = ticket != null && item.clock.stalled(now, item.position) &&
             (activeBlocked != null || streams.waitingForPiece(ticket.playbackSessionId))
         if (progress.ended && ticket != null && !item.interrupted) {
-            item.interrupted = interruptedEnd(
+            // A cross-piece seek can end at the rejected reconnect without a target GET.
+            // Retry only that unfinished seek, keeping normal EOF and later seeks independent.
+            val interruptedSeek = trace != null && trace.targetMs < (item.duration ?: Long.MAX_VALUE) &&
+                streams.interruptedSeek(ticket.playbackSessionId, trace.generation)
+            item.interrupted = interruptedSeek || interruptedEnd(
                 item.position,
                 item.duration,
                 streams.recentReadFailure(ticket.playbackSessionId) || waitingForPiece,

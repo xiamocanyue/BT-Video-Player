@@ -3,7 +3,13 @@ package com.btplayer.app.engine
 import com.btplayer.app.core.diagnostics.DiagnosticLog
 import com.btplayer.app.engine.stream.OnlineHlsTest
 import com.btplayer.app.engine.stream.committedReadRecoveryRequiresAllConditions
+import com.btplayer.app.engine.stream.samePieceSeekRetainsCommittedRead
+import com.btplayer.app.engine.stream.committedSeekInsideDeliveredBytesKeepsTheWaitingResponse
+import com.btplayer.app.engine.stream.deliveredSeekRangeIsHalfOpenAndResponseRelative
+import com.btplayer.app.engine.stream.continuationStopsAtReplacementOrEpochChange
 import com.btplayer.app.engine.stream.staleReconnectRequiresSameOffsetWithinWindow
+import com.btplayer.app.engine.stream.rejectedReconnectWithoutTargetGetInterruptsOnlyItsSeek
+import com.btplayer.app.engine.stream.unrelatedRequestsDoNotSignalAnInterruptedSeek
 import com.btplayer.app.engine.stream.reopensAtMostOncePerSeek
 import com.btplayer.app.engine.player.PlatformSrtTest
 import com.btplayer.app.engine.player.PlaybackRecoveryTest
@@ -301,6 +307,8 @@ object EngineJvmChecks {
             PlaybackRecoveryTest()::losingPlatformSurfaceKeepsLastProgressIfTheClockIsUnavailable,
             PlaybackRecoveryTest()::seekBufferingKeepsPauseActionUntilActuallyPaused,
             PlaybackRecoveryTest()::streamReopenSkipsMissingSubtitlesAndFindsTheNewTrackId,
+            PlaybackRecoveryTest()::seekRestoresReencodedSubtitleAfterMpvDropsTheTrackList,
+            PlaybackRecoveryTest()::seekSubtitleFallbackRespectsOffAndTrackChanges,
             PlaybackRecoveryTest()::streamReopenNeverReusesAMissingExternalSubtitleId,
             PlaybackRecoveryTest()::openAndReopenHaveIndependentTimeouts,
             PlaybackRecoveryTest()::missingDataDoesNotChoosePlatform,
@@ -432,6 +440,8 @@ object EngineJvmChecks {
             PlaybackBlockRetryTest()::tailRecoveryReleasesDeadlinesAndRestoresTheLatestPriorities,
             PlaybackBlockRetryTest()::seedRetentionKeepsOverlappingWindowsAndRetriesIndependent,
             PlaybackBlockRetryTest()::seedRetentionRestoresTheSessionAfterTheLastRecovery,
+            PlaybackBlockRetryTest()::samePieceSeeksKeepTailRecoveryWithoutExtendingIt,
+            PlaybackBlockRetryTest()::onlyRetainedMpvProbeCanRecoverAfterSeek,
             PiecePoolTest()::idlePreviewSlotDoesNotBlockAnotherPreviewAndFailedReadsAreDiscarded,
             ProbeBudgetTest()::largePiecesAllowHeadAndTailAndCountEachMissingPieceOnce,
             ProbeBudgetTest()::probeTailNeedsRecentProgressAndAnotherSource,
@@ -471,7 +481,13 @@ object EngineJvmChecks {
             ::verifiedReadsLeaveTheNetworkWaitWithoutCancellingDelivery,
             ::completedReadsAreNotCutDuringASeekRecheck,
             ::committedReadRecoveryRequiresAllConditions,
+            ::samePieceSeekRetainsCommittedRead,
+            ::committedSeekInsideDeliveredBytesKeepsTheWaitingResponse,
+            ::deliveredSeekRangeIsHalfOpenAndResponseRelative,
+            ::continuationStopsAtReplacementOrEpochChange,
             ::staleReconnectRequiresSameOffsetWithinWindow,
+            ::rejectedReconnectWithoutTargetGetInterruptsOnlyItsSeek,
+            ::unrelatedRequestsDoNotSignalAnInterruptedSeek,
             ::reopensAtMostOncePerSeek,
             ::compactTrackLabelsKeepSuffixAndDistinguishCollisions,
             ::playerControlsWrapBeforeClippingSpeed,

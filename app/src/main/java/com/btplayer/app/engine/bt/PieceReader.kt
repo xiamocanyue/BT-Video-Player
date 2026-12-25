@@ -158,11 +158,12 @@ class PieceReader internal constructor(private val coordinator: TorrentCoordinat
         onWaiting: ((CompletableDeferred<PieceSlice>) -> Unit)? = null,
         onWaitingForUnverifiedPiece: ((Int, CompletableDeferred<PieceSlice>) -> Unit)? = null,
         previewWaitTimeoutMs: Long? = null,
+        committedMpvResponse: Boolean = false,
         consume: suspend (PieceSlice) -> Unit,
     ): Int {
         require(localOffset in 0..ref.sizeBytes && length > 0)
         if (localOffset == ref.sizeBytes) return 0
-        val waiter = PieceWaiter(ref, use, seekGeneration, bitrateBitsPerSecond, localOffset, length)
+        val waiter = PieceWaiter(ref, use, seekGeneration, bitrateBitsPerSecond, localOffset, length, committedMpvResponse)
         val wait = PieceReadWait(ref.file.fileIndex, use, { report ->
             if (use != PieceUse.VERIFIED_ONLY) coordinator.recordPieceWait(waiter, report)
         }, { level, message ->
@@ -244,6 +245,7 @@ internal class PieceWaiter(
     val bitrate: Long?,
     val localOffset: Long,
     val length: Long,
+    val committedMpvResponse: Boolean = false,
 ) {
     val result = CompletableDeferred<PieceSlice>()
     val probeTail = if (use == PieceUse.PROBE) ProbeTailProgress() else null

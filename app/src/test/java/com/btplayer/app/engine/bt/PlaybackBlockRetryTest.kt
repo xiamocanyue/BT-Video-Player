@@ -288,10 +288,92 @@ class PlaybackBlockRetryTest {
             scheduler.remove(competing)
             scheduler.hintPlayback(ref.id, 4, 1, indexedKeyframe = true)
             apply()
+            check(scheduler.canRetryPlayback(read))
+            scheduler.hintPlayback(ref.id, 7, 2, indexedKeyframe = true)
+            apply()
             check(!refresh())
             scheduler.remove(read)
             check(!refresh())
             assertEquals(2, clears)
+        }
+    }
+
+    fun onlyRetainedMpvProbeCanRecoverAfterSeek() {
+        val size = 8 * 1024 * 1024
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 9, emptyList())
+            fun probe(committed: Boolean) = PieceWaiter(
+                ref, PieceUse.PROBE, 0, null, size.toLong(), 1, committedMpvResponse = committed,
+            ).also {
+                it.key = PieceKey("fixture", 1, 1)
+                scheduler.demand(it, size, false)
+            }
+            fun apply(second: Long) {
+                scheduler.apply(true, false, { false }, { _, _, _ -> }, { _, _ -> }, nowNs = second * SECOND_NS)
+            }
+
+            val header = probe(false)
+            val body = probe(true)
+            apply(0)
+            check(!scheduler.canRetryPlayback(body))
+            scheduler.hintPlayback(ref.id, 1, 1, indexedKeyframe = true)
+            apply(1)
+            check(!scheduler.canRetryPlayback(header))
+            check(scheduler.canRetryPlayback(body))
+            check(scheduler.beginTailRecovery(body, 2 * SECOND_NS, stalledTail = true))
+            apply(2)
+            assertEquals(1, scheduler.tailPiece)
+            scheduler.hintPlayback(ref.id, 3, 2, indexedKeyframe = true)
+            apply(3)
+            check(scheduler.tailPiece == null && !scheduler.canRetryPlayback(body))
+            scheduler.hintPlayback(ref.id, 1, 3, indexedKeyframe = true)
+            apply(4)
+            check(scheduler.canRetryPlayback(body))
+            scheduler.observePlaybackRead(ref.id, 1, 3, PieceUse.PLAYBACK, null)
+            apply(5)
+            check(!scheduler.canRetryPlayback(body))
+        }
+    }
+
+    fun samePieceSeeksKeepTailRecoveryWithoutExtendingIt() {
+        val size = 8 * 1024 * 1024
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 9, emptyList())
+            val read = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, 2L * size, 1).also {
+                it.key = PieceKey("fixture", 1, 2)
+                scheduler.demand(it, size, false)
+            }
+            val deadlines = mutableMapOf<Int, Int>()
+            var priorities = emptySet<Int>()
+            fun apply(second: Long) {
+                scheduler.apply(true, false, { false }, { _, pieces, _ -> priorities = pieces.toSet() },
+                    { piece, delay ->
+                        if (delay == null) deadlines.remove(piece) else deadlines[piece] = delay
+                    }, nowNs = second * SECOND_NS)
+            }
+
+            apply(0)
+            scheduler.hintPlayback(ref.id, 2, 1, indexedKeyframe = true)
+            apply(1)
+            check(scheduler.beginTailRecovery(read, 2 * SECOND_NS, stalledTail = true))
+            apply(2)
+            // mpv is still using the original GET when the user seeks forward again.
+            scheduler.hintPlayback(ref.id, 2, 2, indexedKeyframe = true)
+            apply(8)
+            assertEquals(2, scheduler.tailPiece)
+            assertEquals(setOf(2), priorities)
+            assertEquals(mapOf(2 to 0), deadlines)
+            apply(9)
+            check(scheduler.tailPiece == null && 3 in priorities)
+            check(scheduler.canRetryPlayback(read))
+
+            // A replacement GET targeting even the same piece retires the old waiter.
+            scheduler.observePlaybackRead(ref.id, 2, 2, PieceUse.PLAYBACK, null)
+            apply(10)
+            check(!scheduler.canRetryPlayback(read))
+            assertEquals(0, deadlines[2])
         }
     }
 

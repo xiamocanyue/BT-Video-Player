@@ -310,9 +310,19 @@ internal class PieceScheduler(private val pieceLength: Int) {
 
     fun stopTailRecovery() { tailRead = null }
 
-    private fun livePlaybackRead(waiter: PieceWaiter): Boolean = waiter.use == PieceUse.PLAYBACK &&
-        waiter in demands && waiter.ref.lifetime.isActive && !waiter.result.isCompleted &&
-        playbackWindows[waiter.ref.probeBudgetId]?.generation == waiter.seekGeneration
+    // mpv may consume the same HTTP response after a seek. Keep its pending piece urgent until
+    // observePlaybackRead clears the hint on a replacement GET or the next slice.
+    // A response that started during probing may already be feeding the decoder.
+    // Promote just the retained slice for scheduling, keeping its original timeout and budget.
+    private fun PlaybackWindow.retains(waiter: PieceWaiter): Boolean =
+        waiter.seekGeneration < generation && hint == waiter.key.index &&
+            (waiter.use == PieceUse.PLAYBACK || (waiter.use == PieceUse.PROBE && waiter.committedMpvResponse))
+
+    private fun livePlaybackRead(waiter: PieceWaiter): Boolean {
+        val window = playbackWindows[waiter.ref.probeBudgetId] ?: return false
+        if (waiter !in demands || !waiter.ref.lifetime.isActive || waiter.result.isCompleted) return false
+        return (waiter.use == PieceUse.PLAYBACK && waiter.seekGeneration == window.generation) || window.retains(waiter)
+    }
 
     fun canRetryPlayback(waiter: PieceWaiter): Boolean {
         if (tailRead != null || !livePlaybackRead(waiter)) return false
@@ -415,13 +425,16 @@ internal class PieceScheduler(private val pieceLength: Int) {
             for (waiter in demands) {
                 if (waiter.use == PieceUse.PREVIEW || waiter.use == PieceUse.VERIFIED_ONLY) continue
                 val window = playbackWindows[waiter.ref.probeBudgetId]
-                if (window != null && waiter.seekGeneration < window.generation) continue
+                val use = if (window != null && waiter.seekGeneration < window.generation) {
+                    if (!window.retains(waiter)) continue
+                    PieceUse.PLAYBACK
+                } else waiter.use
                 val piece = waiter.key.index
-                val role = if (waiter.use == PieceUse.PROBE) PieceTrackRole.PROBE
+                val role = if (use == PieceUse.PROBE) PieceTrackRole.PROBE
                 else window?.supplementalReadRole(piece) ?: PieceTrackRole.UNKNOWN
                 // Another Range read can move the fallback window while this request still waits.
                 // Keep its deadline independent of prefetch and merge overlapping reads by minimum.
-                add(piece, 0, waiter.use, role)
+                add(piece, 0, use, role)
                 // Startup probes can block before the player reports its first buffer measurement.
                 if (window != null && !window.paused && missing(piece)) blockedPlayback = true
             }

@@ -217,9 +217,15 @@ class LocalRangeServer internal constructor(
 
     private fun recordFailure(session: Session, demand: Demand, reason: String, offset: Long?, slotFull: Boolean = false) {
         synchronized(ticketsLock) {
-            if (!session.preview && demand.generation == session.demand.generation && demand.epoch == session.demand.epoch) {
-                session.lastFailureNs = System.nanoTime()
-            }
+            val latest = session.demand
+            // A timeout on a retained waiter can occur before the first slice in the new generation.
+            // Report it to the player's stream retry path just like a timeout on a replacement GET.
+            if (!session.preview && ((demand.epoch == latest.epoch && demand.generation == latest.generation) ||
+                canContinueSeek(
+                    session.seekPiece, session.ref.seekPiece(offset), null, latest.generation,
+                    session.latestGetGeneration, sameEpoch = demand.epoch == latest.epoch,
+                ))
+            ) session.lastFailureNs = System.nanoTime()
         }
         coordinator.recordRangeEvent(session.ref.file.torrentId, readFailure = true, slotFull = slotFull)
         DiagnosticLog.w("BtRange", "$reason epoch=${demand.epoch} generation=${demand.generation} " +
@@ -231,27 +237,57 @@ class LocalRangeServer internal constructor(
      * a response that has not sent its header and is still blocked on an unverified piece one second later: mpv's
      * stream thread is stuck waiting for that header and cannot send the replacement GET, so the wait is ended and the
      * response answers 503 (the same path as a piece wait timeout), letting mpv reconnect at the new position.
+     * A short seek into the piece already being fetched can reuse that response without issuing another GET.
      */
+    @JvmOverloads
     fun updatePlaybackDemand(
         playbackSessionId: String,
         seekGeneration: Long,
         bitrateBitsPerSecond: Long? = null,
         probing: Boolean = false,
+        seekOffset: Long? = null,
     ) {
+        publishPlaybackDemand(playbackSessionId, seekGeneration, bitrateBitsPerSecond, probing, seekOffset)
+    }
+
+    /** Return the missing byte to prioritize if mpv can seek inside an already delivered range. */
+    internal fun publishPlaybackDemand(
+        playbackSessionId: String, seekGeneration: Long, bitrateBitsPerSecond: Long?, probing: Boolean, seekOffset: Long?,
+    ): Long? {
+        var retainedOffset: Long? = null
         val watched = synchronized(ticketsLock) {
-            val session = tickets.values.firstOrNull { it.id == playbackSessionId } ?: return
+            val session = tickets.values.firstOrNull { it.id == playbackSessionId } ?: return null
             val previous = session.demand
             require(seekGeneration >= previous.generation)
             session.demand = Demand(seekGeneration, bitrateBitsPerSecond, probing, previous.epoch)
-            if (seekGeneration > previous.generation) session.lastFailureNs = null
-            if (seekGeneration > previous.generation) session.generationPublishedNs = System.nanoTime()
+            if (seekGeneration > previous.generation) {
+                session.lastFailureNs = null
+                session.generationPublishedNs = System.nanoTime()
+                session.seekOffset = seekOffset
+                // A keyframe can precede the hole even when decoding the requested frame needs
+                // the next piece. Cutting the GET in that case turns the hole into a false EOF.
+                if (session.mpv && seekOffset != null) {
+                    retainedOffset = session.committedReads.entries.firstOrNull { (job, read) ->
+                        job.isActive && session.active[job]?.epoch == previous.epoch && !read.result.isCompleted &&
+                            deliveredSeekTarget(seekOffset, read.start, read.offset)
+                    }?.value?.offset
+                }
+                session.seekPiece = session.ref.seekPiece(retainedOffset ?: seekOffset)
+            }
             session.takeIf { CANCEL_STALE_BLOCKED_READS && !it.preview && seekGeneration > previous.generation }
         }
         if (watched != null) watchStaleBlockedReads(watched, seekGeneration, System.nanoTime())
+        return retainedOffset
     }
 
     internal fun latestGetGeneration(playbackSessionId: String): Long = synchronized(ticketsLock) {
         tickets.values.firstOrNull { it.id == playbackSessionId }?.latestGetGeneration ?: -1L
+    }
+
+    internal fun interruptedSeek(id: String, generation: Long): Boolean = synchronized(ticketsLock) {
+        val session = tickets.values.firstOrNull { it.id == id && it.mpv } ?: return false
+        session.demand.generation == generation &&
+            session.staleReconnect?.interruptedSeek(generation, session.latestGetGeneration) == true
     }
 
     internal suspend fun recoverCommittedSeek(
@@ -301,7 +337,8 @@ class LocalRangeServer internal constructor(
                     // The coordinator lookup suspends. A replacement GET or a newer seek can win that race.
                     val cut = synchronized(ticketsLock) {
                         tickets[session.secret] === session && session.demand.generation == generation &&
-                            session.latestGetGeneration < generation && session.blockedReads[job] === blocked &&
+                            session.latestGetGeneration < generation && session.seekPiece != blocked.piece &&
+                            session.blockedReads[job] === blocked &&
                             blocked.result.completeExceptionally(StaleBlockedReadCut())
                     }
                     if (cut) {
@@ -428,7 +465,7 @@ class LocalRangeServer internal constructor(
                     val stale = it.staleReconnect
                     if (stale != null) {
                         val start = (ByteRange.parse(parsed.range, it.ref.sizeBytes) as? ByteRange.Partial)?.first
-                        if (stale.matches(start, demand.generation, System.nanoTime())) {
+                        if (stale.rejectIfStale(start, demand.generation, System.nanoTime())) {
                             rejectedOffset = start
                             return@synchronized null
                         }
@@ -552,7 +589,10 @@ class LocalRangeServer internal constructor(
         val reason = if (code == 206) "Partial Content" else "OK"
         val extra = if (range is ByteRange.Partial) "Content-Range: bytes ${range.first}-${range.last}/$size\r\n" else ""
         val length = remaining
+        val responseStart = offset
         var committed = false
+        var readDemand = demand
+        var deliveredPiece: Int? = null
         try {
             if (request.method == HttpMethod.Head || remaining == 0L) {
                 reply(output, code, reason, length, extra, keepAlive)
@@ -561,23 +601,42 @@ class LocalRangeServer internal constructor(
             if (use != PieceUse.PREVIEW) coordinator.advanceSeek(ref, demand.generation, offset, use, demand.bitrate)
             val job = currentCoroutineContext().job
             while (remaining > 0) {
+                val readingPiece = ref.pieceAt(offset)
                 val liveDemand = synchronized(ticketsLock) {
-                    session.demand.takeIf { it.generation == demand.generation } ?: demand
+                    val latest = session.demand
+                    when {
+                        latest.generation == readDemand.generation && latest.epoch == demand.epoch -> latest
+                        !session.preview && canContinueSeek(session.seekPiece, readingPiece, deliveredPiece,
+                            latest.generation, session.latestGetGeneration, sameEpoch = latest.epoch == demand.epoch,
+                            targetDelivered = session.mpv && deliveredSeekTarget(session.seekOffset, responseStart, offset),
+                        ) -> latest
+                        else -> readDemand
+                    }
                 }
                 val readUse = if (use == PieceUse.PROBE && !liveDemand.probing) PieceUse.PLAYBACK else use
+                if (liveDemand.generation > readDemand.generation) {
+                    // Rebind only at a slice boundary, after the previous waiter has been released.
+                    // Keep the original GET generation in session.active so a replacement can still cancel us.
+                    coordinator.advanceSeek(ref, liveDemand.generation, offset, readUse, liveDemand.bitrate)
+                    DiagnosticLog.i("BtSeek", "Continued range generation=${liveDemand.generation} offset=$offset")
+                }
+                readDemand = liveDemand
                 val count = coordinator.pieceReader.withPiece(
                     ref, offset, remaining, readUse,
-                    demand.generation, liveDemand.bitrate,
+                    liveDemand.generation, liveDemand.bitrate,
                     onWaitingForUnverifiedPiece = { piece, result ->
                         coordinator.recordRangeEvent(session.ref.file.torrentId, localWait = true)
                         if (committed) {
-                            session.committedReads[job] = CommittedRead(piece, offset, demand.generation, System.nanoTime(), result)
-                            DiagnosticLog.i("BtRange", "Blocked committed read piece=$piece generation=${demand.generation} epoch=${demand.epoch} offset=$offset")
+                            session.committedReads[job] = CommittedRead(
+                                piece, responseStart, offset, liveDemand.generation, System.nanoTime(), result,
+                            )
+                            DiagnosticLog.i("BtRange", "Blocked committed read piece=$piece generation=${liveDemand.generation} epoch=${demand.epoch} offset=$offset")
                         } else {
                             session.blockedReads[job] = BlockedRead(piece, result)
                         }
                     },
                     previewWaitTimeoutMs = if (use == PieceUse.PREVIEW) request.previewWaitMs else null,
+                    committedMpvResponse = session.mpv && committed,
                 ) { slice ->
                     session.blockedReads.remove(job)
                     session.endCommittedRead(job)
@@ -595,6 +654,7 @@ class LocalRangeServer internal constructor(
                 }
                 if (count <= 0) throw PieceUnavailable("Incomplete media response")
                 if (use == PieceUse.PREVIEW) return
+                deliveredPiece = readingPiece
                 remaining -= count
                 offset += count
             }
@@ -604,7 +664,7 @@ class LocalRangeServer internal constructor(
                 throw CancellationException("Range response cancelled", error)
             }
             if (!committed && error is PieceUnavailable) {
-                recordFailure(session, demand, "503 piece=${error.reason}", offset)
+                recordFailure(session, readDemand, "503 piece=${error.reason}", offset)
                 val previewHeader = when {
                     use != PieceUse.PREVIEW -> ""
                     error.reason == PieceFailure.BUDGET -> "X-Bt-Preview-Result: budget\r\n"
@@ -617,7 +677,7 @@ class LocalRangeServer internal constructor(
                 reply(output, 500, "Internal Server Error", keepAlive = keepAlive)
             } else if (error is PieceUnavailable) {
                 // PieceReader already recorded the piece and elapsed time. Close a partial response.
-                recordFailure(session, demand, "Partial read closed reason=${error.reason}", offset)
+                recordFailure(session, readDemand, "Partial read closed reason=${error.reason}", offset)
                 throw RangeReadFailed(error)
             } else throw error
         }
@@ -707,7 +767,7 @@ class LocalRangeServer internal constructor(
     private class StaleBlockedReadCut : PieceUnavailable("Superseded blocked range read", PieceFailure.CANCELLED)
     private class StaleCommittedReadCut : PieceUnavailable("Superseded committed range read", PieceFailure.CANCELLED)
     private class CommittedRead(
-        val piece: Int, val offset: Long, val generation: Long, val sinceNs: Long,
+        val piece: Int, val start: Long, val offset: Long, val generation: Long, val sinceNs: Long,
         val result: CompletableDeferred<PieceSlice>,
     )
     /** V7-37: a response that has not sent its header and waits for a piece; [result] is that wait's pending result. */
@@ -734,6 +794,8 @@ class LocalRangeServer internal constructor(
         val committedReads = ConcurrentHashMap<Job, CommittedRead>()
         val recovery = OncePerSeekGeneration()
         var generationPublishedNs = 0L
+        var seekOffset: Long? = null
+        var seekPiece: Int? = null
         var latestGetGeneration = -1L
         var staleReconnect: StaleReconnect? = null
         var demand = Demand()
@@ -742,6 +804,9 @@ class LocalRangeServer internal constructor(
         fun shouldRecover(generation: Long, blocked: CommittedRead, ready: Boolean): Boolean =
             demand.generation == generation && shouldRecoverCommittedRead(
                 generation, blocked.generation, latestGetGeneration, ready, System.nanoTime() - generationPublishedNs,
+                seekPiece, blocked.piece,
+                // The waiter may have registered just after demand publication.
+                targetDelivered = mpv && deliveredSeekTarget(seekOffset, blocked.start, blocked.offset),
             )
 
         fun endCommittedRead(job: Job) {
