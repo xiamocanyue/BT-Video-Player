@@ -255,38 +255,58 @@ class PlaybackBlockRetryTest {
         }
     }
 
-    fun tailRecoveryRearmsTheReaderOnlyWhenDroppingOtherDeadlines() {
+    fun tailRecoveryRearmsWhenDroppingAnotherDeadline() {
+        checkTailRearm(audio = 2)
+        checkTailRearm(audio = 3)
+    }
+
+    fun tailRecoveryRearmsOnceForUnfinishedUntimedPrefetch() {
+        checkTailRearm(audio = 2, prefetch = true)
+        checkTailRearm(audio = 2, prefetch = true, completesBeforeRecovery = true)
+    }
+
+    private fun checkTailRearm(audio: Int, prefetch: Boolean = false, completesBeforeRecovery: Boolean = false) {
         val size = 8 * 1024 * 1024
-        for (audio in listOf(2, 3)) {
-            val scheduler = PieceScheduler(size)
-            TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
-                scheduler.openPlayback(ref.id, 0, 9, emptyList())
-                scheduler.updatePlaybackPlan(ref.id, DualTrackPlan(
-                    0, 1, 0, listOf(TrackPieceNeed(2, PieceTrackRole.VIDEO, 0, true)),
-                    listOf(TrackPieceNeed(audio, PieceTrackRole.AUDIO, 0, true)),
-                ))
-                val read = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, 2L * size, 1).also {
-                    it.key = PieceKey("fixture", 1, 2)
-                    scheduler.demand(it, size, false)
-                }
-                // The final map alone cannot distinguish retained from reinstalled deadlines.
-                val events = mutableListOf<Pair<Int, Int?>>()
-                fun apply(second: Long) {
-                    events.clear()
-                    scheduler.apply(true, false, { false }, { _, _, _ -> },
-                        { piece, delay -> events.add(piece to delay) }, nowNs = second * SECOND_NS)
-                }
-                apply(0)
-                check(scheduler.beginTailRecovery(read, SECOND_NS, stalledTail = true))
-                apply(1)
-                if (audio == 2) check(events.isEmpty())
-                else assertEquals(listOf(3 to null, 2 to null, 2 to 0), events)
-                apply(2)
-                check(events.isEmpty())
-                apply(8)
-                if (audio == 2) check(events.isEmpty())
-                else assertEquals(listOf(3 to 0), events)
+        val scheduler = PieceScheduler(size)
+        TorrentReadRef(TorrentFileRef("fixture", 0), 10L * size, 1, 1, Job(), release = {}).use { ref ->
+            scheduler.openPlayback(ref.id, 0, 9, emptyList())
+            val video = buildList {
+                add(TrackPieceNeed(2, PieceTrackRole.VIDEO, 0, true))
+                if (prefetch) add(TrackPieceNeed(3, PieceTrackRole.VIDEO, 15_000, false))
             }
+            scheduler.updatePlaybackPlan(ref.id, DualTrackPlan(
+                0, 1, 0, video, listOf(TrackPieceNeed(audio, PieceTrackRole.AUDIO, 0, true)),
+            ))
+            val read = PieceWaiter(ref, PieceUse.PLAYBACK, 0, null, 2L * size, 1).also {
+                it.key = PieceKey("fixture", 1, 2)
+                scheduler.demand(it, size, false)
+            }
+            // The final map alone cannot distinguish retained from reinstalled deadlines.
+            val events = mutableListOf<Pair<Int, Int?>>()
+            var priorities = emptySet<Int>()
+            fun apply(second: Long) {
+                events.clear()
+                scheduler.apply(true, false, { completesBeforeRecovery && second > 0 && it == 3 },
+                    { _, pieces, _ -> priorities = pieces.toSet() },
+                    { piece, delay -> events.add(piece to delay) }, nowNs = second * SECOND_NS)
+            }
+            apply(0)
+            assertEquals(setOf(2, audio), events.map { it.first }.toSet())
+            assertEquals(if (prefetch || audio == 3) setOf(2, 3) else setOf(2), priorities)
+            check(scheduler.beginTailRecovery(read, SECOND_NS, stalledTail = true))
+            apply(1)
+            assertEquals(setOf(2), priorities)
+            when {
+                audio == 3 -> assertEquals(listOf(3 to null, 2 to null, 2 to 0), events)
+                prefetch && !completesBeforeRecovery -> assertEquals(listOf(2 to null, 2 to 0), events)
+                else -> check(events.isEmpty())
+            }
+            apply(2)
+            check(events.isEmpty())
+            apply(8)
+            if (audio == 2) check(events.isEmpty())
+            else assertEquals(listOf(3 to 0), events)
+            if (prefetch) assertEquals(if (completesBeforeRecovery) setOf(2) else setOf(2, 3), priorities)
         }
     }
 

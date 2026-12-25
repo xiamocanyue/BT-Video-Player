@@ -509,9 +509,9 @@ internal class PieceScheduler(private val pieceLength: Int) {
         val committed = mutableMapOf<Int, Int>()
         for ((piece, rawDelay) in next) {
             // On the first deadline libtorrent cancels non-critical block requests.
-            // After dropping competing prefetch deadlines, re-arm the sole reader once
-            // so its tail need not queue behind those requests at the peer.
-            val rearm = active.size > 1 && piece == tailPiece
+            // Untimed prefetch can queue at a peer too. The previous priority set
+            // includes both kinds of work and shrinks to the reader after this tick.
+            val rearm = piece == tailPiece && prioritized.any { it != piece && missing(it) }
             if (rearm) update(piece, null)
             val prev = if (rearm) null else active[piece]
             val shouldUpdate = force || prev == null || rawDelay == 0 && prev != 0 ||
