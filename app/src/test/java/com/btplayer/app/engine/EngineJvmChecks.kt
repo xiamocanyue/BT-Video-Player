@@ -560,6 +560,7 @@ object EngineJvmChecks {
             PreviewPlaybackTest()::previewUsesOriginalIndexAndFileNameEvenInSparseLists,
             PreviewPlaybackTest()::missingOrInvalidPreviewDoesNotFallBackToAnotherFile,
             SettingsLayoutTest()::portraitSettingsReserveTheFloatingBarAndAdaptToTextScale,
+            SettingsLayoutTest()::groupedRowsIncludeDividersAndOnlyPromoteWhenBothGroupsFit,
             SourceReviewTest()::magnetDatesParseStrictly,
             SourceReviewTest()::magnetSortUsesSeedersThenEpochDayStably,
             SourceReviewTest()::debugProviderUsesOnlyExistingFlagFile,
