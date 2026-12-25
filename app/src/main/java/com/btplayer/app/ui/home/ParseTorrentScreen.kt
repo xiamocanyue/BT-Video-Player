@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.btplayer.app.core.model.ParseDiagnostics
 import com.btplayer.app.core.model.TorrentFileLayout
 import com.btplayer.app.domain.TorrentParseState
+import com.btplayer.app.engine.bt.videoExtensions
 import com.btplayer.app.ui.components.BtSectionCard
 import com.btplayer.app.ui.components.CompactPillButton
 import com.btplayer.app.ui.components.EmptyStatePanel
@@ -73,7 +74,6 @@ import com.btplayer.app.ui.components.FilterChipPill
 import com.btplayer.app.ui.components.formatBytes
 import com.btplayer.app.ui.theme.LocalBtPalette
 
-private val videoExts = setOf("mp4", "mkv", "avi", "mov", "wmv", "ts", "m2ts", "flv", "webm", "m4v")
 private val imageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 private val subtitleExts = setOf("srt", "ass", "ssa", "vtt", "sub")
 private const val AD_MIN_VIDEO_BYTES = 20L * 1024 * 1024
@@ -602,7 +602,7 @@ private fun MetricPill(label: String, value: String) {
     }
 }
 
-internal fun isVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in videoExts
+internal fun isVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in videoExtensions
 internal fun isImage(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in imageExts
 internal fun isSubtitle(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in subtitleExts
 
