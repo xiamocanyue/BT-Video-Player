@@ -162,6 +162,8 @@ BT 预览调度测试在本地模拟网络受限和恢复，检查分片请求�
 
 `EngineJvmChecks` 的在线字幕取消测试只连接本机 HTTP 服务。测试会在搜索尚未响应和字幕只下载了一部分时取消请求，检查连接关闭、重试和缓存复用，并确认取消后没有残留文件。
 
+检查播放器布局时，先暂停视频，显示控制栏并收起倍速菜单。分别在横屏和竖屏运行 `adb exec-out uiautomator dump /dev/tty | python tools/check_player_controls.py`，检查快进、CC、字幕选择和倍速按钮的顺序与点击区域。如需核对字幕开关，字幕显示时加 `--expect-cc on`，隐藏时加 `--expect-cc off`。脚本的离线测试可运行 `python tools/test_player_controls.py`。
+
 ```powershell
 $env:JAVA_HOME = 'D:\JDK17'
 $env:ANDROID_HOME = 'D:\AndroidSDK'
