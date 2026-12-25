@@ -57,6 +57,35 @@ class ResumePeersTest {
         check(nextPeerSample(fresh, observed, 0L) == null)
     }
 
+    fun rankedResumePeersIncludeFastAlternatesWithinTheBound() {
+        val ranked = (1..40).toList()
+        val sample = checkNotNull(nextPeerSample(null, ranked, 1L))
+        check(sample.peers == (1..32).toList())
+        check(nextPeerSample(null, ranked.take(8), 2L)?.peers == ranked.take(8))
+    }
+
+    fun resumeProbeSkipsMissedSamplesAndStopsAfterOneMinute() {
+        val probe = ResumePeerProbe(setOf("candidate"))
+        val start = 42_000L
+        check(probe.dueAt(start) == null)
+        check(probe.dueAt(start + 1_999) == null)
+        check(probe.dueAt(start + 2_000) == 2_000L)
+        check(probe.dueAt(start + 2_001) == null)
+        check(probe.dueAt(start + 21_000) == 21_000L)
+        check(probe.dueAt(start + 21_001) == null)
+        check(!probe.finished && probe.dueAt(start + 60_000) == 60_000L)
+        check(probe.finished && probe.dueAt(start + 70_000) == null)
+    }
+
+    fun resumeHitCountsOnlyMatchingEndpointsAndNeverPrintsAddresses() {
+        val hits = ResumePeerHits(setOf("a:1", "a:2", "b:1"))
+        hits.record("a:1", 0L, 0)
+        hits.record("b:1", 40_000L, 10_000)
+        hits.record("b:1", 40_000L, 10_000)
+        hits.record("b:2", 100_000L, 50_000)
+        check(hits.summary() == "offered=3 connected=2 received=1 payloadBps=10000")
+    }
+
     fun peerTimestampIsBoundToProgressAndBackup() = runBlocking {
         val dir = Files.createTempDirectory("resume-peers").toFile()
         try {
