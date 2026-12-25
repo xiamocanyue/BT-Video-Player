@@ -914,6 +914,35 @@ class SubtitleServiceTest {
         check(torrentSubtitleKeyword("02.HEVC.mp4", "Other Show 01.AVC", "task", "Sample Show") == "Sample Show 02")
     }
 
+    fun mixedReleaseTagsKeepTheEpisodeForSearchAndRetry() {
+        for (episode in listOf("02", "S01E02", "EP02", "第02集")) {
+            val expected = "Sample Show $episode"
+            for (label in listOf(episode, "[$episode]", "【$episode】")) {
+                for (suffix in listOf(".HEVC.[1080p]", "_AV1_【蓝光 720p】_10bit", "_avC_【蓝光 720p】", " AVC [WEB-DL 1080p][HEVC]")) {
+                    val file = "$label$suffix.mkv"
+                    val title = "Sample Show $file"
+                    check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == expected) { file }
+                    check(subtitleKeyword(title) == expected) { title }
+                    check(subtitleRetryKeywords(title) == listOf(expected, "Sample Show")) { title }
+                }
+            }
+        }
+    }
+
+    fun mixedReleaseTagsPreserveTitlesCodesAndAmbiguousEpisodes() {
+        for (file in listOf("[Group] 02.HEVC.[1080p].mkv", "【发布组】02.AV1.【蓝光 720p】.mkv")) {
+            check(torrentSubtitleKeyword(file, file, "private-id", "Sample Show") == "Sample Show 02")
+        }
+        check(subtitleKeyword("Studio HEVC [1080p].mkv") == "Studio HEVC [1080p]")
+        check(subtitleKeyword("Show [02] HEVC Trailer [1080p].mkv") == "Show [02] HEVC Trailer [1080p]")
+        check(subtitleKeyword("Show [02] HEVC [1080p ABC-123].mkv") == "ABC-123")
+        check(subtitleKeyword("Show [02] [ABC-123] HEVC [1080p].mkv") == "ABC-123")
+        for (label in listOf("480", "720", "02 [03]", "[02][03]", "02 [ABC-123]")) {
+            val file = "$label.HEVC.[1080p].mkv"
+            check(torrentSubtitleKeyword(file, file, "private-id", "Other Show") == subtitleKeyword(file)) { file }
+        }
+    }
+
     fun codecCleaningLeavesTitlesAndExplicitWorkCodesAlone() {
         check(subtitleRetryKeywords("Studio_AV1").isEmpty())
         for (value in listOf("480", "720")) {

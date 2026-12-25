@@ -174,6 +174,8 @@ object EngineJvmChecks {
             SubtitleServiceTest()::bareTorrentEpisodesIgnoreReleaseTagsInFilesAndTitles,
             SubtitleServiceTest()::taggedTorrentEpisodesKeepAmbiguityAndPrivateTitlesOutOfSearch,
             SubtitleServiceTest()::codecSuffixesKeepEpisodeSearchAndRetryConsistent,
+            SubtitleServiceTest()::mixedReleaseTagsKeepTheEpisodeForSearchAndRetry,
+            SubtitleServiceTest()::mixedReleaseTagsPreserveTitlesCodesAndAmbiguousEpisodes,
             SubtitleServiceTest()::codecCleaningLeavesTitlesAndExplicitWorkCodesAlone,
             SubtitleServiceTest()::technicalSuffixOnlyCutsOutsideCompleteTags,
             SubtitleServiceTest()::bracketedEpisodesSurviveAutomaticSearchAndRetry,

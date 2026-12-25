@@ -39,17 +39,7 @@ internal fun torrentSubtitleKeyword(
     fun episodeTitle(value: String): String {
         val base = subtitleBase(value).replace('_', ' ').trim()
         bracketedEpisodeKeyword(base)?.let { return it }
-        // A tag can hide a bare file number or the episode suffix of a different
-        // display title. Never discard an ambiguous episode or an explicit code.
-        // Without evidence of a release tag, "[Orbit] 02" may contain the only show title.
-        val tags = releaseTags.findAll(base).toList()
-        if (tags.none { technicalTag.containsMatchIn(it.value) }) return base
-        val keepTags = tags.any { tag ->
-            isEpisodeTag(tag) || extractWorkCodes(tag.value).isNotEmpty()
-        }
-        if (keepTags) return base
-        val clean = withoutReleaseTags(base)
-        return if (clean.isBlank() || isResolution(clean)) base else clean
+        return cleanEpisodeTags(base)
     }
     val episode = episodeTitle(file)
     if (!episodeSuffix.matches(episode)) return subtitleKeyword(file.ifBlank { display })
@@ -70,6 +60,16 @@ private fun episodeKeyword(show: String, episode: String) =
 
 private fun isResolution(value: String) = value == "480" || value == "720"
 
+// A release tag may hide the episode in "[Group] 02 [1080p]". Without a
+// technical marker, "[Orbit] 02" may instead contain the only show title.
+private fun cleanEpisodeTags(base: String, removedTechnicalTag: Boolean = false): String {
+    val tags = releaseTags.findAll(base).toList()
+    if (!removedTechnicalTag && tags.none { technicalTag.containsMatchIn(it.value) }) return base
+    if (tags.any { isEpisodeTag(it) || extractWorkCodes(it.value).isNotEmpty() }) return base
+    val clean = withoutReleaseTags(base)
+    return if (clean.isBlank() || isResolution(clean)) base else clean
+}
+
 private fun subtitleBase(title: String): String {
     if (title.contains("://") || title.startsWith("magnet:", true) || title == "BT Player") return ""
     val name = title.substringAfterLast('/').substringAfterLast('\\').take(512)
@@ -77,12 +77,24 @@ private fun subtitleBase(title: String): String {
     val base = stem.replace('.', ' ')
         .replace(tagOrTechnicalSuffix, "$1").trim()
         .replace(hdrSuffix, "")
-    // Codec names can also be title words. Only peel complete trailing tokens from an episode.
-    val suffix = episodeCodecSuffix.find(base) ?: return base
-    val prefix = base.take(suffix.range.first)
-    val title = prefix.replace('_', ' ')
-    if (isResolution(title)) return base
-    return if (episodeSuffix.containsMatchIn(title) || bracketedEpisodeKeyword(title) != null) prefix else base
+    // A bracketed release tag may hide another codec, as in "[02].HEVC.[1080p]".
+    // Walk backwards without removing episode tags or work codes from the middle.
+    var removedTag = false
+    var prefix = base.replace(episodeCodecSuffix, "")
+    for (tag in releaseTags.findAll(prefix).toList().asReversed()) {
+        if (tag.range.last != prefix.lastIndex || !technicalTag.containsMatchIn(tag.value) ||
+            extractWorkCodes(tag.value).isNotEmpty()
+        ) break
+        removedTag = true
+        prefix = prefix.take(tag.range.first).trimEnd { it.isWhitespace() || it == '_' }
+            .replace(episodeCodecSuffix, "")
+    }
+    // Codec names can also be title words. Only strip the suffix for an episode.
+    if (prefix == base) return base
+    val candidate = if (removedTag) cleanEpisodeTags(prefix, removedTechnicalTag = true) else prefix
+    val episode = candidate.replace('_', ' ').trim()
+    if (isResolution(episode)) return base
+    return if (episodeSuffix.containsMatchIn(episode) || bracketedEpisodeKeyword(episode) != null) candidate else base
 }
 
 internal fun subtitleKeyword(title: String): String {
@@ -131,8 +143,8 @@ private fun numberedShowKeyword(base: String, code: String): String? {
 }
 
 internal fun subtitleRetryKeywords(keyword: String): List<String> {
-    val raw = bracketedEpisodeKeyword(subtitleBase(keyword).replace('_', ' '))
-        ?: subtitleBase(withoutReleaseTags(keyword))
+    val parsed = subtitleBase(keyword)
+    val raw = bracketedEpisodeKeyword(parsed.replace('_', ' ')) ?: withoutReleaseTags(parsed)
     // Parse explicit codes before replacing episode separators, as in automatic search.
     val code = normalizeWorkCode(raw)
     val title = raw.replace('_', ' ')
