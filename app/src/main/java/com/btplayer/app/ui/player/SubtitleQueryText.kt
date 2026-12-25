@@ -25,6 +25,8 @@ private const val MAX_KEYWORD_LENGTH = 160
 // Treat S01.E02 as a single installment before matching a bare BT episode,
 // removing bracketed tags or offering a show-only retry.
 private val splitSeasonEpisode = Regex("""(?i)(^|[\s_\[【])S(\d{1,2})(?:[\s_]+|-)E(\d{1,3})(?=$|[\s_\]】])""")
+private val seasonSuffix = Regex("""(?i)(?:^|\s)(?:S|Season\s*)(\d{1,2})$""")
+private val installmentNumber = Regex("""\d+""")
 private val episodeSuffix = Regex(
     """(?i)(?:^|\s|(?=第))(S\d{1,2}E\d{1,3}|(?:EP?|Episode)[ -]?\d{1,3}|第\d{1,3}[集话話]|\d{1,3})$""",
 )
@@ -49,6 +51,18 @@ internal fun torrentSubtitleKeyword(
 
     for (title in listOf(display, safeTitle(cardTitle))) {
         val name = episodeTitle(title)
+        // In a collection title, the number in "Season 01" belongs to the
+        // season. Comparing it with the current episode would discard the show.
+        val season = seasonSuffix.find(name)
+        if (season != null) {
+            val show = name.take(season.range.first).trimEnd()
+            if (show.isEmpty() || isResolution(episode)) continue
+            val number = season.groupValues[1].padStart(2, '0')
+            // The validated file label has one number, or two in SxxEyy.
+            val parts = installmentNumber.findAll(episode).map { it.value.padStart(2, '0') }.toList()
+            if (parts.size == 2 && parts.first() != number) continue
+            return episodeKeyword(show, "S${number}E${parts.last()}")
+        }
         val suffix = episodeSuffix.find(name)
         if (suffix != null && !suffix.groupValues[1].equals(episode, ignoreCase = true)) continue
         // Compose after cleaning: parsing "Sample Show 02" as a work code would drop "Sample".
