@@ -44,6 +44,8 @@ import com.btplayer.app.engine.source.SourceCoverTest
 import com.btplayer.app.engine.source.apkRuleAssetsMatch
 import com.btplayer.app.ui.PreviewPlaybackTest
 import com.btplayer.app.ui.SettingsLayoutTest
+import com.btplayer.app.ui.home.torrentDefaultSelectionStillSkipsTrailersAndPadding
+import com.btplayer.app.ui.home.torrentVideoTypesMatchTheEngineAndKeepCompanions
 import com.btplayer.app.ui.SourceReviewTest
 import com.btplayer.app.ui.MagnetTextTest
 import com.btplayer.app.ui.ParseQueueTest
@@ -476,6 +478,8 @@ object EngineJvmChecks {
             PiecePriorityPlanTest()::pinnedFocusUsesLowAndRestoresBookendsAndDefaultPriorities,
             PiecePriorityPlanTest()::temporaryFocusOnlyChangesUrgentPieces,
             PiecePriorityPlanTest()::removingSelectionRetainsSharedBoundaryAndPausesLastFile,
+            ::torrentVideoTypesMatchTheEngineAndKeepCompanions,
+            ::torrentDefaultSelectionStillSkipsTrailersAndPadding,
             PiecePriorityPlanTest()::singleVideoKeepsOnlyItsOwnCompanions,
             PiecePriorityPlanTest()::automaticTextSubtitlesRespectThePlaybackSizeLimit,
             PiecePriorityPlanTest()::textSubtitleLimitDoesNotChangeOtherCompanionsOrSmallFiles,

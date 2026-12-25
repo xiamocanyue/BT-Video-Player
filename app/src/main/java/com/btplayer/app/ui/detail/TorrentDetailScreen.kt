@@ -68,6 +68,7 @@ import com.btplayer.app.core.model.RunBlockReason
 import com.btplayer.app.core.model.UserRunIntent
 import com.btplayer.app.domain.TorrentCardUiModel
 import com.btplayer.app.domain.TorrentFileProgressItem
+import com.btplayer.app.engine.bt.videoExtensions
 import com.btplayer.app.ui.components.BtSectionCard
 import com.btplayer.app.ui.components.CompactPillButton
 import com.btplayer.app.ui.components.EmptyStatePanel
@@ -78,7 +79,6 @@ import com.btplayer.app.ui.components.progressFraction
 import com.btplayer.app.ui.theme.LocalBtPalette
 import java.io.File
 
-private val detailVideoExts = setOf("mp4", "mkv", "avi", "mov", "wmv", "ts", "m2ts", "flv", "webm", "m4v")
 private val detailImageExts = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp")
 private val detailSubExts = setOf("srt", "ass", "ssa", "vtt", "sub")
 
@@ -651,5 +651,5 @@ fun TorrentDetailScreen(
     }
 }
 
-fun isDetailVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in detailVideoExts
+fun isDetailVideo(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in videoExtensions
 fun isDetailImage(path: String): Boolean = path.substringAfterLast('.', "").lowercase() in detailImageExts
