@@ -1733,7 +1733,7 @@ class TorrentCoordinator internal constructor(
         val peers = if (resume != null && selected.isNotEmpty() &&
             canRestorePeers(info.isPrivate, record.userRunIntent, snapshot?.peerSampleMs ?: 0L, time())
         ) runCatching { resume.recentPeers() }.getOrDefault(emptyList()) else emptyList()
-        // addTask installs the current selection. Capture the previous storage layout first.
+        // Capture the previous storage layout before addTask replaces the saved priorities.
         val boundaries = resume?.let { saved ->
             val priorities = saved.filePriorities()
             val have = saved.swig().get_have_pieces()
@@ -1746,7 +1746,9 @@ class TorrentCoordinator internal constructor(
                 )
             }
         }.orEmpty()
-        val task = addTask(record, restored, aliases, info.isPrivate, dirs, selected, peers)
+        // Only the initial disk check uses the restored storage. Keep the full selection for installLayout.
+        val storageFiles = resumeStorageFiles(layout, info.pieceLength(), selected, boundaries)
+        val task = addTask(record, restored, aliases, info.isPrivate, dirs, storageFiles, peers)
         task.restoredBoundaries = boundaries
         if (peers.isNotEmpty()) task.resumePeers = ResumePeerSample(peers, requireNotNull(snapshot).peerSampleMs)
         installLayout(task, info, layout, selected)

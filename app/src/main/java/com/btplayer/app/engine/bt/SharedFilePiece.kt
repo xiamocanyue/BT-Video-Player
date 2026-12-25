@@ -1,6 +1,7 @@
 package com.btplayer.app.engine.bt
 
 import com.btplayer.app.core.model.TorrentFileLayout
+import com.btplayer.app.core.model.textSubtitleExtensions
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -65,6 +66,32 @@ internal fun restoredFileBoundaries(
     }
     return candidates.filterKeys { it in partEnds }.mapValues { (piece, files) ->
         RestoredBoundary(files, partEnds.getValue(piece))
+    }
+}
+
+/**
+ * Playback can pin a subtitle while a paused torrent still stores it entirely in .parts.
+ * Asking libtorrent to stat a separate file at add time would reject the whole snapshot.
+ * Only defer a subtitle if every piece is a verified boundary backed by another file.
+ */
+internal fun resumeStorageFiles(
+    files: List<NativeFile>,
+    pieceLength: Int,
+    selected: Set<Int>,
+    boundaries: Map<Int, RestoredBoundary>,
+): Set<Int> {
+    if (boundaries.isEmpty()) return selected
+    return selected.filterNotTo(mutableSetOf()) { index ->
+        val (layout, offset) = files[index]
+        if (layout.isPadding || layout.sizeBytes == 0L ||
+            layout.relativePath.substringAfterLast('.', "").lowercase() !in textSubtitleExtensions
+        ) return@filterNotTo false
+        val first = PieceLocation.map(offset, 0, pieceLength).index
+        val last = PieceLocation.map(offset, layout.sizeBytes - 1, pieceLength).index
+        (first..last).all { piece ->
+            val boundary = boundaries[piece] ?: return@all false
+            index !in boundary.backedFiles
+        }
     }
 }
 

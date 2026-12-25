@@ -75,6 +75,44 @@ class SharedFilePieceTest {
         assertEquals(mapOf(0 to RestoredBoundary(setOf(1), 2)), shared)
     }
 
+    fun pausedPlaybackPinsSubtitlesWithoutChangingTheirStorage() {
+        val files = listOf(
+            NativeFile(TorrentFileLayout(0, "film.zh-CN.SRT", 2, false), 0),
+            file(1, 2, 17),
+            NativeFile(TorrentFileLayout(2, "film.zh-TW.ass", 5, false), 19),
+        )
+        val selected = setOf(0, 1, 2)
+        fun storage(backed: Set<Int>, have: Set<Int>): Set<Int> {
+            val boundaries = restoredFileBoundaries(
+                files, 8, selected, backed::contains,
+                payloadLength = { if (it.fileIndex == 1) it.sizeBytes else 0L },
+                verified = have::contains,
+            )
+            return resumeStorageFiles(files, 8, selected, boundaries)
+        }
+        assertEquals(setOf(1), storage(emptySet(), setOf(0, 2)))
+        assertEquals(setOf(0, 1), storage(setOf(0), setOf(0, 2)))
+        assertEquals(setOf(1, 2), storage(emptySet(), setOf(0)))
+        assertEquals(setOf(0, 1, 2), selected)
+    }
+
+    fun resumeStillChecksStandaloneAndPartiallyBackedFiles() {
+        val files = listOf(
+            file(0, 0, 6),
+            NativeFile(TorrentFileLayout(1, "film.vtt", 4, false), 6),
+            file(2, 10, 6),
+        )
+        val selected = setOf(0, 1, 2)
+        val first = RestoredBoundary(setOf(0), 8)
+        val last = RestoredBoundary(setOf(2), 2)
+        fun storage(vararg entries: Pair<Int, RestoredBoundary>) =
+            resumeStorageFiles(files, 8, selected, mapOf(*entries))
+        assertEquals(setOf(0, 2), storage(0 to first, 1 to last))
+        assertEquals(selected, storage(0 to first))
+        assertEquals(selected, storage(0 to first.copy(backedFiles = setOf(1)), 1 to last))
+        assertEquals(selected, storage())
+    }
+
     fun restoredSlotsIncludeAllIgnoredRangesButNotPadding() {
         val files = listOf(
             file(0, 0, 1), file(1, 1, 2), file(2, 3, 8), file(3, 11, 1), file(4, 12, 2), file(5, 14, 2, true),
