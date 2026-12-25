@@ -36,6 +36,7 @@ import com.btplayer.app.ui.detail.WorksRouteViewModel
 import com.btplayer.app.ui.detail.RouteHandoffs
 import com.btplayer.app.ui.home.ParseSource
 import com.btplayer.app.ui.home.extractMagnetInputs
+import com.btplayer.app.ui.home.BookshelfCovers
 import com.btplayer.app.domain.PreviewState
 import com.btplayer.app.domain.StorageCleanupSummary
 import com.btplayer.app.domain.TorrentCardUiModel
@@ -101,6 +102,8 @@ class BtPlayerViewModel(application: Application) : AndroidViewModel(application
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     internal val sourceCatalog = container.sourceCatalog
+
+    internal fun bookshelfCovers() = BookshelfCovers(container.torrents::files, container.discover::profileFor)
 
     val previewState: StateFlow<PreviewState> = container.previewEngine.state
 

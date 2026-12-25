@@ -57,6 +57,7 @@ data class AppSettings(
     val flagSecureEnabled: Boolean = false,
     val immersivePlaybackEnabled: Boolean = false,
     val btSubtitlePreference: BtSubtitlePreference = BtSubtitlePreference.SIMPLIFIED,
+    val onlineBookshelfCovers: Boolean = false,
 )
 
 class AppSettingsStore(context: Context) {
@@ -154,6 +155,7 @@ class AppSettingsStore(context: Context) {
             prefs[Keys.flagSecureEnabled] = new.flagSecureEnabled
             prefs[Keys.immersivePlaybackEnabled] = new.immersivePlaybackEnabled
             prefs[Keys.btSubtitlePreference] = new.btSubtitlePreference.name
+            prefs[Keys.onlineBookshelfCovers] = new.onlineBookshelfCovers
         }
     }
 
@@ -190,6 +192,7 @@ class AppSettingsStore(context: Context) {
             immersivePlaybackEnabled = prefs[Keys.immersivePlaybackEnabled] ?: defaults.immersivePlaybackEnabled,
             btSubtitlePreference = BtSubtitlePreference.entries.firstOrNull { it.name == prefs[Keys.btSubtitlePreference] }
                 ?: defaults.btSubtitlePreference,
+            onlineBookshelfCovers = prefs[Keys.onlineBookshelfCovers] ?: defaults.onlineBookshelfCovers,
         )
     }
 
@@ -215,6 +218,7 @@ class AppSettingsStore(context: Context) {
         val flagSecureEnabled = booleanPreferencesKey("flag_secure_enabled")
         val immersivePlaybackEnabled = booleanPreferencesKey("immersive_playback_enabled")
         val btSubtitlePreference = stringPreferencesKey("bt_subtitle_preference")
+        val onlineBookshelfCovers = booleanPreferencesKey("online_bookshelf_covers")
     }
 
     companion object {
