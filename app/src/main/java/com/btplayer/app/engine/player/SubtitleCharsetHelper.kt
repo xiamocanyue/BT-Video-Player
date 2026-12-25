@@ -175,7 +175,7 @@ class SubtitleCharsetHelper {
     internal fun detectFormat(decoded: String): String? {
         // The input is already size-limited. A fixed prefix can end inside ASS comments
         // or WebVTT metadata, before the first playable line.
-        val text = decoded.trimStart()
+        val text = decoded.trimStart(::isSubtitlePadding)
         return when {
             text.startsWith("<") && !text.startsWith("<i>", true) -> null
             text.startsWith("WEBVTT", true) -> "vtt".takeIf { hasTimedCue(text, webVtt = true) }

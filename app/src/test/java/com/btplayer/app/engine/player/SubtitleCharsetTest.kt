@@ -450,6 +450,36 @@ class SubtitleCharsetTest {
         }
     }
 
+    fun webVttIgnoresInvisiblePaddingAroundTimingAndBlockBoundaries() {
+        for (pad in listOf("\uFEFF", "\u200B", " \t\uFEFF\u3000\u200B")) {
+            val first = "${pad}00:00,0$pad-->${pad}00:02,0${pad}align:start"
+            val next = "${pad}00:02.000 --> 00:04.000$pad"
+            val header = "WEBVTT\n\nNOTE author\ncredits\n"
+            val source = " $pad$header$pad\n$first\n甲\n$pad\ncue-2\n$next\n乙"
+            val expected = header + "\n00:00.000 --> 00:02.000 align:start\n甲\n\ncue-2\n00:02.000 --> 00:04.000\n乙"
+            assertEquals("vtt", helper.detectFormat(source))
+            assertEquals("甲\n乙", subtitlePreview(source))
+            assertEquals(expected, playbackWebVtt(source.replace("\n", "\r\n")))
+            assertEquals(expected, playbackWebVtt(expected))
+            assertEquals(expected.replace("cue-2\n", ""), playbackWebVtt(source.replace("$pad\ncue-2\n", "")))
+        }
+    }
+
+    fun webVttPreservesInvisibleCharactersInTextButRequiresRealDialogue() {
+        for (pad in listOf("\uFEFF", "\u200B")) {
+            val cue = "WEBVTT\n\n00:00.000 --> 00:02.000\n"
+            assertEquals(null, helper.detectFormat(cue + pad))
+            assertEquals("", subtitlePreview(cue + pad))
+            val dialogue = cue + "甲${pad}乙\n$pad\n丙"
+            assertEquals(dialogue, playbackWebVtt(dialogue))
+            assertEquals("甲${pad}乙\n丙", subtitlePreview(dialogue))
+            val note = "WEBVTT\n\nNOTE example\n" + pad + "00:00.000 --> 00:02.000\n注释"
+            assertEquals(null, helper.detectFormat(note))
+            assertEquals("", subtitlePreview(note))
+            assertEquals(note, playbackWebVtt(note))
+        }
+    }
+
     fun webVttKeepsDialogueAfterVisualSpacing() {
         val timing = "00:01.000 --> 00:02.000"
         for (spacing in listOf("\u00a0", "\u202f", " \t ", "\t \n   ")) {

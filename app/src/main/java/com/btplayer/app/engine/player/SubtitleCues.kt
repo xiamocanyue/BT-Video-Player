@@ -2,11 +2,15 @@ package com.btplayer.app.engine.player
 
 private val cueTime = Regex("""(?:([0-9]{1,3}):)?([0-5][0-9]):([0-5][0-9])(?:[.,]([0-9]{1,3}))?""")
 // Include ideographic spaces from CJK editors, but keep non-breaking spaces inside cues.
-private const val VTT_SPACING = " \t\u3000"
+private const val VTT_SPACING = " \t\u3000\uFEFF\u200B"
 private val cueRange = Regex("""([0-9:.,]+)[$VTT_SPACING]*-->[$VTT_SPACING]*([0-9:.,]+)([$VTT_SPACING]+.*)?""")
 private val vttMetadata = Regex("""NOTE(?:[ \t].*)?|STYLE|REGION""")
 
 private val srtRange = Regex("""$SRT_SPACE*([0-9:.,]+)$SRT_SPACE*-->$SRT_SPACE*([0-9:.,]+)(?:$SRT_SPACE+.*)?""")
+
+// Editors may leave a BOM or a zero-width space at a block boundary.
+// Trim the parser's view only. Keep the original dialogue and metadata for playback.
+internal fun isSubtitlePadding(ch: Char) = ch.isWhitespace() || ch == '\uFEFF' || ch == '\u200B'
 
 private fun timestampMs(value: String): Long? {
     val (hours, minutes, seconds, fraction) = cueTime.matchEntire(value.trim())?.destructured ?: return null
@@ -34,7 +38,7 @@ private fun paddedWebVttLines(text: String): Sequence<String> = sequence {
             padding.append(raw)
         } else {
             if (padding.isNotEmpty()) {
-                val newBlock = vttMetadata.matches(raw.trim()) || isWebVttTiming(raw) ||
+                val newBlock = vttMetadata.matches(raw.trim(::isSubtitlePadding)) || isWebVttTiming(raw) ||
                     (next != null && isWebVttTiming(next))
                 when {
                     raw.isEmpty() -> Unit // Already followed by a real separator.
@@ -63,11 +67,11 @@ internal fun webVttLines(text: String): Sequence<String> = sequence {
     while (true) {
         val next = if (lines.hasNext()) lines.next() else null
         val end = previousEnd
-        val line = raw.trim()
+        val line = raw.trim(::isSubtitlePadding)
         if (end == null && vttMetadata.matches(line)) metadata = true
         val range = if (metadata) null else webVttRange(raw)
         val split = end != null && range != null && range.first >= end &&
-            !next.isNullOrBlank() && !isWebVttTiming(next)
+            next != null && next.any { !isSubtitlePadding(it) } && !isWebVttTiming(next)
 
         if (split) yield("")
         pendingId?.let { yield(it) }
@@ -82,7 +86,7 @@ internal fun webVttLines(text: String): Sequence<String> = sequence {
                 hasText = false
             }
             range != null && (end == null || split) -> {
-                if (split) number = pendingId?.trim()?.toIntOrNull()
+                if (split) number = pendingId?.trim(::isSubtitlePadding)?.toIntOrNull()
                 previousEnd = range.last
                 hasText = false
             }
@@ -99,7 +103,7 @@ private fun isWebVttTiming(raw: String) = webVttRange(raw) != null
 
 private fun webVttRange(raw: String): LongRange? {
     if ("-->" !in raw) return null
-    val range = cueRange.matchEntire(raw.trim()) ?: return null
+    val range = cueRange.matchEntire(raw.trim(::isSubtitlePadding)) ?: return null
     val start = timestampMs(range.groupValues[1]) ?: return null
     val end = timestampMs(range.groupValues[2]) ?: return null
     return (start..end).takeIf { start < end }
@@ -112,7 +116,7 @@ internal fun hasTimedCue(text: String, webVtt: Boolean): Boolean {
     var timed = false
     val lines = if (webVtt) webVttLines(text) else text.lineSequence()
     for (raw in lines) {
-        val line = raw.trim()
+        val line = if (webVtt) raw.trim(::isSubtitlePadding) else raw.trim()
         if (line.isEmpty()) {
             if (webVtt && raw.isNotEmpty()) continue
             skipBlock = false
@@ -140,7 +144,7 @@ private fun webVttTime(value: String): String {
 // libmpv probes the signature at byte zero and can silently skip cues with no
 // fractional seconds, comma decimals, or a missing blank line after the header.
 internal fun playbackWebVtt(text: String): String {
-    val lines = webVttLines(text.trimStart()).iterator()
+    val lines = webVttLines(text.trimStart(::isSubtitlePadding)).iterator()
     val signature = lines.next()
     if (!signature.startsWith("WEBVTT", ignoreCase = true) ||
         (signature.length > 6 && signature[6] !in " \t")
@@ -158,7 +162,7 @@ internal fun playbackWebVtt(text: String): String {
                 skipBlock = false
                 continue
             }
-            val line = raw.trim()
+            val line = raw.trim(::isSubtitlePadding)
             // Only repair the timing line. Preserve cue IDs, metadata and dialogue verbatim.
             if (!skipBlock && vttMetadata.matches(line)) skipBlock = true
             val range = if (!skipBlock && "-->" in line) cueRange.matchEntire(line) else null
@@ -170,7 +174,7 @@ internal fun playbackWebVtt(text: String): String {
             val (start, end, settings) = range.destructured
             append(webVttTime(start)).append(" --> ").append(webVttTime(end))
             val spacing = settings.takeWhile { it in VTT_SPACING }
-            if ('\u3000' in spacing) append(' ').append(settings, spacing.length, settings.length)
+            if (spacing.any { it !in " \t" }) append(' ').append(settings, spacing.length, settings.length)
             else append(settings)
             skipBlock = true
         }

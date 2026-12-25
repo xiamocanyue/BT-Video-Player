@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.btplayer.app.engine.player.DecodedSubtitle
+import com.btplayer.app.engine.player.isSubtitlePadding
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
 import com.btplayer.app.engine.player.plainSubtitleText
@@ -175,7 +176,7 @@ internal fun SubtitleEncodingDialog(
 /** Omit timing and layout markup without changing the text written to the player. */
 internal fun subtitlePreview(text: String): String {
     // Long comments may precede the first cue. Read lazily until we have three lines of dialogue.
-    val source = text.removePrefix("\uFEFF").trimStart()
+    val source = text.trimStart(::isSubtitlePadding)
     val lines = source.lineSequence().map { it.trim() }
     val webVtt = source.startsWith("WEBVTT", ignoreCase = true)
     val dialogue = when {
@@ -234,7 +235,7 @@ private fun previewWebVtt(lines: Sequence<String>): Sequence<String> = sequence 
     var metadata = false
     var inCue = false
     for (raw in lines) {
-        val line = raw.trim()
+        val line = raw.trim(::isSubtitlePadding)
         when {
             raw.isEmpty() -> {
                 metadata = false

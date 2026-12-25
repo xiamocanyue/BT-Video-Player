@@ -245,6 +245,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::webVttRepairsIdeographicSpacingOnlyAtCueBoundaries,
             SubtitleCharsetTest()::webVttRepairsMissingSeparatorsAndKeepsNumericCueIds,
             SubtitleCharsetTest()::webVttKeepsNumericDialogueAndIgnoresRangesInsideMetadata,
+            SubtitleCharsetTest()::webVttIgnoresInvisiblePaddingAroundTimingAndBlockBoundaries,
+            SubtitleCharsetTest()::webVttPreservesInvisibleCharactersInTextButRequiresRealDialogue,
             SubtitleCharsetTest()::webVttKeepsDialogueAfterVisualSpacing,
             SubtitleCharsetTest()::webVttPlaybackPreservesMetadataAndCueText,
             SubtitleCharsetTest()::assNeedsTimedDialogueInTheEventsSection,
