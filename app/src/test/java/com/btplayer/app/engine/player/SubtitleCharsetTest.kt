@@ -341,6 +341,43 @@ class SubtitleCharsetTest {
         assertEquals(first + inside + "\r\n" + second, helper.playbackSrt(raw))
     }
 
+    fun bilingualSrtRowsSurvivePlaybackCopyPreviewAndSeek() {
+        val first = "1\n00:00:01,000 --> 00:00:02,000\n"
+        val next = "\n\n2\n00:00:02,000 --> 00:00:03,000\n再见"
+        for (pad in listOf(" ", "    ", "\t", "\u00A0", "\u3000", "\uFEFF", "\u200B", " \n\t")) {
+            val raw = "${first}你好\n$pad\nHello$next"
+            val copy = helper.playbackSrt(raw)
+            check(!copy.contains("\n \n") && !copy.contains("\n    \n"))
+            assertEquals(copy, helper.playbackSrt(copy))
+            for (input in listOf(raw, copy)) {
+                assertEquals("你好\nHello\n再见", subtitlePreview(input))
+                val timeline = PlatformSrt(input.lineSequence())
+                assertEquals("再见", timeline.frameAt(2_000).text)
+                val gap = "\n\u00A0".repeat(pad.lines().size)
+                assertEquals("你好$gap\nHello", timeline.frameAt(1_999).text)
+            }
+        }
+    }
+
+    fun srtPaddingDoesNotHideTheOnlyLineOrAttachUntimedNotes() {
+        val time = "1\r\n00:00:01,000 --> 00:00:02,000\r\n"
+        val next = "42.\r\n00:00:02,000 --> 00:00:03,000\r\n下一句"
+        val cue = "$time \r\n第一句"
+        assertEquals("srt", helper.detectFormat(cue))
+        assertEquals(null, helper.detectFormat("$time \r\n\u200B\r\n"))
+        assertEquals(null, helper.detectFormat("$time \r\n\r\n说明"))
+        val raw = "$cue\r\n\r\n说明\r\n\r\n$next"
+        val copy = helper.playbackSrt(raw)
+        check(copy.contains("第一句\r\n \r\n\r\n说明"))
+        assertEquals(copy, helper.playbackSrt(copy))
+        for (input in listOf(raw, copy)) {
+            assertEquals("第一句\n下一句", subtitlePreview(input))
+            val timeline = PlatformSrt(input.lineSequence())
+            assertEquals("第一句", timeline.frameAt(1_500).text?.trim())
+            assertEquals("下一句", timeline.frameAt(2_000).text)
+        }
+    }
+
     fun packedDottedIndicesUseTheSameBoundariesInBothPlayersAndPreview() {
         for (eol in listOf("\n", "\r\n", "\r")) {
             val a = "00:00:01,000 --> 00:00:02,000"

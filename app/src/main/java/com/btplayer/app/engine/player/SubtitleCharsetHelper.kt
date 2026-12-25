@@ -59,12 +59,21 @@ private val srtHeader = Regex(
 
 private val firstSrtIndex = Regex("""(?m)^$SRT_INDEX$SRT_SPACE*\z""")
 
-// Only clear padding before a new cue. Inside a caption, whitespace can affect layout.
-// Consume each run once, even when a long run isn't followed by a timing line.
-private val paddedSrtBreak = Regex("""(?m)^$SRT_SPACE++($SRT_EOL)(?:$SRT_SPACE*+$SRT_EOL)*+""")
+// libmpv ends dialogue at a row of ASCII spaces, but can join text across
+// a truly empty line. Keep layout inside a cue and fence off untimed notes.
+private val srtBreak = Regex("""(?m)^$SRT_SPACE*+($SRT_EOL)(?:$SRT_SPACE*+$SRT_EOL)*+""")
+private val emptySrtLine = Regex("""(?m)^$SRT_EOL""")
+private val asciiSpaceRow = Regex("""(?m)^ ++$""")
 
-private fun normalizeSrtBreaks(text: String): String = paddedSrtBreak.replace(text) { block ->
-    if (srtHeader.matchAt(text, block.range.last + 1) != null) block.groupValues[1] else block.value
+private fun normalizeSrtBreaks(text: String): String = srtBreak.replace(text) { block ->
+    val end = block.range.last + 1
+    val eol = block.groupValues[1]
+    when {
+        end == text.length -> block.value
+        srtHeader.matchAt(text, end) != null -> eol
+        emptySrtLine.containsMatchIn(block.value) -> " $eol$eol"
+        else -> asciiSpaceRow.replace(block.value, "\u00A0")
+    }
 }
 
 private fun isSrtSpace(ch: Char) = ch.isWhitespace() || ch == '\uFEFF' || ch == '\u200B'
@@ -74,6 +83,34 @@ internal fun String.isSrtBlank() = all(::isSrtSpace)
 private fun srtIndexDigits(line: String): String? =
     line.trim(::isSrtSpace).removeSuffix(".")
         .takeIf { it.isNotEmpty() && it.all { ch -> ch in '0'..'9' } }
+
+// Delay whitespace-only rows until a real separator or the next cue is
+// known. One line of lookahead covers numbered cues without buffering a file.
+internal fun Sequence<String>.srtLines(keepSpacing: Boolean): Sequence<String> = sequence {
+    val lines = this@srtLines.iterator()
+    fun readLine() = if (lines.hasNext()) lines.next() else null
+    var line = readLine() ?: return@sequence
+    var padding = 0
+    while (true) {
+        val next = readLine()
+        if (line.isNotEmpty() && line.isSrtBlank()) {
+            padding++
+        } else {
+            if (padding > 0 && line.isNotEmpty()) {
+                if (srtTimingLine.matches(line) ||
+                    (next != null && srtIndexDigits(line) != null && srtTimingLine.matches(next))
+                ) {
+                    yield("")
+                } else if (keepSpacing) {
+                    repeat(padding) { yield("\u00A0") }
+                }
+            }
+            padding = 0
+            yield(line)
+        }
+        line = next ?: break
+    }
+}
 
 // Without a separator, a standalone number can be the entire dialogue. Only a
 // consecutive number preceded by other text can start the next numbered cue.

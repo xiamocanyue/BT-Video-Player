@@ -30,7 +30,7 @@ import androidx.compose.ui.unit.dp
 import com.btplayer.app.engine.player.DecodedSubtitle
 import com.btplayer.app.engine.player.SubtitleDraft
 import com.btplayer.app.engine.player.SubtitleEncoding
-import com.btplayer.app.engine.player.isSrtBlank
+import com.btplayer.app.engine.player.srtLines
 import com.btplayer.app.engine.player.plainSubtitleText
 import com.btplayer.app.engine.player.srtSequenceNumber
 import com.btplayer.app.engine.player.srtTimingLine
@@ -185,7 +185,7 @@ internal fun subtitlePreview(text: String): String {
         // A literal [Events] in the body of a timed cue is dialogue, even on its own line.
         lines.takeWhile { !isPreviewTiming(it) }.any { it.equals("[Events]", true) } ->
             previewAss(lines.dropWhile { !it.equals("[Events]", true) }.drop(1))
-        else -> previewSrt(lines)
+        else -> previewSrt(source.lineSequence().srtLines(keepSpacing = false).map { it.trim() })
     }
     return dialogue.flatMap { line ->
         val sample = line.take(512)
@@ -264,7 +264,7 @@ private fun previewSrt(lines: Sequence<String>): Sequence<String> = sequence {
             yield(pending)
             hasText = true
         }
-        if (timing || line.isSrtBlank()) {
+        if (timing || line.isEmpty()) {
             inCue = timing
             hasText = false
             index = number

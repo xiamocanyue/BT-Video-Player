@@ -236,6 +236,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::srtFractionsKeepMillisecondBoundariesAcrossImportAndSeek,
             SubtitleCharsetTest()::srtAllowsUnpaddedFieldsWithoutAcceptingBrokenClocks,
             SubtitleCharsetTest()::dottedSrtIndicesStayOutOfDialogue,
+            SubtitleCharsetTest()::bilingualSrtRowsSurvivePlaybackCopyPreviewAndSeek,
+            SubtitleCharsetTest()::srtPaddingDoesNotHideTheOnlyLineOrAttachUntimedNotes,
             SubtitleCharsetTest()::packedDottedIndicesUseTheSameBoundariesInBothPlayersAndPreview,
             SubtitleCharsetTest()::paddedBreaksBeforeSrtHeadersKeepNumbersAndRemoveInvisibleRows,
             SubtitleCharsetTest()::paddedBreaksPreserveDialogueSpacingAndHandleLongRuns,
