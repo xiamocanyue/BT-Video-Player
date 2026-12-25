@@ -107,8 +107,15 @@ class SubtitleCharsetHelper {
     }
 
     internal fun writeConverted(fileName: String, directory: File, text: String): File {
-        val ext = extension(fileName)
-        require(ext in extensions) { "Unsupported subtitle type" }
+        val declared = extension(fileName)
+        require(declared in extensions) { "Unsupported subtitle type" }
+        // A local file or ZIP entry can be mislabeled. Use the decoded cues for
+        // both normalization and the temporary suffix, keeping the source identity.
+        val ext = when (val detected = detectFormat(text)) {
+            null -> declared
+            "ass" -> if (declared == "ssa") "ssa" else "ass"
+            else -> detected
+        }
         val output = Files.createTempFile(prepareDirectory(directory).toPath(), "subtitle-", ".$ext").toFile()
         try {
             val playback = when (ext) {

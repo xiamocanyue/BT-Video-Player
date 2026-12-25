@@ -269,6 +269,8 @@ object EngineJvmChecks {
             SubtitleCharsetTest()::zipNamesPreferUtf8AndSupportLegacyChineseWithoutChangingContents,
             SubtitleCharsetTest()::zipNamesRejectInvalidUtf8FlagsAndUnsafeTrailingEntries,
             SubtitleCharsetTest()::previewShowsDialogueAndKeepsTimingAndMarkupOnDisk,
+            SubtitleCharsetTest()::mislabeledSubtitlesUseTheDetectedPlaybackFormat,
+            SubtitleCharsetTest()::mislabeledZipEntryKeepsItsOriginalBytesNameAndEncoding,
             SubtitleCharsetTest()::archiveEntriesReuseOnlyTheirOwnTrackAndEncoding,
             SubtitleCharsetTest()::editingAnotherZipEntryDetectsItsOwnEncoding,
             SubtitleCharsetTest()::archiveEditsCannotDuplicateAnotherLoadedEntry,
