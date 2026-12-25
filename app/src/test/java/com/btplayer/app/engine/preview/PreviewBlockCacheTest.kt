@@ -54,5 +54,70 @@ class PreviewBlockCacheTest {
         assertEquals(1, read(2))
     }
 
+    fun reusesEvictedBuffersWithoutCarryingOverLoadedSegments() {
+        val cache = PreviewBlockCache(32L * MIB, MIB / 2L, 17)
+        val buffers = mutableSetOf<ByteArray>()
+        val out = ByteArray(2)
+        var loads = 0
+        repeat(32) { index ->
+            val block = index.toLong() * MIB
+            for (offset in listOf(0, MIB / 2, 0)) {
+                val expected = (index * 2 + if (offset == 0) 0 else 1).toByte()
+                val count = cache.read(block + offset, out, 0, out.size) { _, length, bytes, start ->
+                    buffers.add(bytes)
+                    loads++
+                    bytes.fill(expected, start, start + length)
+                    length
+                }
+                assertEquals(2, count)
+                check(out.all { it == expected })
+            }
+        }
+        assertEquals(64, loads)
+        assertEquals(12, buffers.size)
+    }
+
+    fun recycledBlockRetriesIncompleteReadsAndClipsTheFileTail() {
+        val end = 12L * MIB
+        val cache = PreviewBlockCache(end + 3, MIB.toLong(), 0)
+        val out = ByteArray(4)
+        var first: ByteArray? = null
+        repeat(12) { index ->
+            cache.read(index.toLong() * MIB, out, 0, 1) { _, length, bytes, _ ->
+                if (index == 0) first = bytes
+                bytes.fill(9)
+                length
+            }
+        }
+        out.fill(0)
+        assertThrows<IOException> {
+            cache.read(end, out, 0, 4) { _, length, bytes, _ ->
+                check(bytes === first)
+                assertEquals(3, length)
+                bytes[0] = 5
+                1
+            }
+        }
+        check(out.all { it == 0.toByte() })
+        assertEquals(3, cache.read(end, out, 0, 4) { _, length, bytes, start ->
+            bytes.fill(7, start, start + length)
+            length
+        })
+        check(out.contentEquals(byteArrayOf(7, 7, 7, 0)))
+    }
+
+    fun shortTailBufferCannotBackAnEvictedFullBlock() {
+        val cache = PreviewBlockCache(12L * MIB + 3, MIB.toLong(), 0)
+        val out = ByteArray(1)
+        fun read(at: Long) = cache.read(at, out, 0, 1) { _, count, bytes, offset ->
+            bytes.fill(4, offset, offset + count)
+            count
+        }
+        read(12L * MIB)
+        repeat(11) { read(it.toLong() * MIB) }
+        assertEquals(1, read(12L * MIB - 1))
+        assertEquals(4.toByte(), out[0])
+    }
+
     private companion object { const val MIB = 1024 * 1024 }
 }
