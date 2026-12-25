@@ -26,6 +26,7 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.CircularProgressIndicator
@@ -106,7 +107,7 @@ fun PreviewFramesScreen(
     onCancelPreview: () -> Unit,
     onRetryPreview: () -> Unit = {},
     onRelaxBudgetPreview: () -> Unit = {},
-    onPinDownload: () -> Unit,
+    onPlay: () -> Unit,
     onShare: () -> Unit,
     modifier: Modifier = Modifier,
     downloadDiagnostics: TorrentRuntimeDiagnostics? = null,
@@ -274,7 +275,7 @@ fun PreviewFramesScreen(
                         text = if (unlimited) {
                             "当前视频单分片 ${formatBytes(pieceLen)}（大视频分片），拉取分片将直接保留为下载进度。"
                         } else {
-                            "当前视频单分片高达 ${formatBytes(pieceLen)}，默认预览预算可能仅够部分帧；可放宽预算或直接加入下载。"
+                            "当前视频单分片高达 ${formatBytes(pieceLen)}，默认预览预算可能仅够部分帧；可放宽预算或直接播放。"
                         },
                         fontSize = 11.sp,
                         color = palette.warning,
@@ -283,7 +284,7 @@ fun PreviewFramesScreen(
                 if (isUnsupportedFormat) {
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "当前容器或编码不被系统预览解码器支持（常见于 AVI/FLV/RMVB/WMV/VOB 或部分 10-bit HEVC），请返回任务详情尝试播放。",
+                        text = "当前容器或编码不被系统预览解码器支持（常见于 AVI/FLV/RMVB/WMV/VOB 或部分 10-bit HEVC），可直接尝试播放。",
                         fontSize = 11.sp,
                         color = palette.warning,
                     )
@@ -365,10 +366,10 @@ fun PreviewFramesScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 CompactPillButton(
-                    label = "下载",
-                    icon = Icons.Outlined.Download,
+                    label = "播放",
+                    icon = Icons.Outlined.PlayArrow,
                     primary = true,
-                    onClick = onPinDownload,
+                    onClick = onPlay,
                     modifier = Modifier.weight(1f),
                 )
                 CompactPillButton(
@@ -531,9 +532,9 @@ private fun statusText(state: PreviewState, count: Int, target: Int): String = w
     is PreviewState.Finished -> when (state.job.endReason) {
         PreviewEndReason.PLAYBACK_ACTIVE -> "$count/$target · BT 流式播放中，请在播放结束后重试预览"
         PreviewEndReason.COMPLETE -> "$count/$target · 预览完成"
-        PreviewEndReason.BYTE_BUDGET -> "$count/$target · 已达预览流量上限（可放宽预算或返回任务详情播放）"
+        PreviewEndReason.BYTE_BUDGET -> "$count/$target · 已达预览流量上限（可放宽预算或直接播放）"
         PreviewEndReason.DEADLINE,
-        PreviewEndReason.PIECE_UNAVAILABLE -> "$count/$target · 节点长时间无新分片，可重试或返回任务详情播放"
+        PreviewEndReason.PIECE_UNAVAILABLE -> "$count/$target · 节点长时间无新分片，可重试或直接播放"
         PreviewEndReason.CANCELLED -> "$count/$target · 已取消预览"
         PreviewEndReason.ERROR -> "$count/$target · 部分画面提取失败，已保留成功画面"
         null -> "$count/$target · 预览结束"
