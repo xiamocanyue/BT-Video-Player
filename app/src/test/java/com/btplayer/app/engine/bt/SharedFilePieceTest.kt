@@ -96,6 +96,49 @@ class SharedFilePieceTest {
         assertEquals(setOf(0, 1, 2), selected)
     }
 
+    fun resumingSkipsOnlyThePinnedSubtitleWithIncompletePartData() {
+        val files = listOf(
+            NativeFile(TorrentFileLayout(0, "film.zh-CN.srt", 2, false), 0),
+            file(1, 2, 17),
+            NativeFile(TorrentFileLayout(2, "film.zh-TW.ass", 5, false), 19),
+        )
+        val selected = setOf(0, 1, 2)
+        val restored = restoredFileBoundaries(
+            files, 8, selected, backed = { false },
+            payloadLength = { if (it.fileIndex == 1) it.sizeBytes else 0L }, verified = { true },
+        )
+        val storage = resumeStorageFiles(files, 8, selected, restored)
+        val dir = Files.createTempDirectory("resume-pinned").toFile()
+        try {
+            val parts = dir.resolve(".fixture.parts")
+            fun resume(lastSlot: Int, length: Long): FilePrioritySelection {
+                RandomAccessFile(parts, "rw").use {
+                    for (value in listOf(3, 8, 0, -1, lastSlot)) it.writeInt(value)
+                    it.setLength(length)
+                }
+                val unavailable = unavailableRestoredSubtitles(selected, storage) { index ->
+                    check(index != 1)
+                    val piece = PieceLocation.map(files[index].offset, 0, 8).index
+                    restoredPartSlotsAvailable(parts, 3, 8, piece..piece, restored)
+                }
+                val paused = FilePrioritySelection(selected, setOf(1), false, null, unavailable)
+                assertEquals(setOf(1), paused.storage)
+                check(paused.wanted.isEmpty())
+                return FilePrioritySelection(selected, emptySet(), true, null, unavailable)
+            }
+            val complete = resume(1, 1040)
+            assertEquals(selected, complete.storage)
+            for (damaged in listOf(resume(1, 1039), resume(-1, 1040))) {
+                assertEquals(setOf(0, 1), damaged.storage)
+                assertEquals(damaged.storage, damaged.wanted)
+                assertEquals(FilePrioritySelection.Change.FILES_AND_PIECES, damaged.changeFrom(complete))
+            }
+            assertEquals(setOf(0, 1, 2), selected)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     fun resumeStillChecksStandaloneAndPartiallyBackedFiles() {
         val files = listOf(
             file(0, 0, 6),
