@@ -245,6 +245,8 @@ object EngineJvmChecks {
             SubtitleMemoryTest()::rememberedBtIndexBeatsAutomaticLanguageButNotNewUserChoices,
             BtSubtitlesTest()::rememberedTrackSurvivesLanguageChangeWithinWatchLimit,
             BtSubtitlesTest()::languageOrderUsesOnlyTheSuffixAndHonorsPreferences,
+            BtSubtitlesTest()::joinedBilingualCodesRankBothLanguagesBeforeTheLimit,
+            BtSubtitlesTest()::joinedBilingualCodesRequireWholeTokens,
             BtSubtitlesTest()::bracketedLanguageTagsRankAheadOfUnlabelledTracks,
             BtSubtitlesTest()::bilingualLabelsAreRecognizedBeforeTheTrackLimit,
             BtSubtitlesTest()::bilingualTagsInEitherOrderSurviveTheTrackLimit,

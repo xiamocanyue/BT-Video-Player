@@ -52,8 +52,15 @@ private val traditional = languageTag(
 private val chinese = languageTag("$chineseCode|chinese|${bilingual("中", "[英日]")}", "中文")
 private val english = languageTag("en|eng|english|英|${bilingual("英", "[简簡繁中日]")}", "英文|英语|英語")
 
+// Release names may join two three-letter codes into one token. Split only
+// complete pairs, leaving the existing language and preference rules in charge.
+private val joinedBilingualCode = Regex(
+    """(^|$tagSeparator)(?:ch[st](?:eng|jpn)|(?:eng|jpn)ch[st])(?=$|$tagSeparator)""",
+)
+
 private fun languageRank(suffix: String, preference: BtSubtitlePreference): Int {
     val text = Normalizer.normalize(suffix, Normalizer.Form.NFKC).lowercase()
+        .replace(joinedBilingualCode) { it.value.dropLast(3) + "." + it.value.takeLast(3) }
     return when {
         preference == BtSubtitlePreference.ENGLISH && english.containsMatchIn(text) -> 0
         preference == BtSubtitlePreference.TRADITIONAL && traditional.containsMatchIn(text) -> 0
