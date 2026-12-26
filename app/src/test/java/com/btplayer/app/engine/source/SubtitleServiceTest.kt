@@ -1043,6 +1043,30 @@ class SubtitleServiceTest {
         check(torrentSubtitleKeyword("02.HEVC.mp4", "Other Show 01.AVC", "task", "Sample Show") == "Sample Show 02")
     }
 
+    fun torrentSeasonTitlesKeepTheShowAndThePlayingEpisode() {
+        for (title in listOf("Sample.Show.Season.01", "Sample_Show_S1", "[Group] Sample Show Season 1 [1080p]")) {
+            for (file in listOf("02.mp4", "[E02].mkv", "EP2.3gp", "【第02话】.HEVC.mp4", "S01.E02.mkv")) {
+                val keyword = torrentSubtitleKeyword(file, file, "private-id", title)
+                check(keyword == "Sample Show S01E02")
+                check(subtitleRetryKeywords(keyword) == listOf("Sample Show"))
+            }
+        }
+        check(torrentSubtitleKeyword("01.mp4", "Orbit Season 01", "id", null) == "Orbit S01E01")
+        check(torrentSubtitleKeyword("103.mkv", "id", "id", "剧名 S12") == "剧名 S12E103")
+    }
+
+    fun torrentSeasonTitlesRejectConflictsAndPrivateNames() {
+        fun query(file: String, title: String, card: String? = null) =
+            torrentSubtitleKeyword(file, title, "private-id", card)
+        check(query("S02E03.mkv", "Other Season 01", "Sample Show S2") == "Sample Show S02E03")
+        check(query("S02E03.mkv", "Other S01") == "S02E03")
+        check(query("02.mp4", "Season 01", "S01") == "02")
+        check(query("02.mp4", "BT:PRIVATE-ID Season 01", "content://private/Show S1") == "02")
+        check(query("02.mp4", "Other Show 01", "Sample Show") == "Sample Show 02")
+        check(query("ABC-123.mp4", "Sample Show S01") == "ABC-123")
+        check(query("02.mp4", "剧".repeat(200) + " Season 1") == "剧".repeat(153) + " S01E02")
+    }
+
     fun separatedSeasonAndEpisodeKeepTheShowForSearchAndRetry() {
         val expected = "Sample Show S01E02"
         for (label in listOf("S01.E02", "[S01_E02]", "【s01 e02】", "S01-E02")) {
